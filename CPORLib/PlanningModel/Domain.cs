@@ -1681,7 +1681,13 @@ namespace CPORLib.PlanningModel
                     lTaggedPredicates.Add(pRemove);
                 }
 
-                if (!AlwaysKnown(pp))
+                // Declare the knowledge-predicate family for every predicate, not
+                // only !AlwaysKnown ones: CreateTaggedProblem emits KGiven<p> for
+                // every predicate appearing in a tag state (unguarded), so later
+                // planner iterations reference KGiven atoms of AlwaysKnown
+                // predicates and FF dies on an undeclared predicate. Extra unused
+                // declarations are harmless.
+                if (true)
                 {
                     Predicate pK = pp.Clone();
                     pK.Name = "K" + pp.Name;
@@ -1791,7 +1797,12 @@ namespace CPORLib.PlanningModel
                     sw.WriteLine(")");
                 }
 
-                if (!AlwaysKnown(p))
+                // Declare the knowledge-predicate family for every predicate, not
+                // only !AlwaysKnown ones: later planner iterations (deadend/tag
+                // refinement writes) can emit KGiven<p> for predicates that were
+                // AlwaysKnown at declaration time, and FF then dies on an
+                // undeclared predicate. Extra unused declarations are harmless.
+                if (true)
                 {
                     /*
                     sw.Write("(K" + pp.Name);//write know predicate

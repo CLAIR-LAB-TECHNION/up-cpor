@@ -22,7 +22,10 @@ namespace CPORLib.FFCS
         // domains, especially once negative-precondition translation introduces
         // additional auxiliary predicates.
         public static int MAX_PREDICATES = 65536;
-        public static int MAX_TYPES = 50;
+        // Same story as MAX_PREDICATES: FF infers one "type" per predicate
+        // inertia class, and declaring the full knowledge-predicate family
+        // (K/KN/KGiven per predicate) overflows the original bound of 50.
+        public static int MAX_TYPES = 512;
         public static int MAX_ARITY = 5;
         public static int MAX_VARS = 15;
 
