@@ -479,11 +479,6 @@ namespace CPORLib.FFCS
             {
                 lPlan = GetPlan();
             }
-            else
-            {
-                BFSSolver bfs = new BFSSolver();
-                var p = bfs.ManualSolve(m_pProblem, m_dDomain, false);
-            }
 
             output_planner_info();
 
