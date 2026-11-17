@@ -1,21 +1,11 @@
-"""Native Python/C++ restoration of the README's "SDR Engine - with SDR
-Simulated Environment" usage pattern. Previously backed entirely by the
-legacy C# CPORLib.PlanningModel.Simulator via pythonnet (up_cpor.converter,
-now removed); this reimplementation routes instead through
-up_cpor.native_api's sim_session_* entry points, which sample one fully
-concrete, oneof-consistent ground-truth world (via CPOR::SDRSampler, the
-same Z3-backed sampling CPOR's own OnlinePlan witness generation already
-trusts) and apply actions to it via CPOR::ActionApplier (the same
-deterministic effect-application logic CPORSolver/SDRPlanner already trust)
--- see native_bridge.cpp's "NATIVE EXECUTION-ENVIRONMENT SIMULATOR" section
-for the full native-side design rationale.
+"""A native execution environment ("SDR Engine - with SDR Simulated Environment" in the README).
 
-Distinct from up_cpor.engine.SDRImpl's own native SDR *session*
-(sdr_session_init/get_next_action/apply_observation): that one is the
-*planner's* incremental belief tracking (what SDRImpl thinks is true);
-this one is the *environment's* single ground truth (what's actually
-true) -- the same split unified_planning's own SimulatedExecutionEnvironment
-makes between the planner under test and the environment driving it.
+``SDRSimulator`` plays the environment: it picks one hidden world consistent
+with the problem's initial constraints (oneofs and or-constraints) and applies
+actions to it in the native engine. It is the counterpart of the planner's own
+session (``SDRImpl``): the planner tracks what it *believes*, the simulator
+holds what is actually *true*, as with unified-planning's
+``SimulatedExecutionEnvironment``.
 """
 from __future__ import annotations
 
@@ -31,15 +21,14 @@ from up_cpor import native_api
 
 
 class SDRSimulator(ExecutionEnvironment):
-    """A native execution environment: samples one concrete, fully-resolved
-    world consistent with `problem`'s initial belief and oneof constraints,
-    then plays "the environment" for that fixed world -- apply() rejects any
-    action whose precondition doesn't actually hold there (raising the same
-    UPUsageError unified_planning's own SimulatedExecutionEnvironment raises)
-    and reports back what a sensing action observes; is_goal_reached()
-    checks the goal formula against it. Drop-in replacement for
-    unified_planning.model.contingent.SimulatedExecutionEnvironment wherever
-    this project's own SDR-simulator semantics are wanted specifically.
+    """Execution environment over one hidden world chosen by the native engine.
+
+    ``apply`` raises ``UPUsageError`` for an inapplicable action (as UP's
+    simulated environment does) and returns the observation of a sensing
+    action; ``is_goal_reached`` evaluates the goal in the hidden world.
+
+    ``random_seed`` is accepted for interface compatibility; the world is
+    chosen deterministically.
     """
 
     def __init__(
@@ -50,36 +39,18 @@ class SDRSimulator(ExecutionEnvironment):
         super().__init__(problem)
         self.problem = problem
         self.random_seed = random_seed
-        # NOTE on random_seed: accepted for interface parity with the legacy
-        # C# simulator's constructor, but currently a documented no-op --
-        # CPOR::SDRSampler's underlying Z3 sampling has no exposed seeding
-        # hook yet, so which of the (possibly many) logically consistent
-        # concrete worlds gets sampled isn't currently reproducible via this
-        # parameter. Not silently pretending otherwise.
 
         from up_cpor.problem_grounder import UpCporConverter
 
-        # Regrounds `problem` into the native C++ core, exactly like every
-        # other engine in up_cpor.engine (CPORImpl/SDRImpl) unconditionally
-        # does on construction -- the global C++ problem state can't be
-        # trusted to already reflect the right problem otherwise. When used
-        # per this module's own docstring pattern (an SDRImpl-backed
-        # ActionSelector constructed first, this simulator constructed
-        # second, both for the same `problem`), this reground reproduces an
-        # identical grounding (deterministic given the same problem), so it
-        # doesn't disturb the already-running SDR session's own view of the
-        # global problem in practice.
+        # Grounding is deterministic, so loading the problem again leaves an
+        # SDR session started on the same problem consistent.
         self._converter = UpCporConverter()
         self._converter.generate_native_problem(problem)
         self._substituter = Substituter(problem.environment)
         self._em = problem.environment.expression_manager
 
-        # Reverse of self._converter.action_id_to_up_action, keyed by value
-        # (action name + stringified actual parameters) rather than object
-        # identity/equality -- apply() may be called with an ActionInstance
-        # built by a *different* UpCporConverter instance (e.g. SDRImpl's
-        # own), so matching by value is what makes this robust regardless of
-        # which converter produced the instance.
+        # Actions are matched by name and parameters, so instances created by
+        # another converter (e.g. the planner's) are recognised.
         self._action_key_to_id: Dict[Tuple[str, Tuple[str, ...]], int] = {
             self._action_key(instance): action_id
             for action_id, instance in self._converter.action_id_to_up_action.items()
@@ -87,9 +58,7 @@ class SDRSimulator(ExecutionEnvironment):
 
         if not native_api.sim_session_init():
             raise UPUsageError(
-                "SDRSimulator: the problem's initial belief has no logically "
-                "consistent concrete resolution (contradictory oneof/unknown "
-                "initial constraints) -- nothing to simulate."
+                "SDRSimulator: no world satisfies the problem's initial constraints."
             )
 
     @staticmethod

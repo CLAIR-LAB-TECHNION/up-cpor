@@ -1,20 +1,12 @@
-"""Command-line entry point matching the original C# ``RunPlanner`` contract
-(``CPORLib/Run.cs``): ``RunPlanner domain_file problem_file output_file
-[online/offline]``.
+"""Command-line entry point: ``up-cpor-run domain_file problem_file output_file [online/offline]``.
 
-Offline mode (default) grounds and solves the problem with the native
-CPOR engine and writes the resulting plan tree as a GraphViz DOT file in
-the same ``digraph contingent_plan { ... }`` shape ``CPORPlanner.WritePlan``
-produces in the legacy engine (see ``CPORLib/Algorithms/CPORPlanner.cs``),
-so existing tooling built around that format (including this repo's own
-``tests/cpor_test_utils.py:parse_dot``/``assert_dot_equal``) can consume
-output from either engine interchangeably.
+Offline (default): solve with the CPOR planner and write the plan tree to
+``output_file`` as a GraphViz DOT graph (``digraph contingent_plan``, the
+format of the original C# planner's ``WritePlan``).
 
-Online mode drives the SDR engine step by step against a simulated
-environment, mirroring ``Run.cs``'s ``bOnline`` branch (10 episodes,
-logging each executed action and its observation) -- note the original
-never writes ``output_file`` in this mode either; that's preserved here
-for parity, not fixed.
+Online: run the SDR planner for 10 episodes against unified-planning's
+simulated environment, printing each action and observation, and report how
+many episodes reached the goal. ``output_file`` is not written in this mode.
 """
 import sys
 
@@ -22,24 +14,19 @@ USAGE = "Usage: RunPlanner domain_file problem_file output_file [online/offline]
 
 
 def _action_label(action_instance) -> str:
-    """Formats an ActionInstance as ``name~param1~param2~...``, matching
-    CPORLib's ``Action.Name`` serialization (space/`` ``-separated
-    parameters compiled to ``~`` throughout this codebase -- see e.g.
-    up_cpor.converter.__convert_CPOR_string_to_action_instance)."""
+    """``name~param1~param2``: an action instance as written in the DOT labels."""
     parts = [action_instance.action.name]
     parts.extend(str(p) for p in action_instance.actual_parameters)
     return "~".join(parts)
 
 
 def write_plan_dot(root_node, output_file: str) -> None:
-    """Serializes a unified_planning ContingentPlanNode tree to the same
-    DOT structure as CPORPlanner.WritePlan: an invisible ``_nil`` root
-    pointing at node 0, one node per action, boxed true/false observation
-    nodes for every sensing branch, and an edge list. Node ids are a
-    fresh local sequential counter (the legacy engine's ``node.ID`` in the
-    label prefix is an internal search-tree id with no equivalent here;
-    tests/cpor_test_utils.py's own comparison already strips it via
-    ``_ID_PREFIX_RE`` and compares structure/action-name only)."""
+    """Write a ``ContingentPlanNode`` tree as a DOT graph.
+
+    An invisible ``_nil`` node points at the root (node 0); every action is a
+    node labelled ``<id>)<action>``; every sensing branch goes through a boxed
+    ``true`` / ``false`` observation node. Shared subtrees are written once.
+    """
     node_ids = {}
     node_labels = {}
     observation_nodes = {}
@@ -124,13 +111,25 @@ def write_plan_dot(root_node, output_file: str) -> None:
         f.write("}\n")
 
 
-def _run_offline(domain_file: str, problem_file: str, output_file: str) -> int:
+def _global_environment(engine_name: str, class_name: str):
+    """unified-planning's global environment, with the engine registered.
+
+    The global environment is used because unified-planning's PDDL reader
+    cannot parse ``forall`` effects into a separately created ``Environment()``.
+    """
     import unified_planning.environment as up_environment
+
+    env = up_environment.get_environment()
+    if engine_name not in env.factory.engines:
+        env.factory.add_engine(engine_name, "up_cpor.engine", class_name)
+    return env
+
+
+def _run_offline(domain_file: str, problem_file: str, output_file: str) -> int:
     from unified_planning.io import PDDLReader
     from unified_planning.engines.results import PlanGenerationResultStatus
 
-    env = up_environment.Environment()
-    env.factory.add_engine("CPORPlanning", "up_cpor.engine", "CPORImpl")
+    env = _global_environment("CPORPlanning", "CPORImpl")
     reader = PDDLReader(env)
     problem = reader.parse_problem(domain_file, problem_file)
 
@@ -148,12 +147,10 @@ def _run_offline(domain_file: str, problem_file: str, output_file: str) -> int:
 
 
 def _run_online(domain_file: str, problem_file: str, output_file: str) -> int:
-    import unified_planning.environment as up_environment
     from unified_planning.io import PDDLReader
     from unified_planning.model.contingent import SimulatedExecutionEnvironment
 
-    env = up_environment.Environment()
-    env.factory.add_engine("SDRPlanning", "up_cpor.engine", "SDRImpl")
+    env = _global_environment("SDRPlanning", "SDRImpl")
     reader = PDDLReader(env)
     problem = reader.parse_problem(domain_file, problem_file)
 

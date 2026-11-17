@@ -1,14 +1,27 @@
+"""Grounding: from a unified-planning contingent problem to the engine's integer form.
+
+``UpCporConverter.generate_native_problem`` turns a ``ContingentProblem`` into
+plain data -- facts become integer ids, formulas become RPN integer lists --
+and loads it into the native engine. ``run_my_grounder_and_solve`` grounds,
+solves offline, and converts the engine's plan tree back into a UP
+``ContingentPlanNode`` tree.
+
+Only *dynamic* fluents get ids: those an action changes, a sensing action
+observes, or the initial belief leaves uncertain. Every other fluent is static
+and is replaced by its constant initial value before compiling a formula.
+"""
 import itertools
 from typing import Dict, List, Optional, Set
 
 import unified_planning as up
 from unified_planning.model import FNode, OperatorKind, Fluent
+from unified_planning.model.walkers import Substituter
 from unified_planning.plans import ActionInstance
 from unified_planning.plans.contingent_plan import ContingentPlanNode
-from unified_planning.model.walkers import Substituter, DagWalker
+
 from up_cpor import native_api
 
-# RPN Operator Constants for the C++ Evaluator
+# RPN operator tokens (fact ids are the non-negative tokens). Must match ProblemData.hpp.
 OP_AND = -1
 OP_OR = -2
 OP_NOT = -3
@@ -17,10 +30,33 @@ OP_EQUALS = -5
 OP_TRUE = -6
 OP_FALSE = -7
 
+
+def _is_sensing(action) -> bool:
+    return bool(getattr(action, 'observed_fluents', None))
+
+
+def _planning_effects(action):
+    """The effects the planner models for ``action``.
+
+    unified-planning's ``SimulatedExecutionEnvironment`` replaces every sensing
+    action by an effect-free action, so under UP's semantics a sensing action
+    changes nothing. Its declared effects are ignored here for the same reason.
+    """
+    return [] if _is_sensing(action) else action.effects
+
+
+def _base_fluent_exp(fnode: FNode) -> FNode:
+    """The atom of a literal: ``p`` for both ``p`` and ``not p``."""
+    return fnode.arg(0) if fnode.is_not() else fnode
+
+
 class StaticEvaluator(up.model.walkers.dag.DagWalker):
+    """Replaces static fluents by their initial value and expands quantifiers.
+
+    ``forall`` / ``exists`` are expanded over the objects of each variable's
+    type into ``and`` / ``or``, so every remaining fluent is fully grounded.
     """
-    Standard DagWalker implementation to replace static fluents with constants.
-    """
+
     def __init__(self, env, static_fluents: Set[Fluent], initial_values: Dict[FNode, FNode], problem):
         super().__init__()
         self.env = env
@@ -33,13 +69,10 @@ class StaticEvaluator(up.model.walkers.dag.DagWalker):
     def walk_fluent_exp(self, expression: FNode, args: List[FNode], **kwargs) -> FNode:
         if expression.fluent() in self.static_fluents:
             grounded_fluent = self.em.FluentExp(expression.fluent(), args)
-            val = self.initial_values.get(grounded_fluent)
-            if val is not None:
-                return val
-            return self.em.FALSE()
+            value = self.initial_values.get(grounded_fluent)
+            return value if value is not None else self.em.FALSE()
         return self.em.FluentExp(expression.fluent(), args)
 
-    # Required handlers for DagWalker to traverse children
     def walk_and(self, expression, args, **kwargs): return self.em.And(args)
     def walk_or(self, expression, args, **kwargs): return self.em.Or(args)
     def walk_not(self, expression, args, **kwargs): return self.em.Not(args[0])
@@ -51,11 +84,8 @@ class StaticEvaluator(up.model.walkers.dag.DagWalker):
     def walk_bool_constant(self, expression, args, **kwargs): return expression
     def walk_object_exp(self, expression, args, **kwargs): return expression
 
-    # Bound quantifier variables pass through untouched here -- they only get
-    # resolved by walk_forall/walk_exists below, which substitute them with
-    # concrete objects *before* re-walking the body (static-fluent lookups
-    # require fully grounded fluent expressions, so substitution must happen
-    # before, not after, the static-fluent collapse in walk_fluent_exp).
+    # Quantified variables are substituted by walk_forall / walk_exists, which
+    # re-walk the body once per object combination.
     def walk_variable_exp(self, expression, args, **kwargs): return expression
 
     def walk_forall(self, expression: FNode, args: List[FNode], **kwargs) -> FNode:
@@ -65,37 +95,31 @@ class StaticEvaluator(up.model.walkers.dag.DagWalker):
         return self._expand_quantifier(expression, self.em.Or, self.em.FALSE)
 
     def _expand_quantifier(self, expression: FNode, combine, vacuous_value) -> FNode:
-        # DagWalker already (uselessly) walked the raw body with the bound
-        # variable(s) still abstract to compute `args`; that result is
-        # discarded here in favor of grounding over each variable's object
-        # domain first, then re-walking each concrete instance so static
-        # fluents resolve correctly.
         body = expression.arg(0)
         variables = list(expression.variables())
         domains = [list(self.problem.objects(var.type)) for var in variables]
 
         instances = []
         for combo in itertools.product(*domains):
-            substitutions = dict(zip(variables, combo))
-            grounded_body = self.substituter.substitute(body, substitutions)
-            # Re-walked with a fresh evaluator instance: DagWalker's traversal
-            # stack is instance state, so reusing `self` reentrantly here
-            # would corrupt the in-progress outer walk.
+            grounded_body = self.substituter.substitute(body, dict(zip(variables, combo)))
+            # A fresh walker: the walker's traversal state can't be reused re-entrantly.
             sub_evaluator = StaticEvaluator(self.env, self.static_fluents, self.initial_values, self.problem)
             instances.append(sub_evaluator.walk(grounded_body))
 
-        if not instances:
-            return vacuous_value()
-        return combine(instances)
+        return combine(instances) if instances else vacuous_value()
 
 
 class UpCporConverter:
-    """
-    Translates unified_planning (UP) objects into the Intermediate Grounded 
-    Representation (IGR) and passes them to C++ via native ctypes memory pointers.
+    """Grounds a UP contingent problem and loads it into the native engine.
+
+    After ``generate_native_problem``:
+      * ``fluent_to_id`` / ``id_to_fluent`` map grounded fact strings to ids;
+      * ``action_id_to_up_action`` maps engine action ids back to UP action instances;
+      * ``grounded_data`` holds the data that was loaded into the engine.
     """
 
     def __init__(self):
+        self.grounded_data: Optional[dict] = None
         self.fluent_to_id: Dict[str, int] = {}
         self.id_to_fluent: Dict[int, str] = {}
         self.action_id_to_up_action: Dict[int, ActionInstance] = {}
@@ -105,46 +129,29 @@ class UpCporConverter:
         self.id_to_function: Dict[int, str] = {}
         self.next_func_id = 0
 
-    def generate_native_problem(self, original_problem: up.model.Problem):
-        em = original_problem.environment.expression_manager
-        substituter = Substituter(original_problem.environment)
-        simplifier = original_problem.environment.simplifier
+    def generate_native_problem(self, problem: up.model.Problem):
+        """Ground ``problem`` and load it into the engine (replacing any loaded problem)."""
+        env = problem.environment
+        self._em = env.expression_manager
+        self._substituter = Substituter(env)
+        self._simplifier = env.simplifier
 
-        # 1. Identify dynamic and static fluents.
-        # A fluent must stay a tracked (dynamic) predicate in the C++ engine if its
-        # epistemic status matters at runtime: it's assigned by an effect, sensed by
-        # a sensing action, or genuinely uncertain in the initial belief (referenced by
-        # a oneof/or/hidden-fluent constraint). Domains like doors/wumpus commonly sense
-        # a fact that no action ever assigns (e.g. whether a door is open) -- collapsing
-        # such a fluent to a compile-time constant would silently erase its uncertainty
-        # and degrade the contingent problem into a fully-observable one.
-        def _base_fluent(fnode):
-            return fnode.arg(0).fluent() if fnode.is_not() else fnode.fluent()
+        for action in problem.actions:
+            if _is_sensing(action) and len(action.observed_fluents) > 1:
+                raise ValueError(
+                    f"up_cpor: sensing action '{action.name}' observes "
+                    f"{len(action.observed_fluents)} fluents; only one observed fluent "
+                    "per sensing action is supported. Split it into one sensing action "
+                    "per observed fluent."
+                )
+            if _is_sensing(action) and action.effects:
+                print(f"[Grounder] WARNING: sensing action '{action.name}' declares effects; "
+                      "they are ignored, as in unified-planning's execution environment.")
 
-        dynamic_fluents = set()
-        for action in original_problem.actions:
-            for eff in action.effects:
-                dynamic_fluents.add(eff.fluent.fluent())
-            if hasattr(action, 'observed_fluents'):
-                for obs in action.observed_fluents:
-                    dynamic_fluents.add(_base_fluent(obs))
-
-        for group in getattr(original_problem, 'oneof_constraints', []):
-            for f in group:
-                dynamic_fluents.add(_base_fluent(f))
-
-        for group in getattr(original_problem, 'or_constraints', []):
-            for f in group:
-                dynamic_fluents.add(_base_fluent(f))
-
-        for f in getattr(original_problem, 'hidden_fluents', ()):
-            dynamic_fluents.add(_base_fluent(f))
-
-        static_fluents = set(f for f in original_problem.fluents if f not in dynamic_fluents)
-        static_evaluator = StaticEvaluator(original_problem.environment, static_fluents, original_problem.initial_values, original_problem)
-
-        # 2. Build fluent dictionary ONLY for dynamic fluents
-        self._build_fluent_dict(original_problem, em, dynamic_fluents)
+        dynamic_fluents = self._dynamic_fluents(problem)
+        self._static_fluents = set(f for f in problem.fluents if f not in dynamic_fluents)
+        self._static_evaluator = StaticEvaluator(env, self._static_fluents, problem.initial_values, problem)
+        self._build_fluent_dict(problem, dynamic_fluents)
 
         grounded_data = {
             'total_predicates': len(self.fluent_to_id),
@@ -155,262 +162,59 @@ class UpCporConverter:
             'goal_rpn': [],
             'actions': [],
             'oneofs': [],
-            'deadends': []
+            'or_clauses': [],
+            'deadends': [],
         }
 
-        # 3. Load Initial Explicit State (Only for dynamic fluents)
-        explicitly_known = set()
-        for init_node, value in original_problem.initial_values.items():
-            if init_node.fluent() in static_fluents:
-                continue
+        explicitly_known = self._load_initial_state(problem, grounded_data)
+        grounded_data['goal_rpn'] = self._compile_conjunction(problem.goals)
+        reachable_actions = self._reachable_actions(problem, explicitly_known)
+        grounded_data['actions'] = self._compile_actions(problem, reachable_actions)
+        grounded_data['oneofs'] = self._oneof_groups(problem)
+        grounded_data['or_clauses'] = self._or_clauses(problem)
+        grounded_data['deadends'] = self._dead_ends(problem)
+        # Plan Graph Compaction is only sound without conditional effects
+        # (Domain.IsSimple in the C# CPOR engine).
+        grounded_data['is_simple'] = not any(act['conditional_effects'] for act in grounded_data['actions'])
 
-            fluent_str = str(init_node)
-            fluent_id = self.fluent_to_id.get(fluent_str)
-            if fluent_id is not None:
-                if value.is_true():
-                    grounded_data['initial_true'].append(fluent_id)
-                    explicitly_known.add(fluent_str)
-                elif value.is_false():
-                    grounded_data['initial_false'].append(fluent_id)
-                    explicitly_known.add(fluent_str)
-            
-            func_id = self.function_to_id.get(fluent_str)
-            if func_id is not None:
-                if value.is_int_constant() or value.is_real_constant():
-                    grounded_data['initial_functions'].append({
-                        'id': func_id,
-                        'val': float(value.constant_value())
-                    })
-                    explicitly_known.add(fluent_str)
-
-        # 4. Load Goals (Simplified)
-        combined_goal_rpn = []
-        for i, g in enumerate(original_problem.goals):
-            static_evaluated_g = static_evaluator.walk(g)
-            simplified_g = simplifier.simplify(static_evaluated_g)
-            combined_goal_rpn.extend(self._compile_to_rpn(simplified_g))
-            if i > 0: combined_goal_rpn.append(OP_AND)
-        
-        grounded_data['goal_rpn'] = combined_goal_rpn
-
-        # 5. Optimistic Reachability Filter
-        reachable_facts = set(explicitly_known)
-        if hasattr(original_problem, 'oneof_constraints'):
-            for group in original_problem.oneof_constraints:
-                for f in group:
-                    reachable_facts.add(str(f))
-
-        reachable_actions = []
-        reachable_action_signatures = set() 
-        facts_changed = True
-
-        while facts_changed:
-            facts_changed = False
-            for action in original_problem.actions:
-                param_lists = [list(original_problem.objects(p.type)) for p in action.parameters]
-                for combo in itertools.product(*param_lists):
-                    signature = (action.name, combo)
-                    if signature in reachable_action_signatures:
-                        continue 
-                    
-                    subs = {p: em.ObjectExp(obj) for p, obj in zip(action.parameters, combo)}
-                    
-                    is_reachable = True
-                    simplified_preconditions = []
-                    
-                    for p in action.preconditions:
-                        grounded_p = substituter.substitute(p, subs)
-                        static_evaluated_p = static_evaluator.walk(grounded_p)
-                        simplified_p = simplifier.simplify(static_evaluated_p)
-                        
-                        # Strict Pruning: Action mathematically collapses
-                        if simplified_p.is_false():
-                            is_reachable = False
-                            break
-                            
-                        if not self._is_formula_satisfiable(simplified_p, reachable_facts):
-                            is_reachable = False
-                            break
-                            
-                        simplified_preconditions.append(simplified_p)
-                    
-                    if is_reachable:
-                        reachable_actions.append((action, subs, simplified_preconditions))
-                        reachable_action_signatures.add(signature)
-                        
-                        # expand_effect() is a no-op iterator-of-one for a plain effect, and
-                        # substitutes each forall variable in fluent/value/condition with a
-                        # concrete object for a quantified one (e.g. navigate-to's `(forall
-                        # (?x - object) (when (not (= ?x ?o)) (not (reachable ?x))))`).
-                        # Skipping this left `eff.fluent` symbolically bound to the unexpanded
-                        # forall variable, which never matches any real grounded fact string --
-                        # the effect was silently dropped instead of applied per-object.
-                        for base_eff in action.effects:
-                            for eff in base_eff.expand_effect(original_problem):
-                                cond_grounded = substituter.substitute(eff.condition, subs)
-                                static_evaluated_cond = static_evaluator.walk(cond_grounded)
-                                simplified_cond = simplifier.simplify(static_evaluated_cond)
-
-                                if eff.value.is_true() and simplified_cond.is_true():
-                                    fluent_str = str(substituter.substitute(eff.fluent, subs))
-                                    if fluent_str not in reachable_facts:
-                                        reachable_facts.add(fluent_str)
-                                        facts_changed = True
-                                    
-                        if hasattr(action, 'observed_fluents') and action.observed_fluents:
-                            obs_str = str(substituter.substitute(action.observed_fluents[0], subs))
-                            if obs_str not in reachable_facts:
-                                reachable_facts.add(obs_str)
-                                facts_changed = True
-
-        # 6. Compile Survivors to RPN
-        action_idx = 0
-        for action, subs, simplified_preconditions in reachable_actions:
-            actual_params = tuple(subs[p] for p in action.parameters)
-            self.action_id_to_up_action[action_idx] = ActionInstance(action, actual_params)
-
-            pre_rpn = []
-            for i, p in enumerate(simplified_preconditions):
-                pre_rpn.extend(self._compile_to_rpn(p))
-                if i > 0: pre_rpn.append(OP_AND)
-
-            obs_id = -1
-            if hasattr(action, 'observed_fluents') and action.observed_fluents:
-                fluent_str = str(substituter.substitute(action.observed_fluents[0], subs))
-                if fluent_str in self.fluent_to_id:
-                    obs_id = self.fluent_to_id[fluent_str]
-
-            act_dict = {
-                'id': action_idx,
-                'pre_rpn': pre_rpn,
-                'eff_facts': [],
-                'eff_vals': [],
-                'conditional_effects': [],
-                'non_deterministic_effects': [],
-                'observe_id': obs_id
-            }
-
-            conditional_map = {}
-
-            # See the matching comment in the reachability-filter pass above: forall-effects
-            # (e.g. navigate-to's "make every other object unreachable") must be expanded to
-            # one concrete effect per quantified object before the fluent-string lookup, or
-            # they're silently dropped -- their fluent never matches a real grounded fact.
-            for base_eff in action.effects:
-                for eff in base_eff.expand_effect(original_problem):
-                    fluent_str = str(substituter.substitute(eff.fluent, subs))
-                    if fluent_str not in self.fluent_to_id:
-                        continue
-
-                    fluent_id = self.fluent_to_id[fluent_str]
-                    val = eff.value.is_true() if eff.value.is_bool_constant() else False
-
-                    cond_grounded = substituter.substitute(eff.condition, subs)
-                    static_evaluated_cond = static_evaluator.walk(cond_grounded)
-                    simplified_cond = simplifier.simplify(static_evaluated_cond)
-
-                    if simplified_cond.is_true():
-                        act_dict['eff_facts'].append(fluent_id)
-                        act_dict['eff_vals'].append(val)
-                    elif not simplified_cond.is_false():
-                        cond_rpn = tuple(self._compile_to_rpn(simplified_cond))
-                        if cond_rpn not in conditional_map:
-                            conditional_map[cond_rpn] = {'eff_facts': [], 'eff_vals': []}
-                        conditional_map[cond_rpn]['eff_facts'].append(fluent_id)
-                        conditional_map[cond_rpn]['eff_vals'].append(val)
-
-            for k, v in conditional_map.items():
-                act_dict['conditional_effects'].append({
-                    'condition_rpn': list(k),
-                    'eff_facts': v['eff_facts'],
-                    'eff_vals': v['eff_vals']
-                })
-
-            if hasattr(action, 'non_deterministic_effects'):
-                for nd_eff in action.non_deterministic_effects:
-                    fluent_str = str(substituter.substitute(nd_eff, subs))
-                    if fluent_str in self.fluent_to_id:
-                        act_dict['non_deterministic_effects'].append(self.fluent_to_id[fluent_str])
-
-            grounded_data['actions'].append(act_dict)
-            action_idx += 1
-
-        # 7. Load Constraints and Dead Ends
-        if hasattr(original_problem, 'oneof_constraints'):
-            for oneof_group in original_problem.oneof_constraints:
-                group_ids = [self.fluent_to_id[str(f)] for f in oneof_group if str(f) in self.fluent_to_id]
-                if group_ids:
-                    grounded_data['oneofs'].append(group_ids)
-
-        for dead_end_list in [getattr(original_problem, 'state_invariants', []), getattr(original_problem, 'dead_ends', [])]:
-            for formula in dead_end_list:
-                static_evaluated_f = static_evaluator.walk(formula)
-                simplified_f = simplifier.simplify(static_evaluated_f)
-                
-                if not simplified_f.is_false():
-                    rpn_list = self._compile_to_rpn(simplified_f)
-                    if rpn_list:
-                        grounded_data['deadends'].append(rpn_list)
-
-        # 8. "Simple problem" flag for Plan Graph Compaction (Option B).
-        # Mirrors the legacy C# engine's Domain.IsSimple exactly: false the
-        # instant ANY action anywhere has ANY conditional effect (see
-        # CPORLib/PlanningModel/Domain.cs's AddAction). Gates CPORSolver's
-        # K(n)/H(n) belief-equivalence caching (native_bridge.cpp's
-        # set_problem_is_simple, called from native_api.load_problem_to_cpp) --
-        # applying that mechanism outside simple domains is a soundness
-        # hazard, not just a missed-optimization one (see CPORSolver.cpp's
-        # compute_and_register_relevance).
-        grounded_data['is_simple'] = not any(
-            act['conditional_effects'] for act in grounded_data['actions']
-        )
-
-        # Trigger Native Serialization
+        self.grounded_data = grounded_data
         native_api.load_problem_to_cpp(grounded_data)
         native_api.print_problem_stats()
 
-    def _is_formula_satisfiable(self, node: FNode, reachable_facts: set) -> bool:
-        if node.is_true(): return True
-        if node.is_false(): return False
+    # --- Step 1: which fluents are dynamic --------------------------------------
 
-        if node.is_fluent_exp():
-            return str(node) in reachable_facts
+    @staticmethod
+    def _dynamic_fluents(problem) -> Set[Fluent]:
+        """Fluents whose value can change or is unknown at run time.
 
-        if node.is_and():
-            for arg in node.args:
-                if not self._is_formula_satisfiable(arg, reachable_facts):
-                    return False
-            return True
+        A fluent that is observed but never changed (e.g. whether a door is
+        open) is still dynamic: replacing it by a constant would erase its
+        uncertainty.
+        """
+        dynamic = set()
+        for action in problem.actions:
+            for eff in _planning_effects(action):
+                dynamic.add(eff.fluent.fluent())
+            for obs in getattr(action, 'observed_fluents', []):
+                dynamic.add(_base_fluent_exp(obs).fluent())
+        for group in list(getattr(problem, 'oneof_constraints', [])) + list(getattr(problem, 'or_constraints', [])):
+            for f in group:
+                dynamic.add(_base_fluent_exp(f).fluent())
+        for f in getattr(problem, 'hidden_fluents', ()):
+            dynamic.add(_base_fluent_exp(f).fluent())
+        return dynamic
 
-        if node.is_or():
-            for arg in node.args:
-                if self._is_formula_satisfiable(arg, reachable_facts):
-                    return True
-            return False
-
-        if node.is_not():
-            # In an open world scenario, negations are considered logically satisfiable
-            # unless mathematically collapsed to False earlier by the simplifier process.
-            return True
-
-        return True
-
-    def _build_fluent_dict(self, problem: up.model.Problem, em, dynamic_fluents: set):
+    def _build_fluent_dict(self, problem, dynamic_fluents: Set[Fluent]):
+        """Give every grounding of every dynamic fluent an id."""
         for fluent in problem.fluents:
             if fluent not in dynamic_fluents:
                 continue
-                
             param_lists = [list(problem.objects(p.type)) for p in fluent.signature]
-            if not param_lists:
-                fluent_node = em.FluentExp(fluent)
-                self._route_fluent_by_type(fluent, str(fluent_node))
-            else:
-                for combo in itertools.product(*param_lists):
-                    obj_args = tuple(em.ObjectExp(obj) for obj in combo)
-                    fluent_node = em.FluentExp(fluent, obj_args)
-                    self._route_fluent_by_type(fluent, str(fluent_node))
+            for combo in itertools.product(*param_lists):
+                args = tuple(self._em.ObjectExp(obj) for obj in combo)
+                self._register_fluent(fluent, str(self._em.FluentExp(fluent, args)))
 
-    def _route_fluent_by_type(self, fluent, fluent_str: str):
+    def _register_fluent(self, fluent, fluent_str: str):
         if fluent.type.is_bool_type():
             if fluent_str not in self.fluent_to_id:
                 self.fluent_to_id[fluent_str] = self.next_id
@@ -422,134 +226,322 @@ class UpCporConverter:
                 self.id_to_function[self.next_func_id] = fluent_str
                 self.next_func_id += 1
 
-    def _add_fluent_to_dict(self, fluent_str: str):
-        if fluent_str not in self.fluent_to_id:
-            self.fluent_to_id[fluent_str] = self.next_id
-            self.id_to_fluent[self.next_id] = fluent_str
-            self.next_id += 1
+    # --- Step 2: initial state -----------------------------------------------------
+
+    def _load_initial_state(self, problem, grounded_data) -> Set[str]:
+        """Fill the known initial values; return the strings of the known facts."""
+        explicitly_known = set()
+        for init_node, value in problem.initial_values.items():
+            if init_node.fluent() in self._static_fluents:
+                continue
+            fluent_str = str(init_node)
+            fluent_id = self.fluent_to_id.get(fluent_str)
+            if fluent_id is not None:
+                if value.is_true():
+                    grounded_data['initial_true'].append(fluent_id)
+                    explicitly_known.add(fluent_str)
+                elif value.is_false():
+                    grounded_data['initial_false'].append(fluent_id)
+                    explicitly_known.add(fluent_str)
+            func_id = self.function_to_id.get(fluent_str)
+            if func_id is not None and (value.is_int_constant() or value.is_real_constant()):
+                grounded_data['initial_functions'].append({'id': func_id, 'val': float(value.constant_value())})
+                explicitly_known.add(fluent_str)
+        return explicitly_known
+
+    # --- Step 3: which grounded actions can ever be applicable ---------------------
+
+    def _simplify(self, formula: FNode) -> FNode:
+        return self._simplifier.simplify(self._static_evaluator.walk(formula))
+
+    def _reachable_actions(self, problem, explicitly_known: Set[str]):
+        """Grounded actions whose preconditions can ever hold.
+
+        A relaxed reachability fixpoint: starting from the known facts plus
+        every fact that may initially be true (oneof members, hidden facts),
+        an action is kept when every precondition is satisfiable over the
+        reachable facts (negations are assumed satisfiable); its positive
+        unconditional effects and its observed fact then become reachable.
+
+        Returns a list of ``(action, substitution, simplified preconditions)``.
+        """
+        reachable_facts = set(explicitly_known)
+        for group in getattr(problem, 'oneof_constraints', []):
+            for f in group:
+                reachable_facts.add(str(f))
+        for f in getattr(problem, 'hidden_fluents', ()):
+            reachable_facts.add(str(_base_fluent_exp(f)))
+
+        reachable_actions = []
+        accepted = set()
+        changed = True
+        while changed:
+            changed = False
+            for action in problem.actions:
+                param_lists = [list(problem.objects(p.type)) for p in action.parameters]
+                for combo in itertools.product(*param_lists):
+                    signature = (action.name, combo)
+                    if signature in accepted:
+                        continue
+                    subs = {p: self._em.ObjectExp(obj) for p, obj in zip(action.parameters, combo)}
+
+                    preconditions = []
+                    for p in action.preconditions:
+                        simplified = self._simplify(self._substituter.substitute(p, subs))
+                        if simplified.is_false() or not self._is_satisfiable(simplified, reachable_facts):
+                            preconditions = None
+                            break
+                        preconditions.append(simplified)
+                    if preconditions is None:
+                        continue
+
+                    reachable_actions.append((action, subs, preconditions))
+                    accepted.add(signature)
+
+                    # expand_effect() turns a forall effect into one effect per object.
+                    for base_eff in _planning_effects(action):
+                        for eff in base_eff.expand_effect(problem):
+                            condition = self._simplify(self._substituter.substitute(eff.condition, subs))
+                            if eff.value.is_true() and condition.is_true():
+                                fluent_str = str(self._substituter.substitute(eff.fluent, subs))
+                                if fluent_str not in reachable_facts:
+                                    reachable_facts.add(fluent_str)
+                                    changed = True
+                    if _is_sensing(action):
+                        obs_str = str(self._substituter.substitute(action.observed_fluents[0], subs))
+                        if obs_str not in reachable_facts:
+                            reachable_facts.add(obs_str)
+                            changed = True
+        return reachable_actions
+
+    def _is_satisfiable(self, node: FNode, reachable_facts: set) -> bool:
+        """Relaxed satisfiability: fluents must be reachable, negations always pass."""
+        if node.is_true():
+            return True
+        if node.is_false():
+            return False
+        if node.is_fluent_exp():
+            return str(node) in reachable_facts
+        if node.is_and():
+            return all(self._is_satisfiable(arg, reachable_facts) for arg in node.args)
+        if node.is_or():
+            return any(self._is_satisfiable(arg, reachable_facts) for arg in node.args)
+        return True
+
+    # --- Step 4: compile the actions -----------------------------------------------
+
+    def _compile_actions(self, problem, reachable_actions) -> List[dict]:
+        """One dict per grounded action; its index is the engine's action id."""
+        actions = []
+        for action_idx, (action, subs, preconditions) in enumerate(reachable_actions):
+            self.action_id_to_up_action[action_idx] = ActionInstance(
+                action, tuple(subs[p] for p in action.parameters))
+
+            observe_id = -1
+            if _is_sensing(action):
+                fluent_str = str(self._substituter.substitute(action.observed_fluents[0], subs))
+                observe_id = self.fluent_to_id.get(fluent_str, -1)
+
+            act_dict = {
+                'id': action_idx,
+                'pre_rpn': self._compile_conjunction(preconditions),
+                'eff_facts': [],
+                'eff_vals': [],
+                'conditional_effects': [],
+                'non_deterministic_effects': [],
+                'observe_id': observe_id,
+            }
+
+            # Conditional effects with the same condition are grouped together.
+            conditional_map = {}
+            for base_eff in _planning_effects(action):
+                for eff in base_eff.expand_effect(problem):
+                    fluent_str = str(self._substituter.substitute(eff.fluent, subs))
+                    if fluent_str not in self.fluent_to_id:
+                        continue
+                    fluent_id = self.fluent_to_id[fluent_str]
+                    value = eff.value.is_true() if eff.value.is_bool_constant() else False
+                    condition = self._simplify(self._substituter.substitute(eff.condition, subs))
+                    if condition.is_true():
+                        act_dict['eff_facts'].append(fluent_id)
+                        act_dict['eff_vals'].append(value)
+                    elif not condition.is_false():
+                        group = conditional_map.setdefault(tuple(self._compile_to_rpn(condition)),
+                                                           {'eff_facts': [], 'eff_vals': []})
+                        group['eff_facts'].append(fluent_id)
+                        group['eff_vals'].append(value)
+
+            for cond_rpn, group in conditional_map.items():
+                act_dict['conditional_effects'].append({'condition_rpn': list(cond_rpn), **group})
+
+            for nd_eff in getattr(action, 'non_deterministic_effects', []):
+                fluent_str = str(self._substituter.substitute(nd_eff, subs))
+                if fluent_str in self.fluent_to_id:
+                    act_dict['non_deterministic_effects'].append(self.fluent_to_id[fluent_str])
+
+            actions.append(act_dict)
+        return actions
+
+    # --- Step 5: initial-state constraints and dead ends -----------------------------
+
+    def _oneof_groups(self, problem) -> List[List[int]]:
+        """``oneof`` constraints as lists of fact ids.
+
+        A group is sent only if every member is a plain dynamic fact: dropping a
+        member would change "exactly one of {a, b, c}" into a different
+        constraint.
+        """
+        groups = []
+        for oneof_group in getattr(problem, 'oneof_constraints', []):
+            members = list(oneof_group)
+            if members and all(not f.is_not() and str(f) in self.fluent_to_id for f in members):
+                groups.append([self.fluent_to_id[str(f)] for f in members])
+            elif members:
+                print(f"[Grounder] WARNING: oneof constraint {[str(f) for f in members]} "
+                      "has a member that is not a plain dynamic fact; it is not sent to the engine.")
+        return groups
+
+    def _or_clauses(self, problem) -> List[List[tuple]]:
+        """``or`` constraints as lists of ``(fact_id, value)`` literals.
+
+        Literals over static facts are evaluated now: a true one makes the
+        clause trivially satisfied (dropped), a false one is removed from it.
+        """
+        clauses = []
+        for clause in getattr(problem, 'or_constraints', []):
+            literals = []
+            satisfied = False
+            resolvable = True
+            for lit in clause:
+                positive = not lit.is_not()
+                atom = _base_fluent_exp(lit)
+                atom_str = str(atom)
+                if atom_str in self.fluent_to_id:
+                    literals.append((self.fluent_to_id[atom_str], positive))
+                elif atom.is_fluent_exp() and atom.fluent() in self._static_fluents:
+                    value = problem.initial_values.get(atom)
+                    if (value is not None and value.is_true()) == positive:
+                        satisfied = True
+                        break
+                else:
+                    resolvable = False
+                    break
+            if satisfied:
+                continue
+            if not resolvable:
+                print(f"[Grounder] WARNING: or constraint {[str(l) for l in clause]} could not be grounded; it is not sent.")
+            elif not literals:
+                print(f"[Grounder] WARNING: or constraint {[str(l) for l in clause]} is unsatisfiable.")
+            else:
+                clauses.append(literals)
+        return clauses
+
+    def _dead_ends(self, problem) -> List[List[int]]:
+        """Dead-end formulas (states to avoid) as RPN lists."""
+        dead_ends = []
+        for formula in getattr(problem, 'dead_ends', []):
+            simplified = self._simplify(formula)
+            if not simplified.is_false():
+                rpn = self._compile_to_rpn(simplified)
+                if rpn:
+                    dead_ends.append(rpn)
+        return dead_ends
+
+    # --- Formula compilation ---------------------------------------------------------
+
+    def _compile_conjunction(self, formulas) -> List[int]:
+        """RPN of the conjunction of ``formulas`` (each simplified first); [] if none."""
+        rpn = []
+        for i, formula in enumerate(formulas):
+            rpn.extend(self._compile_to_rpn(self._simplify(formula)))
+            if i > 0:
+                rpn.append(OP_AND)
+        return rpn
 
     def _compile_to_rpn(self, node: FNode) -> List[int]:
-        if node.is_true(): return [OP_TRUE]
-        if node.is_false(): return [OP_FALSE]
-        
+        """Compile a grounded formula to RPN.
+
+        n-ary ``and`` / ``or`` / ``=`` are left-folded (``a b OP c OP``), so
+        evaluating them needs a constant stack depth however many operands
+        there are. ``a -> b`` becomes ``not a or b``; ``a <-> b`` becomes ``a = b``.
+        """
+        if node.is_true():
+            return [OP_TRUE]
+        if node.is_false():
+            return [OP_FALSE]
+
         if node.node_type == OperatorKind.FLUENT_EXP:
             fluent_str = str(node)
-            if fluent_str in self.fluent_to_id:
-                return [self.fluent_to_id[fluent_str]]
-            else:
-                raise ValueError(f"CRITICAL: Fluent '{fluent_str}' not found in registry. Grounding failed.")
+            if fluent_str not in self.fluent_to_id:
+                raise ValueError(f"Fluent '{fluent_str}' has no id: grounding failed.")
+            return [self.fluent_to_id[fluent_str]]
 
         if node.node_type == OperatorKind.IMPLIES:
             if len(node.args) != 2:
                 raise ValueError("IMPLIES node does not have exactly 2 arguments.")
-            rpn = self._compile_to_rpn(node.args[0])
-            rpn.append(OP_NOT)
-            rpn.extend(self._compile_to_rpn(node.args[1]))
-            rpn.append(OP_OR)
-            return rpn
-            
-        elif node.node_type == OperatorKind.IFF:
+            return self._compile_to_rpn(node.args[0]) + [OP_NOT] + self._compile_to_rpn(node.args[1]) + [OP_OR]
+
+        if node.node_type == OperatorKind.IFF:
             if len(node.args) != 2:
                 raise ValueError("IFF node does not have exactly 2 arguments.")
-            rpn = self._compile_to_rpn(node.args[0])
-            rpn.extend(self._compile_to_rpn(node.args[1]))
-            rpn.append(OP_EQUALS)
-            return rpn
-
-        num_args = len(node.args)
+            return self._compile_to_rpn(node.args[0]) + self._compile_to_rpn(node.args[1]) + [OP_EQUALS]
 
         if node.node_type in (OperatorKind.AND, OperatorKind.OR, OperatorKind.EQUALS):
-            # Left-fold: emit each operand immediately followed by its combining
-            # operator, rather than pushing all N operands before any operator.
-            # The evaluator's stack-based interpreter has O(1) space for a
-            # left-folded chain, but the naive "push everything, then combine"
-            # encoding needs O(N) evaluation-time stack depth -- unsound for
-            # wide N-ary formulas (e.g. a `forall` expanded over many objects),
-            # where N can exceed the evaluator's fixed stack capacity.
-            op_token = {
-                OperatorKind.AND: OP_AND,
-                OperatorKind.OR: OP_OR,
-                OperatorKind.EQUALS: OP_EQUALS,
-            }[node.node_type]
-
+            op_token = {OperatorKind.AND: OP_AND, OperatorKind.OR: OP_OR, OperatorKind.EQUALS: OP_EQUALS}[node.node_type]
             rpn = self._compile_to_rpn(node.args[0])
             for arg in node.args[1:]:
                 rpn.extend(self._compile_to_rpn(arg))
                 rpn.append(op_token)
             return rpn
 
-        rpn = []
-        for arg in node.args:
-            rpn.extend(self._compile_to_rpn(arg))
-
         if node.node_type == OperatorKind.NOT:
-            if num_args == 1:
-                rpn.append(OP_NOT)
-            else:
+            if len(node.args) != 1:
                 raise ValueError("NOT node does not have exactly 1 argument.")
-        else:
-            raise ValueError(f"CRITICAL: Unhandled OperatorKind '{node.node_type}'.")
-        
-        return rpn
+            return self._compile_to_rpn(node.args[0]) + [OP_NOT]
+
+        raise ValueError(f"Unsupported operator '{node.node_type}'.")
 
 
-def run_my_grounder_and_solve(problem, use_cpor_loop: bool = True):
-    """Grounds `problem` and solves it natively.
+def run_my_grounder_and_solve(problem, use_cpor_loop: bool = True) -> Optional[ContingentPlanNode]:
+    """Ground ``problem``, build its plan tree natively, and return the UP root node.
 
-    use_cpor_loop selects which C++ entry point builds the plan tree:
-    True (default) routes to CPORSolver::solve_cpor_loop, the stack-based
-    CPOR outer loop -- solve_from_node (the legacy exhaustive AND/OR search)
-    remains available underneath it as a layered fallback (Option 1) for any
-    subtree the online planner can't resolve on its own. False routes
-    directly to the legacy solve_native()/solve_from_node path, kept for
-    comparison/debugging and as an escape hatch. Both populate the identical
-    node_pool extraction contract below, so nothing past this point needs to
-    know which one ran.
+    ``use_cpor_loop`` selects the algorithm: the CPOR loop (default, with the
+    exhaustive search as its fallback) or the exhaustive AND/OR search alone.
+    Returns None if no plan was found.
     """
-    from unified_planning.plans.contingent_plan import ContingentPlanNode
-    from unified_planning.model.walkers import Substituter
-
-    print(f"[My Grounder] Grounding and pushing {problem.name} to C++...")
+    print(f"[Grounder] Grounding and pushing {problem.name} to C++...")
     converter = UpCporConverter()
     converter.generate_native_problem(problem)
 
     if use_cpor_loop:
         print("[Native API] Invoking solve_native_cpor_loop()...")
         success = native_api.solve_native_cpor_loop()
-        fallback_count = native_api.get_cpor_loop_fallback_count()
-        print(f"[Native API] Layered fallback (Option 1) invocations this solve: {fallback_count}")
+        print(f"[Native API] Exhaustive-search fallback invocations: {native_api.get_cpor_loop_fallback_count()}")
     else:
         print("[Native API] Invoking solve_native()...")
         success = native_api.solve_native()
 
     if not success:
-        print("[Native API] CPORSolver returned NO SOLUTION.")
+        print("[Native API] No plan found.")
         return None
 
-    print("[Native API] Contingent Plan Found! Extracting tree...")
-    substituter = Substituter(problem.environment)
-    exp_manager = problem.environment.expression_manager
+    print("[Native API] Contingent plan found. Extracting tree...")
+    return _extract_plan(problem, converter)
 
-    # Plan Graph Compaction (Option A): CPORSolver's solved_cache already makes
-    # multiple search-tree parents point at the same native node_idx whenever
-    # solve_from_node/solve_cpor_loop hits an exact belief-state repeat (see
-    # CPORSolver.cpp) -- but this extraction was a plain unmemoized recursive
-    # walk, so every parent independently rebuilt a brand-new ContingentPlanNode
-    # subtree for that shared node_idx, discarding the sharing the C++ layer
-    # already computed. node_memo makes a second (or third, ...) visit to the
-    # same node_idx return the SAME ContingentPlanNode object instead of
-    # rebuilding it, turning the exported plan back into the DAG the native
-    # solver already reasons over. Safe by construction: it only merges nodes
-    # the search itself already proved are the exact same reachable belief
-    # state (solved_cache's own equality, comparable_mask-masked) -- no new
-    # equivalence approximation is introduced here. ContingentPlanNode/
-    # ContingentPlan tolerate a node being referenced from multiple parents
-    # (plain list-of-children, no cycle-sensitive traversal), and CPOR/SDR
-    # plans are acyclic in belief space by construction, so this can't create
-    # a reference cycle.
+
+def _extract_plan(problem, converter: UpCporConverter) -> Optional[ContingentPlanNode]:
+    """Convert the engine's plan tree into UP ``ContingentPlanNode`` objects.
+
+    The engine may share one solved subtree between several parents; the memo
+    keeps that sharing (the result is a DAG, not a copied tree). A leaf (goal
+    reached, or an observation outcome that can't occur) has no action, so its
+    parent simply gets no child for that branch.
+    """
+    substituter = Substituter(problem.environment)
+    em = problem.environment.expression_manager
     node_memo: Dict[int, Optional[ContingentPlanNode]] = {}
 
-    def extract_node(node_idx: int) -> ContingentPlanNode:
+    def extract_node(node_idx: int) -> Optional[ContingentPlanNode]:
         if node_idx < 0:
             return None
         if node_idx in node_memo:
@@ -557,148 +549,29 @@ def run_my_grounder_and_solve(problem, use_cpor_loop: bool = True):
 
         action_id = native_api.get_chosen_action(node_idx)
         if action_id == -1:
-            # chosen_action_id defaults to -1 on the C++ side for two
-            # distinct conditions: a genuinely failed branch, or a solved
-            # leaf that needed no further action (goal already reached at
-            # this belief -- e.g. a sensing branch whose outcome, combined
-            # with OneOf/provenance deductions, immediately satisfies the
-            # goal). solve_cpor_loop's AND-node rule (close_node_and_propagate)
-            # requires BOTH children of a sensing node to be solved before
-            # the parent is ever marked solved, so every node reachable from
-            # an overall-solved root should be solved too -- reaching an
-            # unsolved node here would mean that invariant broke elsewhere
-            # in the solver. Surface that loudly instead of silently
-            # returning an incomplete/wrong tree.
+            # Every node reachable from a solved root is solved.
             assert native_api.get_node_is_solved(node_idx), (
-                f"extract_node reached an unsolved node (idx={node_idx}) while "
-                "extracting an overall-solved plan tree -- this should be "
-                "impossible given solve_cpor_loop's AND-node solving invariant."
-            )
-            # A solved leaf needing no further action: ContingentPlanNode has
-            # no way to represent "no action, just stop" (every node requires
-            # an action_instance), so this observation branch legitimately
-            # gets no child here -- the goal is already satisfied once the
-            # parent sensing action's outcome is observed. Callers walking
-            # the tree must check goal-reachedness before assuming every
-            # observation needs a matching branch.
+                f"extract_node reached an unsolved node (idx={node_idx}) in a solved plan tree")
             node_memo[node_idx] = None
             return None
 
         action_instance = converter.action_id_to_up_action[action_id]
         node = ContingentPlanNode(action_instance)
-        # Registered before recursing into children: harmless since node_idx
-        # -> child node_idx edges are acyclic (see the comment above
-        # node_memo), but this is the standard, cheap-and-safe way to write a
-        # memoized DAG construction regardless.
         node_memo[node_idx] = node
 
         true_idx = native_api.get_true_child(node_idx)
         false_idx = native_api.get_false_child(node_idx)
-        single_idx = native_api.get_single_child(node_idx)
-
         if true_idx != -1 or false_idx != -1:
-            obs_fluent = None
-            if hasattr(action_instance.action, 'observed_fluents') and action_instance.action.observed_fluents:
-                subs = dict(zip(action_instance.action.parameters, action_instance.actual_parameters))
-                obs_fluent = substituter.substitute(action_instance.action.observed_fluents[0], subs)
-
-            if true_idx != -1:
-                child_t = extract_node(true_idx)
-                if child_t:
-                    node.add_child({obs_fluent: exp_manager.TRUE()}, child_t)
-            if false_idx != -1:
-                child_f = extract_node(false_idx)
-                if child_f:
-                    node.add_child({obs_fluent: exp_manager.FALSE()}, child_f)
+            subs = dict(zip(action_instance.action.parameters, action_instance.actual_parameters))
+            observed = substituter.substitute(action_instance.action.observed_fluents[0], subs)
+            for child_idx, value in ((true_idx, em.TRUE()), (false_idx, em.FALSE())):
+                child = extract_node(child_idx)
+                if child:
+                    node.add_child({observed: value}, child)
         else:
-            child = extract_node(single_idx)
+            child = extract_node(native_api.get_single_child(node_idx))
             if child:
                 node.add_child({}, child)
-
         return node
 
-    root_idx = native_api.get_root_node_index()
-    root_contingent_node = extract_node(root_idx)
-    
-    return root_contingent_node
-
-# ====================================================================
-# Pure Python Extraction Logic
-# ====================================================================
-def extract_grounded_problem_data(problem):
-    """
-    Extracts purely python-native grounded data (IDs and RPN lists) from a unified_planning problem.
-    This is the grounding source of truth for the neutral data pipeline.
-    """
-    from unified_planning.shortcuts import Compiler
-    from unified_planning.engines import CompilationKind
-    from unified_planning.plans import ActionInstance
-    
-    print("[Grounder] Compiling grounded problem...")
-    with Compiler(problem_kind=problem.kind, compilation_kind=CompilationKind.GROUNDING) as grounder:
-        grounded_result = grounder.compile(problem, CompilationKind.GROUNDING)
-        g_problem = grounded_result.problem
-    
-    fluent_to_id = {}
-    current_id = 0
-    
-    # Map fluents to ID
-    for f_node in g_problem.initial_values.keys():
-        if f_node not in fluent_to_id:
-            fluent_to_id[f_node] = current_id
-            current_id += 1
-            
-    initial_true = []
-    initial_false = []
-    for f_node, val in g_problem.initial_values.items():
-        if val.is_true():
-            initial_true.append(fluent_to_id[f_node])
-        else:
-            initial_false.append(fluent_to_id[f_node])
-            
-    action_map = {}
-    actions_data = []
-    
-    compiler = UpCporConverter() 
-    compiler.fluent_to_id = fluent_to_id  # Inject the mapping so compiler can find IDs
-    
-    print(f"[Grounder] Extracting {len(g_problem.actions)} actions...")
-    for i, action in enumerate(g_problem.actions):
-        action_map[i] = ActionInstance(action)
-        
-        # action.preconditions is a list of FNodes.
-        pre_rpn = []
-        for p_idx, p in enumerate(action.preconditions):
-            pre_rpn.extend(compiler._compile_to_rpn(p))
-            if p_idx > 0: 
-                pre_rpn.append(OP_AND)
-        
-        eff_facts = []
-        eff_vals = []
-        for eff in action.effects:
-            if eff.fluent in fluent_to_id:
-                eff_facts.append(fluent_to_id[eff.fluent])
-                eff_vals.append(eff.value.is_true())
-                
-        actions_data.append({
-            'id': i,
-            'pre_rpn': pre_rpn,
-            'eff_facts': eff_facts,
-            'eff_vals': eff_vals
-        })
-        
-    goal_rpn = []
-    for g_idx, g in enumerate(g_problem.goals):
-        goal_rpn.extend(compiler._compile_to_rpn(g))
-        if g_idx > 0:
-            goal_rpn.append(OP_AND)
-    
-    data = {
-        'total_predicates': current_id,
-        'initial_true': initial_true,
-        'initial_false': initial_false,
-        'actions': actions_data,
-        'goal_rpn': goal_rpn
-    }
-    
-    return data, action_map
+    return extract_node(native_api.get_root_node_index())

@@ -1,15 +1,21 @@
-from unified_planning.engines import Credits, Engine, MetaEngine
-from unified_planning.plans import ContingentPlan
-from unified_planning.engines.mixins.oneshot_planner import OneshotPlannerMixin
-from unified_planning.engines.mixins.action_selector import ActionSelectorMixin
-from unified_planning.engines.mixins.compiler import CompilationKind
+"""unified-planning engines backed by the native CPOR/SDR engine.
+
+* ``CPORImpl`` ("CPORPlanning"): offline -- returns a complete contingent plan tree.
+* ``SDRImpl`` ("SDRPlanning"): online -- one action at a time, then an observation.
+* ``CPORMetaEngineImpl`` ("MetaCPORPlanning[<planner>]"): the CPOR planner under
+  the meta-engine name pattern.
+"""
+from typing import Callable, Dict, IO, Optional, Type
+
 import unified_planning as up
 import unified_planning.engines.mixins as mixins
-from unified_planning.model import ProblemKind, AbstractProblem
+from unified_planning.engines import Credits, Engine, MetaEngine
+from unified_planning.engines.mixins.action_selector import ActionSelectorMixin
+from unified_planning.engines.mixins.compiler import CompilationKind
+from unified_planning.engines.results import PlanGenerationResult, PlanGenerationResultStatus
+from unified_planning.model import AbstractProblem, ProblemKind
 from unified_planning.model.contingent.contingent_problem import ContingentProblem
-from unified_planning.engines.results import PlanGenerationResultStatus, PlanGenerationResult
-
-from typing import Type, IO, Optional, Callable, Dict
+from unified_planning.plans import ContingentPlan
 
 from up_cpor import native_api
 
@@ -46,18 +52,44 @@ MetaCPORCredits = Credits(
 )
 
 
-class CPORImpl(Engine, OneshotPlannerMixin):
+def _cpor_supported_kind() -> ProblemKind:
+    kind = ProblemKind()
+    kind.set_problem_class('CONTINGENT')
+    kind.set_problem_class("ACTION_BASED")
+    kind.set_conditions_kind("NEGATIVE_CONDITIONS")
+    kind.set_conditions_kind("DISJUNCTIVE_CONDITIONS")
+    kind.set_conditions_kind("EQUALITIES")
+    kind.set_conditions_kind("UNIVERSAL_CONDITIONS")
+    kind.set_effects_kind("CONDITIONAL_EFFECTS")
+    kind.set_effects_kind("FORALL_EFFECTS")
+    kind.set_typing('FLAT_TYPING')
+    kind.set_typing('HIERARCHICAL_TYPING')
+    return kind
 
-    def __init__(self, bOnline = False, random_seed: Optional[int] = None, use_cpor_loop: bool = True, **options):
+
+def _solve_offline(problem: ContingentProblem, engine_name: str, use_cpor_loop: bool = True) -> PlanGenerationResult:
+    from up_cpor.problem_grounder import run_my_grounder_and_solve
+
+    root_node = run_my_grounder_and_solve(problem, use_cpor_loop=use_cpor_loop)
+    if not root_node:
+        # The search is incomplete, so failing to find a plan doesn't prove there is none.
+        return PlanGenerationResult(PlanGenerationResultStatus.UNSOLVABLE_INCOMPLETELY, None, engine_name)
+    return PlanGenerationResult(PlanGenerationResultStatus.SOLVED_SATISFICING, ContingentPlan(root_node), engine_name)
+
+
+class CPORImpl(Engine, mixins.OneshotPlannerMixin):
+    """Offline contingent planner: builds a plan tree that reaches the goal in every possible world.
+
+    ``use_cpor_loop`` selects the algorithm: the CPOR loop (default) or the
+    exhaustive AND/OR search alone.
+    """
+
+    def __init__(self, bOnline=False, random_seed: Optional[int] = None, use_cpor_loop: bool = True, **options):
         up.engines.Engine.__init__(self)
-        up.engines.mixins.OneshotPlannerMixin.__init__(self)
+        mixins.OneshotPlannerMixin.__init__(self)
         self.bOnline = bOnline
         self._skip_checks = False
         self.random_seed = _coerce_random_seed(random_seed)
-        # Selects solve_native_cpor_loop() (the stack-based CPOR outer loop,
-        # with the legacy exhaustive search as its own internal layered
-        # fallback) vs. the legacy solve_native() path directly -- see
-        # up_cpor.problem_grounder.run_my_grounder_and_solve's doc comment.
         self.use_cpor_loop = use_cpor_loop
 
     @property
@@ -70,18 +102,7 @@ class CPORImpl(Engine, OneshotPlannerMixin):
 
     @staticmethod
     def supported_kind():
-        supported_kind = ProblemKind()
-        supported_kind.set_problem_class('CONTINGENT')
-        supported_kind.set_problem_class("ACTION_BASED")
-        supported_kind.set_conditions_kind("NEGATIVE_CONDITIONS")
-        supported_kind.set_conditions_kind("DISJUNCTIVE_CONDITIONS")
-        supported_kind.set_conditions_kind("EQUALITIES")
-        supported_kind.set_conditions_kind("UNIVERSAL_CONDITIONS")
-        supported_kind.set_effects_kind("CONDITIONAL_EFFECTS")
-        supported_kind.set_effects_kind("FORALL_EFFECTS")
-        supported_kind.set_typing('FLAT_TYPING')
-        supported_kind.set_typing('HIERARCHICAL_TYPING')
-        return supported_kind
+        return _cpor_supported_kind()
 
     @staticmethod
     def supports(problem_kind):
@@ -96,50 +117,22 @@ class CPORImpl(Engine, OneshotPlannerMixin):
                heuristic: Optional[Callable[["up.model.state.State"], Optional[float]]] = None,
                timeout: Optional[float] = None,
                output_stream: Optional[IO[str]] = None,
-               ) -> 'PlanGenerationResult':
-        
+               ) -> PlanGenerationResult:
         assert isinstance(problem, ContingentProblem)
-
-        # =====================================================================
-        # Orchestration only.
-        # Grounding SSoT: up_cpor.problem_grounder.extract_grounded_problem_data.
-        # Native interop SSoT: up_cpor.native_api.
-        # =====================================================================
-        from up_cpor.problem_grounder import run_my_grounder_and_solve
-        from unified_planning.plans import ContingentPlan
-
-        root_node = run_my_grounder_and_solve(problem, use_cpor_loop=self.use_cpor_loop)
-
-        if not root_node:
-            return PlanGenerationResult(PlanGenerationResultStatus.UNSOLVABLE_PROVEN, None, self.name)
-
-        return PlanGenerationResult(PlanGenerationResultStatus.SOLVED_SATISFICING, ContingentPlan(root_node), self.name)
+        return _solve_offline(problem, self.name, self.use_cpor_loop)
 
     def destroy(self):
         pass
 
 
 class SDRImpl(Engine, ActionSelectorMixin):
-    """Native-C++-backed restoration of the README's "SDR Engine - with UP
-    Simulated Environment" usage pattern (ActionSelector: get_action()/
-    update(observation), one step at a time -- as opposed to CPORImpl's
-    batch OneshotPlanner interface). Previously backed by the legacy C#
-    CPORLib via pythonnet; removed entirely in commit eb4111c without the
-    README or tests/up_test_utils.py being updated to match. This
-    reimplementation routes instead through up_cpor.native_api's
-    sdr_session_* entry points, which bridge to CPOR::SDRPlanner's own
-    already-existing get_next_action()/apply_observation() incremental
-    interface in cpp/SDRPlanner.hpp -- previously only ever used internally,
-    statelessly, as SDRPlanner::compute_linear_plan's OnlinePlan subroutine
-    inside the CPOR outer loop, never exposed to Python at all.
-    """
+    """Online SDR planner (UP ``ActionSelector``): ``get_action()`` then ``update(observation)``."""
 
     def __init__(self, problem: AbstractProblem, random_seed: Optional[int] = None, **options):
         up.engines.Engine.__init__(self)
         self._skip_checks = False
         self.random_seed = _coerce_random_seed(random_seed)
         ActionSelectorMixin.__init__(self, problem)
-
         assert isinstance(problem, ContingentProblem)
 
         from up_cpor.problem_grounder import UpCporConverter
@@ -158,11 +151,7 @@ class SDRImpl(Engine, ActionSelectorMixin):
 
     @staticmethod
     def supported_kind():
-        # Same native grounding pipeline as CPORImpl (up_cpor.problem_grounder.
-        # UpCporConverter.generate_native_problem), so it handles the same
-        # constructs -- SDR's own compile-to-classical step happens natively,
-        # inside CPORSolver::compute_heuristic/FFSolver, not in Python.
-        return CPORImpl.supported_kind()
+        return _cpor_supported_kind()
 
     @staticmethod
     def supports(problem_kind):
@@ -172,26 +161,22 @@ class SDRImpl(Engine, ActionSelectorMixin):
     def get_credits(**kwargs) -> Optional["Credits"]:
         return SDRCredits
 
-    def _get_action(self) -> "up.plans.ActionInstance":
+    def _get_action(self) -> Optional["up.plans.ActionInstance"]:
+        """The next action, or None when there is nothing left to do (goal reached or failure)."""
         action_id = native_api.sdr_get_next_action()
         if action_id < 0:
-            # -1 (goal reached) and -2 (failure/dead end) both mean "nothing
-            # left to execute" from the caller's perspective -- ActionSelectorMixin's
-            # contract doesn't distinguish them, callers are expected to check
-            # is_goal_reached() on their own simulated environment instead.
             return None
         return self._converter.action_id_to_up_action[action_id]
 
     def _update(self, observation: Dict["up.model.FNode", "up.model.FNode"]):
+        """Feed back the observation of the action just executed.
+
+        A classical action yields an empty observation (the engine already
+        applied its effects when it chose the action); a sensing action
+        observes exactly one fluent.
+        """
         if not observation:
-            # A just-executed classical (non-sensing) action produces an
-            # empty observation dict -- nothing to feed back to the native
-            # session, which only tracks state through its own effect
-            # application during sdr_get_next_action() itself.
             return
-        # A sensing action observes exactly one fluent (GroundedAction::observe_predicate_id
-        # is a single predicate id, see cpp/ProblemData.hpp), so this dict
-        # always has exactly one entry.
         observed_value = next(iter(observation.values()))
         native_api.sdr_apply_observation(observed_value.is_true())
 
@@ -200,22 +185,11 @@ class SDRImpl(Engine, ActionSelectorMixin):
 
 
 class CPORMetaEngineImpl(MetaEngine, mixins.OneshotPlannerMixin):
-    """Native-C++-backed restoration of the README's "CPOR Meta Engine"
-    usage pattern (MetaCPORPlanning[classical_planner], e.g.
-    MetaCPORPlanning[tamer]). Previously backed by the legacy C# CPORLib via
-    pythonnet; removed entirely in commit eb4111c without the README or
-    tests/up_test_utils.py/tests/test_meta_cpor.py being updated to match.
+    """The CPOR planner under the ``MetaCPORPlanning[<classical planner>]`` name.
 
-    Honesty note: same as the pre-deletion implementation, the wrapped
-    classical engine (self.engine, e.g. tamer or pyperplan) is validated for
-    ProblemKind compatibility but is NOT actually invoked to drive the
-    native solve -- our C++ core's classical sub-solver (FFSolver, wrapping
-    FF-v2.3) is hardcoded, with no pluggable per-call backend. Wiring a real
-    classical-planner swap into the C++ search would be a substantial
-    architecture change, out of scope here. This class exists to restore
-    MetaCPORPlanning[X] as a resolvable, correctly-solving OneshotPlanner
-    name -- matching what tests/test_meta_cpor.py and the README actually
-    exercise -- not to make the choice of X change native solving behavior.
+    The wrapped classical planner is checked for compatibility, but planning
+    uses the engine's built-in classical planner (FF), so the choice of
+    ``<classical planner>`` does not change the result.
     """
 
     def __init__(self, *args, random_seed: Optional[int] = None, **kwargs):
@@ -249,23 +223,12 @@ class CPORMetaEngineImpl(MetaEngine, mixins.OneshotPlannerMixin):
                heuristic: Optional[Callable[["up.model.state.State"], Optional[float]]] = None,
                timeout: Optional[float] = None,
                output_stream: Optional[IO[str]] = None,
-               ) -> 'PlanGenerationResult':
-
+               ) -> PlanGenerationResult:
         assert isinstance(problem, ContingentProblem)
         assert isinstance(self.engine, mixins.OneshotPlannerMixin)
-
         if not self._supports(problem.kind, self.engine):
-            return PlanGenerationResult(PlanGenerationResultStatus.UNSOLVABLE_PROVEN, None, self.name)
-
-        from up_cpor.problem_grounder import run_my_grounder_and_solve
-        from unified_planning.plans import ContingentPlan
-
-        root_node = run_my_grounder_and_solve(problem, use_cpor_loop=True)
-
-        if not root_node:
-            return PlanGenerationResult(PlanGenerationResultStatus.UNSOLVABLE_PROVEN, None, self.name)
-
-        return PlanGenerationResult(PlanGenerationResultStatus.SOLVED_SATISFICING, ContingentPlan(root_node), self.name)
+            return PlanGenerationResult(PlanGenerationResultStatus.UNSUPPORTED_PROBLEM, None, self.name)
+        return _solve_offline(problem, self.name)
 
     def destroy(self):
         pass
