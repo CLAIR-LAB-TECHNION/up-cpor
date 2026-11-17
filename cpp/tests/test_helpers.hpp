@@ -50,7 +50,7 @@ inline void bridge_add_action(int id, std::vector<int> pre, std::vector<std::pai
 }
 
 /**
- * "mini-unix" (study_notes/00) through the C interface: a file is in
+ * "mini-unix" through the C interface: a file is in
  * directory a or in b (oneof), the agent is in root, and the goal is the file
  * in root. Only `ls` inside a directory tells where the file is.
  *
