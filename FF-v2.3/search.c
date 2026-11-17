@@ -148,13 +148,10 @@ BfsHashEntry_pointer lbfs_hash_entry[BFS_HASH_SIZE];
 
 
 
-/* first_call guards and their lazily-sized State/buffer state, for every
- * search.c function that allocates on its first invocation. Kept at file
- * scope (rather than function-local statics) so search_reset_for_new_problem()
- * can re-arm them when a new problem is loaded into this thread -- these
- * State buffers are sized once from whatever problem happened to trigger the
- * first call and are never otherwise resized; reused as-is for a
- * differently-sized problem loaded later in the same thread, they overflow. */
+/* Buffers that search functions allocate on their first call, sized for the
+ * loaded problem, with their first-call flags. File-scope so that
+ * search_reset_for_new_problem() can free them and re-arm the flags when a
+ * problem of a different size is loaded. */
 static Bool s_ehc_first_call = TRUE;
 static State s_ehc_S, s_ehc_S_;
 static Bool s_search_for_better_state_first_call = TRUE;
@@ -227,13 +224,8 @@ Bool do_enforced_hill_climbing( State *start, State *end )
     s_ehc_first_call = FALSE;
   }
 
-  /* FF's original comment here read "on subsequent calls, the start is
-   * already hashed, as it's the end of the previous calls" -- true for FF's
-   * intended usage (chained sub-searches within one planning episode, where
-   * each call's start is the previous call's reached state). Not true for
-   * us: every call is an independent heuristic evaluation from an unrelated
-   * witness state, so the start state must be hashed every time, not just
-   * on the very first call ever made in this process. */
+  /* Every call is an independent search from its own start state, so the
+   * start state is hashed on every call. */
   hash_plan_state( start, 0 );
 
 
@@ -325,15 +317,8 @@ Bool search_for_better_state( State *S, int h, State *S_, int *h_ )
   while ( TRUE ) {
     if ( lehc_current_start == lehc_current_end ) {
       reset_ehc_hash_entrys();
-      /* tmp was linked into the EHC hash table by hash_ehc_node() above --
-       * freeing it here (the original code did) leaves a dangling pointer in
-       * lehc_hash_entry[], which is only invisible if the process exits
-       * right after (FF's original one-shot-executable design). Called
-       * repeatedly in one process, as our C++ engine does, the next
-       * ff_reset_search_state()/ff_clear_hash_table() call walks that stale
-       * entry and crashes. ff_clear_hash_table() already reclaims
-       * ehc_node->S.F for every hashed node (see its own comment); ownership
-       * of tmp itself belongs to the hash table from here on, not to us. */
+      /* tmp is owned by the EHC hash table (hash_ehc_node above) and is
+       * freed by ff_clear_hash_table(), so it must not be freed here. */
       return FALSE;
     }
     if ( lehc_current_start->depth > depth ) {
@@ -1240,28 +1225,21 @@ void print_state( State S )
 }
 
 /*
- * Clears the global hash table used during the FF search phase.
- * Safely frees all dynamically allocated State fact arrays (S.F) 
- * and the HashEntry nodes themselves, preventing memory leaks 
- * across continuous replanning turns in the C++ engine.
+ * Empties the EHC, best-first and plan-state hash tables, freeing their
+ * entries and the state arrays they own. Called before every search, since
+ * the engine runs many independent searches in one process.
  */
 void ff_clear_hash_table(void) {
     int i;
 
-    // 1. Clear EHC Table 
     EhcHashEntry_pointer ehc_current, ehc_next;
     for (i = 0; i < EHC_HASH_SIZE; i++) {
         ehc_current = lehc_hash_entry[i];
         while (ehc_current != NULL) {
             ehc_next = ehc_current->next;
-            // The State 'S' is inside 'ehc_node'. This EhcNode is still
-            // linked into the persistent lehc_space_head list (never freed,
-            // only its hash-table entry is) and will be reused by a future
-            // search via add_to_ehc_space(). max_F/num_F must be reset
-            // alongside F -- copy_source_to_dest() trusts max_F to reflect
-            // F's actual allocated capacity and skips reallocating when it
-            // looks sufficient, which crashes if F was freed but max_F was
-            // left stale.
+            // The EhcNode itself stays in the lehc_space_head list for reuse,
+            // so only its state array is freed. max_F/num_F are reset with it:
+            // copy_source_to_dest() trusts max_F as the array's capacity.
             if (ehc_current->ehc_node != NULL && ehc_current->ehc_node->S.F != NULL) {
                 free(ehc_current->ehc_node->S.F);
                 ehc_current->ehc_node->S.F = NULL;
@@ -1274,14 +1252,11 @@ void ff_clear_hash_table(void) {
         lehc_hash_entry[i] = NULL;
     }
 
-    // 2. Clear BFS Table 
     BfsHashEntry_pointer bfs_current, bfs_next;
     for (i = 0; i < BFS_HASH_SIZE; i++) {
         bfs_current = lbfs_hash_entry[i];
         while (bfs_current != NULL) {
             bfs_next = bfs_current->next;
-            // The State 'S' is inside 'bfs_node'. Same reasoning as the EHC
-            // case above: reset max_F/num_F alongside F.
             if (bfs_current->bfs_node != NULL && bfs_current->bfs_node->S.F != NULL) {
                 free(bfs_current->bfs_node->S.F);
                 bfs_current->bfs_node->S.F = NULL;
@@ -1294,14 +1269,8 @@ void ff_clear_hash_table(void) {
         lbfs_hash_entry[i] = NULL;
     }
 
-    // 3. Clear the plan-state hash table (lplan_hash_entry). do_enforced_hill_climbing
-    // hashes its `start` state here on every call (see the comment there), and
-    // hash_plan_state() hard exit(1)s if it's asked to re-hash a state already
-    // marked as part of a completed plan (step != -1). FF's original design only
-    // ever cleared this table once per process (a fresh table on first_call);
-    // called repeatedly with independent witness states, as our C++ engine does,
-    // two unrelated searches can legitimately pass the same state, and without
-    // clearing this table between searches that collision aborts the process.
+    // Plan-state table: hash_plan_state() exits if a state is hashed twice, and
+    // independent searches can legitimately visit the same state.
     {
         PlanHashEntry_pointer plan_current, plan_next;
         for (i = 0; i < PLAN_HASH_SIZE; i++) {
@@ -1320,11 +1289,8 @@ void ff_clear_hash_table(void) {
 }
 
 /*
- * See the doc comment on this function in search.h. Frees each lazily-sized
- * State/buffer that a first_call-guarded search.c function has allocated for
- * the problem that was loaded before this one, and re-arms every first_call
- * guard so the next call to each of those functions rebuilds them sized to
- * the new problem's gnum_ft_conn/gnum_ef_conn.
+ * Frees the first-call buffers of the search functions and re-arms their
+ * first-call flags, so the next calls allocate them for the new problem's size.
  */
 void search_reset_for_new_problem(void) {
     if (s_ehc_S.F) { free(s_ehc_S.F); s_ehc_S.F = NULL; s_ehc_S.max_F = 0; s_ehc_S.num_F = 0; }
@@ -1362,28 +1328,12 @@ void search_reset_for_new_problem(void) {
     if (s_result_to_dest_del) { free(s_result_to_dest_del); s_result_to_dest_del = NULL; }
     s_result_to_dest_first_call = TRUE;
 
-    /* lcurrent_goals (relax.c) and lehc_space_head/lplan_hash_entry etc. are
-     * already handled: lcurrent_goals is (re)allocated by do_enforced_hill_climbing's
-     * own first_call block above, which s_ehc_first_call = TRUE just re-armed;
-     * the EHC/BFS/plan hash tables and lehc_space_head are rebuilt by that
-     * same block and don't hold problem-sized buffers of their own.
+    /* lcurrent_goals and the EHC/best-first/plan tables are rebuilt by
+     * do_enforced_hill_climbing's first-call block, re-armed above.
      *
-     * KNOWN LEAK, INTENTIONALLY NOT FIXED HERE: lehc_space_head/lehc_space_end
-     * (EhcNode arena) and lbfs_space_head/lbfs_space_had (BfsNode arena) are
-     * abandoned, not freed, when a new problem overwrites these pointers via the
-     * first_call rebuild triggered above -- confirmed via code review. A
-     * straightforward "walk the chain and free every node" fix was attempted and
-     * reproducibly segfaulted on the second problem load in the same process
-     * (crash inside the following search, consistent with heap corruption from a
-     * double-free): lbfs_space_head is reassigned to a *fresh* new_BfsNode() on
-     * EVERY do_best_first_search() call, not just the first (see that function --
-     * this is pre-existing FF-v2.3 behavior, not introduced this session), and
-     * lbfs_space_had is never reset between those calls either, so within a
-     * single problem's lifetime (compute_heuristic can trigger many
-     * do_best_first_search calls) the true ownership/aliasing of these chains is
-     * more complex than a single linear list -- unwinding that safely is a
-     * distinct, deeper piece of FF-v2.3 lifecycle work than this fix's scope.
-     * The leak itself is bounded (at most one abandoned arena per problem load,
-     * not per search step) and fully reclaimed at process exit; leaving it
-     * documented rather than risking the crash is the safer trade-off. */
+     * The EhcNode and BfsNode arenas (lehc_space_head, lbfs_space_head) are
+     * not freed: FF reassigns lbfs_space_head on every best-first search, so
+     * their nodes are shared in ways a simple list walk can't free safely.
+     * This leaves at most one abandoned arena per problem load, reclaimed at
+     * process exit. */
 }

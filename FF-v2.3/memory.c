@@ -637,12 +637,8 @@ EhcNode *new_EhcNode( void )
 
   result->new_goal = -1;
 
-  /* result->S.F must be allocated here, not left NULL: callers
-   * (add_to_ehc_space, search_for_better_state) write into it via
-   * copy_source_to_dest()/source_to_dest(), which do dest->F[i] =
-   * source->F[i] with no NULL check. gnum_ft_conn is set once by
-   * ff_load_problem() before any search begins, so it's always valid by the
-   * time a search is running (the only context new_EhcNode() is called in). */
+  /* Callers copy states into result->S without allocating it, so it is
+   * allocated here for the loaded problem's number of facts. */
   make_state( &result->S, gnum_ft_conn > 0 ? gnum_ft_conn : 1 );
   result->S.max_F = gnum_ft_conn;
 

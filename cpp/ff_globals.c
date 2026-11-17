@@ -1,3 +1,5 @@
+/* Definitions of FF's global variables (declared extern in ff.h). FF's own
+ * main.c defines them in the standalone planner; it is not part of this build. */
 #include "../FF-v2.3/ff.h"
 float gtempl_time, greach_time, grelev_time, gconn_time;
 float gsearch_time;
@@ -79,4 +81,3 @@ int gnum_in_plan_E;
 int gplan_ops[MAX_PLAN_LENGTH];
 int gnum_plan_ops;
 State gplan_states[MAX_PLAN_LENGTH + 1];
-void make_search_space(void) {}

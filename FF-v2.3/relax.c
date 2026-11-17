@@ -142,11 +142,9 @@ int lnum_used_O;
 
 int lh;
 
-/* first_call guards and their associated lazily-sized state, for every
- * relax.c function that allocates buffers on its first invocation. Kept at
- * file scope (rather than function-local statics) so relax_reset_for_new_problem()
- * can re-arm them when a new problem is loaded into this thread -- see the
- * doc comment on relax_reset_for_new_problem() in relax.h. */
+/* First-call flags (and first-call buffers) of the relax.c functions that
+ * allocate on their first call. File-scope so relax_reset_for_new_problem()
+ * can re-arm them. */
 static Bool s_collect_A_info_first_call = TRUE;
 static Bool s_build_fixpoint_first_call = TRUE;
 static Bool s_extract_1P_first_call = TRUE;
@@ -239,10 +237,8 @@ void relax_reset_for_new_problem( void )
 
   int i;
 
-  /* lcurrent_goals is (re)allocated by do_enforced_hill_climbing's own
-   * first_call block (search.c), which search_reset_for_new_problem() also
-   * re-arms whenever a new problem loads -- free the old buffer here first,
-   * since that block's make_state() call doesn't check for one. */
+  /* lcurrent_goals is reallocated by do_enforced_hill_climbing's first call
+   * (search.c), which doesn't free an existing buffer. */
   if ( lcurrent_goals.F ) { free( lcurrent_goals.F ); lcurrent_goals.F = NULL; lcurrent_goals.max_F = 0; lcurrent_goals.num_F = 0; }
 
   if ( gA ) { free( gA ); gA = NULL; }
