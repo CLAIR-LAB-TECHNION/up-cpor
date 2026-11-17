@@ -1,0 +1,6 @@
+(define (problem bomb-4)
+  (:domain bomb)
+  (:objects p1 p2 p3 p4 - package t1 - toilet)
+  (:init (unknown (armed p1)) (unknown (armed p2)) (unknown (armed p3)) (unknown (armed p4))
+         (oneof (armed p1) (armed p2) (armed p3) (armed p4)))
+  (:goal (and (not (armed p1)) (not (armed p2)) (not (armed p3)) (not (armed p4)))))

@@ -1,0 +1,7 @@
+(define (problem scan-4)
+  (:domain scan)
+  (:init (adj l1 l2) (adj l2 l1) (adj l2 l3) (adj l3 l2) (adj l3 l4) (adj l4 l3)
+         (at l1) (charged)
+         (unknown (gold l2)) (unknown (gold l3)) (unknown (gold l4))
+         (oneof (gold l2) (gold l3) (gold l4)))
+  (:goal (have)))

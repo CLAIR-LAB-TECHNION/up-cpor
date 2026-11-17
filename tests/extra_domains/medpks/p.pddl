@@ -1,0 +1,5 @@
+(define (problem medpks-3)
+  (:domain medpks)
+  (:init (unknown (ill i1)) (unknown (ill i2)) (unknown (ill i3))
+         (oneof (ill i1) (ill i2) (ill i3)))
+  (:goal (and (cured) (not (dead)))))

@@ -1,6 +1,8 @@
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
+
+# Benchmark domains (tests/<name>/d.pddl and p.pddl).
 DOMAINS = (
     "blocks2",
     "blocks3",
@@ -12,3 +14,24 @@ DOMAINS = (
     "unix1",
     "wumpus05",
 )
+
+# Benchmark domains not used by the meta-engine tests.
+MORE_DOMAINS = ("doors7", "unix9")
+
+# Small domains written to exercise specific features (tests/extra_domains/<name>/):
+#   scan    a sensing action with an effect      bomb, bomb8   negative goals, conditional effects
+#   lights  independent unknowns, an or-constraint, conditional effects on negated conditions
+#   keys    two levels of uncertainty, typed objects, a disjunctive goal
+#   grid    a localization corridor               medpks, medpks6  dead ends (forall effects in medpks6)
+#   elog, elog3  logistics with sensing           rocks, rocks6    rocksample-style, disjunctive goals
+EXTRA_DOMAINS_DIR = TESTS_DIR / "extra_domains"
+EXTRA_DOMAINS = (
+    "scan", "bomb", "bomb8", "lights", "keys", "grid",
+    "medpks", "medpks6", "elog", "elog3", "rocks", "rocks6",
+)
+
+
+def domain_files(domain: str):
+    """(domain file, problem file) of a benchmark or extra domain."""
+    folder = EXTRA_DOMAINS_DIR / domain if domain in EXTRA_DOMAINS else TESTS_DIR / domain
+    return str(folder / "d.pddl"), str(folder / "p.pddl")
