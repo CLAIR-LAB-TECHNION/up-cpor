@@ -1,103 +1,39 @@
-#include <iostream>
-#include <cassert>
-#include <vector>
-#include "../ProblemData.hpp"
-#include "../State.hpp"
-#include "../Evaluator.hpp"
-
-// Simple macro to emulate GTest/Catch2 assertions
-#define TEST_CHECK(name, condition) \
-    if (!(condition)) { \
-        std::cerr << "[FAILED] " << name << std::endl; \
-        exit(1); \
-    } else { \
-        std::cout << "[PASSED] " << name << std::endl; \
-    }
-
-void initialize_test_environment() {
-    reset_global_problem();
-    get_global_problem().total_predicates = 10;
-    get_global_problem().total_functions = 0;
-    int blocks = (10 / 64) + 1;
-    get_global_problem().comparable_mask.assign(blocks, ~0ULL);
-}
-
-void test_three_valued_truth_tables() {
-    std::cout << "\n--- Running Truth Table Tests ---\n";
-    PartiallySpecifiedState state(10, 0);
-    
-    state.set_known_value(0, true);   // F0 is True
-    state.set_known_value(1, false);  // F1 is False
-    state.set_unknown(2);             // F2 is Unknown
-
-    // AND TESTS
-    std::vector<int> rpn_and_true_unk = {0, 2, OP_AND};
-    TEST_CHECK("AND(True, Unknown) == Unknown", 
-        Evaluator::evaluate_rpn_raw(rpn_and_true_unk, state) == VAL_UNKNOWN);
-
-    std::vector<int> rpn_and_false_unk = {1, 2, OP_AND};
-    TEST_CHECK("AND(False, Unknown) == False", 
-        Evaluator::evaluate_rpn_raw(rpn_and_false_unk, state) == VAL_FALSE);
-
-    // OR TESTS
-    std::vector<int> rpn_or_true_unk = {0, 2, OP_OR};
-    TEST_CHECK("OR(True, Unknown) == True", 
-        Evaluator::evaluate_rpn_raw(rpn_or_true_unk, state) == VAL_TRUE);
-
-    std::vector<int> rpn_or_false_unk = {1, 2, OP_OR};
-    TEST_CHECK("OR(False, Unknown) == Unknown", 
-        Evaluator::evaluate_rpn_raw(rpn_or_false_unk, state) == VAL_UNKNOWN);
-
-    // NOT TESTS
-    std::vector<int> rpn_not_unk = {2, OP_NOT};
-    TEST_CHECK("NOT(Unknown) == Unknown", 
-        Evaluator::evaluate_rpn_raw(rpn_not_unk, state) == VAL_UNKNOWN);
-        
-    std::vector<int> rpn_not_false = {1, OP_NOT};
-    TEST_CHECK("NOT(False) == True", 
-        Evaluator::evaluate_rpn_raw(rpn_not_false, state) == VAL_TRUE);
-}
-
-void test_evaluation_modes() {
-    std::cout << "\n--- Running Evaluation Mode Tests ---\n";
-    PartiallySpecifiedState state(10, 0);
-    state.set_unknown(5); // F5 is Unknown
-
-    std::vector<int> rpn_single_unk = {5};
-
-    TEST_CHECK("PESSIMISTIC mode on Unknown returns False", 
-        Evaluator::evaluate(rpn_single_unk, state, EvalMode::PESSIMISTIC) == false);
-
-    TEST_CHECK("OPTIMISTIC mode on Unknown returns True", 
-        Evaluator::evaluate(rpn_single_unk, state, EvalMode::OPTIMISTIC) == true);
-}
-
-void test_complex_state_integration() {
-    std::cout << "\n--- Running State Integration Tests ---\n";
-    PartiallySpecifiedState state(10, 0);
-    
-    state.set_known_value(3, true);   
-    state.set_known_value(4, true);   
-    state.set_unknown(5);             
-
-    // Formula: (F3 AND F4) AND F5 => (True AND True) AND Unknown => Unknown
-    std::vector<int> complex_rpn = {3, 4, OP_AND, 5, OP_AND};
-    
-    TEST_CHECK("Complex RPN resolves to Unknown", 
-        Evaluator::evaluate_rpn_raw(complex_rpn, state) == VAL_UNKNOWN);
-        
-    // Mode application on complex formula
-    TEST_CHECK("Complex RPN (Pessimistic) is False", 
-        Evaluator::evaluate(complex_rpn, state, EvalMode::PESSIMISTIC) == false);
-}
+// Evaluator: three-valued RPN evaluation, evaluation modes, and flat_conjunction.
+#include <stdexcept>
+#include "test_helpers.hpp"
 
 int main() {
-    initialize_test_environment();
-    
-    test_three_valued_truth_tables();
-    test_evaluation_modes();
-    test_complex_state_integration();
-    
-    std::cout << "\nALL EVALUATOR TESTS PASSED SUCCESSFULLY.\n";
+    fresh_problem(10);
+    PartiallySpecifiedState state(10);
+    state.set_known_value(0, true);   // fact 0 TRUE
+    state.set_known_value(1, false);  // fact 1 FALSE
+                                      // fact 2 UNKNOWN
+
+    check(Evaluator::evaluate_rpn_raw({0, 2, OP_AND}, state) == VAL_UNKNOWN, "TRUE and UNKNOWN = UNKNOWN");
+    check(Evaluator::evaluate_rpn_raw({1, 2, OP_AND}, state) == VAL_FALSE, "FALSE and UNKNOWN = FALSE");
+    check(Evaluator::evaluate_rpn_raw({0, 2, OP_OR}, state) == VAL_TRUE, "TRUE or UNKNOWN = TRUE");
+    check(Evaluator::evaluate_rpn_raw({1, 2, OP_OR}, state) == VAL_UNKNOWN, "FALSE or UNKNOWN = UNKNOWN");
+    check(Evaluator::evaluate_rpn_raw({2, OP_NOT}, state) == VAL_UNKNOWN, "not UNKNOWN = UNKNOWN");
+    check(Evaluator::evaluate_rpn_raw({1, OP_NOT}, state) == VAL_TRUE, "not FALSE = TRUE");
+    check(Evaluator::evaluate_rpn_raw({0, 1, OP_EQUALS}, state) == VAL_FALSE, "TRUE = FALSE is FALSE");
+    check(Evaluator::evaluate_rpn_raw({0, 2, OP_EQUALS}, state) == VAL_UNKNOWN, "anything = UNKNOWN is UNKNOWN");
+    check(Evaluator::evaluate_rpn_raw({}, state) == VAL_TRUE, "the empty formula is TRUE");
+    check(Evaluator::evaluate_rpn_raw({0, 0, OP_AND, 2, OP_AND}, state) == VAL_UNKNOWN, "a left-folded chain");
+
+    check(!Evaluator::evaluate({2}, state, EvalMode::PESSIMISTIC), "PESSIMISTIC: UNKNOWN counts as false");
+    check(Evaluator::evaluate({2}, state, EvalMode::OPTIMISTIC), "OPTIMISTIC: UNKNOWN counts as true");
+
+    bool threw = false;
+    try { Evaluator::evaluate_rpn_raw({0, OP_AND}, state); } catch (const std::runtime_error&) { threw = true; }
+    check(threw, "a malformed formula throws");
+
+    auto lits = flat_conjunction({4, 1, OP_NOT, OP_AND});
+    check(lits.first && lits.second.size() == 2 && lits.second[0] == std::make_pair(4, true) &&
+          lits.second[1] == std::make_pair(1, false), "flat_conjunction reads a conjunction of literals");
+    check(!flat_conjunction({4, 1, OP_OR}).first, "flat_conjunction rejects OR");
+    check(!flat_conjunction({4, 1, OP_AND, OP_NOT}).first, "flat_conjunction rejects a negated conjunction");
+    check(flat_conjunction({}).first && flat_conjunction({}).second.empty(), "flat_conjunction: empty formula");
+
+    std::cout << "All Evaluator tests passed." << std::endl;
     return 0;
 }
