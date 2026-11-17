@@ -12,14 +12,23 @@ More information about SDR can be found in the paper: "Replanning in Domains wit
 
 # Installation
 
-Clone the project and open a terminal in the project directory. Create a fresh environment:
+The native core needs CMake 3.15+, a C++20 compiler and the Z3 development headers (`libz3-dev` on Debian/Ubuntu).
+
+Clone the project and open a terminal in the project directory. Create a fresh environment, either with conda:
 
 ```bash
 conda create -n up_cpor_env python=3.11
 conda activate up_cpor_env
 ```
 
-Finally, use pip to install the required dependencies:
+or with a virtual environment:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Then use pip to install the required dependencies:
 
 ```bash
 pip install -r requirements.txt
@@ -97,6 +106,30 @@ with ActionSelector(name='SDRPlanning', problem=problem) as solver:
         observation = simulated_env.apply(action)
         solver.update(observation)
 ```
+
+### Command line
+
+```bash
+up-cpor-run domain.pddl problem.pddl plan.dot            # CPOR: write the plan tree as a DOT graph
+up-cpor-run domain.pddl problem.pddl plan.dot online     # SDR: 10 online episodes in a simulated environment
+```
+
+# Notes on semantics
+
+- A sensing action observes exactly one fluent. Effects declared on a sensing action are ignored, as unified-planning's `SimulatedExecutionEnvironment` ignores them.
+- `oneof` and `or` constraints describe the initial state; the planner stops using one as soon as an action may have falsified it.
+
+# Testing
+
+```bash
+pytest                                   # all Python tests (tests/)
+pytest up_cpor/test_grounder.py          # formula compilation unit tests
+cd cpp/build && ctest --output-on-failure  # C++ test programs
+```
+
+`tests/test_plan_correctness.py` executes every returned plan in every possible initial world (a sample for the largest domains); `tests/extra_domains/` holds small domains that exercise specific features (sensing actions with effects, dead ends, disjunctive goals, `forall` effects, ...).
+
+Setting `CPOR_DEBUG_STATS=1` prints search statistics, and `CPOR_DEBUG_FALLBACK=1` prints why the CPOR loop fell back to the exhaustive search.
 
 # Notebooks
 
