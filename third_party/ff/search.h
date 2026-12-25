@@ -1,3 +1,4 @@
+/* Modified for up-cpor on 2026-12-25. */
 
 
 /*********************************************************************
@@ -71,7 +72,7 @@
 
 
 
-Bool do_enforced_hill_climbing( State *start, State *end );
+Bool do_enforced_hill_climbing( void );
 
 
 

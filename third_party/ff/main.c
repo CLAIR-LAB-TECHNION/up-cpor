@@ -1,3 +1,4 @@
+/* Modified for up-cpor on 2026-12-25. */
 
 
 /*********************************************************************
@@ -68,8 +69,6 @@
 #include "inst_easy.h"
 #include "inst_hard.h"
 #include "inst_final.h"
-
-#include "orderings.h"
 
 #include "relax.h"
 #include "search.h"
@@ -395,13 +394,6 @@ int gnum_ft_conn;
 
 
 
-/* the goal state, divided into subsets
- */
-State *ggoal_agenda;
-int gnum_goal_agenda;
-
-
-
 /* byproduct of fixpoint: applicable actions
  */
 int *gA;
@@ -428,13 +420,6 @@ int gnum_in_plan_E;
  */
 int gplan_ops[MAX_PLAN_LENGTH];
 int gnum_plan_ops = 0;
-
-
-
-/* stores the states that the current plan goes through
- * ( for knowing where new agenda entry starts from )
- */
-State gplan_states[MAX_PLAN_LENGTH + 1];
 
 
 
@@ -496,8 +481,6 @@ int main( int argc, char *argv[] )
   
   struct tms start, end;
 
-  State current_start, current_end;
-  int i, j;
   Bool found_plan;
 
 
@@ -664,41 +647,7 @@ int main( int argc, char *argv[] )
 
   times( &start );
 
-  /* another quick preprocess: approximate goal orderings and split
-   * goal set into sequence of smaller sets, the goal agenda
-   */
-  compute_goal_agenda();
-
-  /* make space in plan states info, and relax
-   */
-  for ( i = 0; i < MAX_PLAN_LENGTH + 1; i++ ) {
-    make_state( &(gplan_states[i]), gnum_ft_conn );
-    gplan_states[i].max_F = gnum_ft_conn;
-  }
-  make_state( &current_start, gnum_ft_conn );
-  current_start.max_F = gnum_ft_conn;
-  make_state( &current_end, gnum_ft_conn );
-  current_end.max_F = gnum_ft_conn;
-  initialize_relax();
-
-
-  source_to_dest( &(gplan_states[0]), &ginitial_state );
-
-  source_to_dest( &current_start, &ginitial_state );
-  source_to_dest( &current_end, &(ggoal_agenda[0]) );
-
-  for ( i = 0; i < gnum_goal_agenda; i++ ) {
-    if ( !do_enforced_hill_climbing( &current_start, &current_end ) ) {
-      break;
-    }
-    source_to_dest( &current_start, &(gplan_states[gnum_plan_ops]) );
-    if ( i < gnum_goal_agenda - 1 ) {
-      for ( j = 0; j < ggoal_agenda[i+1].num_F; j++ ) {
-	current_end.F[current_end.num_F++] = ggoal_agenda[i+1].F[j];
-      }
-    }
-  }
-  found_plan = ( i == gnum_goal_agenda ) ? TRUE : FALSE;
+  found_plan = do_enforced_hill_climbing();
 
   if ( !found_plan ) {
     printf("\n\nEnforced Hill-climbing failed !");

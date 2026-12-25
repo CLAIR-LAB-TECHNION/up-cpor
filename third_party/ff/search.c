@@ -1,3 +1,4 @@
+/* Modified for up-cpor on 2026-12-25. */
 
 
 /*********************************************************************
@@ -53,8 +54,7 @@
  *
  * Description: implementation of routines that search the state space
  *
- *              ADL version, Goal Agenda driven
- *                           Enforced Hill-climbing enhanced with
+ *              ADL version, Enforced Hill-climbing enhanced with
  *                           informed Goal Added Deletion Heuristic,
  *
  *                           and, alternatively, standard Best First Search
@@ -102,12 +102,6 @@
 
 
 
-
-
-
-/* in agenda driven algorithm, the current set of goals is this
- */
-State lcurrent_goals;
 
 
 
@@ -171,7 +165,7 @@ BfsHashEntry_pointer lbfs_hash_entry[BFS_HASH_SIZE];
 
 
 
-Bool do_enforced_hill_climbing( State *start, State *end )
+Bool do_enforced_hill_climbing( void )
 
 {
 
@@ -185,10 +179,7 @@ Bool do_enforced_hill_climbing( State *start, State *end )
     for ( i = 0; i < PLAN_HASH_SIZE; i++ ) {
       lplan_hash_entry[i] = NULL;
     }
-    /* on subsequent calls, the start is already hashed, as it's the end
-     * of the previous calls
-     */
-    hash_plan_state( start, 0 );
+    hash_plan_state( &ginitial_state, 0 );
     
     lehc_space_head = new_EhcNode();
     lehc_space_end = lehc_space_head;
@@ -205,19 +196,14 @@ Bool do_enforced_hill_climbing( State *start, State *end )
     make_state( &S_, gnum_ft_conn );
     S_.max_F = gnum_ft_conn;
 
-    make_state( &lcurrent_goals, gnum_ft_conn );
-    lcurrent_goals.max_F = gnum_ft_conn;
-
     first_call = FALSE;
   }
   
   /* start enforced Hill-climbing
    */
 
-  source_to_dest( &lcurrent_goals, end );  
-
-  source_to_dest( &S, start );
-  h = get_1P_and_H( &S, &lcurrent_goals );
+  source_to_dest( &S, &ginitial_state );
+  h = get_1P_and_H( &S );
 
   if ( h == INFINITY ) {
     return FALSE;
@@ -381,7 +367,7 @@ int expand_first_node( int h )
     fc = FALSE;
   }
 
-  h_ = get_1P_and_H( &(lehc_current_start->S), &lcurrent_goals );
+  h_ = get_1P_and_H( &(lehc_current_start->S) );
     
   if ( h_ == INFINITY ) {
     lehc_current_start = lehc_current_start->next;
@@ -658,7 +644,6 @@ void extract_plan_fragment( State *S )
     }
     start->next_step = hash_plan_state( states[j], gnum_plan_ops + 1 );
     start = start->next_step;
-    source_to_dest( &(gplan_states[gnum_plan_ops+1]), states[j] );
     gplan_ops[gnum_plan_ops++] = ops[j];
   }
 
@@ -895,7 +880,7 @@ void add_to_bfs_space( State *S, int op, BfsNode *father )
     return;
   }
 
-  h = get_1P( S, &ggoal_state );
+  h = get_1P( S );
 
   if ( h == INFINITY ) {
     return;
@@ -930,7 +915,6 @@ void extract_plan( BfsNode *last )
 
   BfsNode *i;
   int ops[MAX_PLAN_LENGTH], num_ops;
-  State_pointer states[MAX_PLAN_LENGTH];
   int j;
 
   num_ops = 0;
@@ -940,13 +924,11 @@ void extract_plan( BfsNode *last )
 	     MAX_PLAN_LENGTH);
       exit( 1 );
     }
-    states[num_ops] = &(i->S);
     ops[num_ops++] = i->op;
   }
 
   gnum_plan_ops = 0;
   for ( j = num_ops - 1; j > -1; j-- ) {
-    source_to_dest( &(gplan_states[gnum_plan_ops+1]), states[j] );
     gplan_ops[gnum_plan_ops++] = ops[j];
   }
 

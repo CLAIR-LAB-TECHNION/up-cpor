@@ -1,3 +1,4 @@
+/* Modified for up-cpor on 2026-12-25. */
 
 
 /*********************************************************************
@@ -106,12 +107,6 @@
 
 
 
-/* in agenda driven algorithm, the current set of goals is this
- */
-State lcurrent_goals;
-
-
-
 /* fixpoint
  */
 int *lF;
@@ -207,24 +202,11 @@ Bool LESS( int a, int b )
 
 
 
-void initialize_relax( void )
-
-{
-
-  make_state( &lcurrent_goals, gnum_ft_conn );
-  lcurrent_goals.max_F = gnum_ft_conn;
-
-}
-
-
-
-int get_1P_and_H( State *S, State *current_goals )
+int get_1P_and_H( State *S )
 
 {
 
   int h, max;
-
-  source_to_dest( &lcurrent_goals, current_goals );  
 
   gevaluated_states++;
 
@@ -243,13 +225,11 @@ int get_1P_and_H( State *S, State *current_goals )
 
 
 
-int get_1P( State *S, State *current_goals )
+int get_1P( State *S )
 
 {
 
   int h, max;
-
-  source_to_dest( &lcurrent_goals, current_goals );  
 
   gevaluated_states++;
 
@@ -557,15 +537,15 @@ Bool all_goals_activated( int time )
 
   int i;
 
-  for ( i = 0; i < lcurrent_goals.num_F; i++ ) {
-    if ( !gft_conn[lcurrent_goals.F[i]].in_F ) {
+  for ( i = 0; i < ggoal_state.num_F; i++ ) {
+    if ( !gft_conn[ggoal_state.F[i]].in_F ) {
       return FALSE;
     }
   }
 
-  for ( i = 0; i < lcurrent_goals.num_F; i++ ) {
-    if ( gft_conn[lcurrent_goals.F[i]].level == INFINITY ) {
-      gft_conn[lcurrent_goals.F[i]].level = time;
+  for ( i = 0; i < ggoal_state.num_F; i++ ) {
+    if ( gft_conn[ggoal_state.F[i]].level == INFINITY ) {
+      gft_conn[ggoal_state.F[i]].level = time;
     }
   }
 
@@ -745,8 +725,8 @@ int initialize_goals( int max )
   }
 
   max_goal_level = 0;
-  for ( i = 0; i < lcurrent_goals.num_F; i++ ) {
-    ft = lcurrent_goals.F[i];
+  for ( i = 0; i < ggoal_state.num_F; i++ ) {
+    ft = ggoal_state.F[i];
     if ( gft_conn[ft].level == INFINITY ) {
       return INFINITY;
     }

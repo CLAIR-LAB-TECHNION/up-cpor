@@ -1,3 +1,4 @@
+/* Modified for up-cpor on 2026-12-25. */
 
 /*********************************************************************
  * (C) Copyright 2001 Albert Ludwigs University Freiburg
@@ -940,11 +941,6 @@ typedef struct _FtConn {
   int *D;
   int num_D;
 
-  /* members for orderings preprocessing
-   */
-  int *False;
-  int num_False;
-
   /* members for relaxed fixpoint computation
    */
   int level;
@@ -1430,13 +1426,6 @@ extern int gnum_ft_conn;
 
 
 
-/* the goal state, divided into subsets
- */
-extern State *ggoal_agenda;
-extern int gnum_goal_agenda;
-
-
-
 /* applicable actions
  */
 extern int *gA;
@@ -1463,12 +1452,6 @@ extern int gnum_in_plan_E;
  */
 extern int gplan_ops[MAX_PLAN_LENGTH];
 extern int gnum_plan_ops;
-
-
-
-/* stores the states that the current plan goes through
- */
-extern State gplan_states[MAX_PLAN_LENGTH + 1];
 
 
 

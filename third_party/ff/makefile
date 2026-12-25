@@ -1,4 +1,5 @@
 #!/bin/sh
+# Modified for up-cpor on 2026-12-25.
 #
 # Makefile for FF v 1.0
 #
@@ -53,7 +54,6 @@ SOURCES 	= main.c \
 	inst_easy.c \
 	inst_hard.c \
 	inst_final.c \
-	orderings.c \
 	relax.c \
 	search.c
 

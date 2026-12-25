@@ -1,3 +1,4 @@
+/* Modified for up-cpor on 2026-12-25. */
 
 
 
@@ -71,9 +72,8 @@ Bool LESS( int a, int b );
 
 
 
-void initialize_relax( void );
-int get_1P_and_H( State *S, State *current_goals );
-int get_1P( State *S, State *current_goals );
+int get_1P_and_H( State *S );
+int get_1P( State *S );
 void get_A( State *S );
 void collect_A_info( void );
 
