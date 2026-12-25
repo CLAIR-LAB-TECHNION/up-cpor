@@ -115,7 +115,7 @@ bool RegressionBelief::entails(Formula f, const std::vector<Literal>& assuming) 
   std::vector<Formula> refuting(assuming.begin(), assuming.end());
   refuting.push_back(~f);
   FormulaPool& formulas = shared_->formulas;
-  const bool entailed = !initial_->possible(formulas, at_start(formulas.conjunction(std::move(refuting))));
+  const bool entailed = !initial_->possible(formulas, at_start(formulas.conjunction(refuting)));
   if (entailed && assuming.empty()) learn(f);
   trace("entails", f, assuming, entailed);
   return entailed;

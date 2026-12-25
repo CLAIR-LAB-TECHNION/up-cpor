@@ -35,7 +35,7 @@ BeliefSpace explore_beliefs(const Problem& problem) {
   for (std::size_t b = 0; b < beliefs.size(); ++b) {
     choices.emplace_back();
     for (const Action& action : problem.actions) {
-      const States states = beliefs[b];
+      const States& states = beliefs[b];
       if (!all_satisfy(states, action.precondition)) continue;
       States by_value[2];
       for (const State& s : states) {

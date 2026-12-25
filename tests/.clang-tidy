@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Switched off here:
+#   bugprone-throwing-static-initialization    a test program that cannot start has failed
+#   clang-analyzer-*                           it follows every branch of the macros of the test framework, for minutes
+InheritParentConfig: true
+Checks: "-bugprone-throwing-static-initialization,-clang-analyzer-*"

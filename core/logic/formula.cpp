@@ -26,7 +26,7 @@ std::size_t FormulaPool::hash_parts(const Formula* first, const Formula* last) c
   return static_cast<std::size_t>(h);
 }
 
-Formula FormulaPool::conjunction(std::vector<Formula> parts) {
+Formula FormulaPool::conjunction(const std::vector<Formula>& parts) {
   std::vector<Formula> flat;
   for (Formula part : parts) {
     if (kind(part) == Kind::Conjunction && !is_one_part(part)) {
@@ -70,7 +70,7 @@ Formula FormulaPool::as_one_part(Formula f) {
 
 Formula FormulaPool::disjunction(std::vector<Formula> parts) {
   for (Formula& part : parts) part = ~part;
-  return ~conjunction(std::move(parts));
+  return ~conjunction(parts);
 }
 
 template <class Skip, class Visit>

@@ -261,11 +261,11 @@ TEST_CASE("blocks in one of two configurations") {
   Problem problem(std::vector<std::string>(std::size_t{2 + kBlocks} * kBlocks, "f"));
   FormulaPool& pool = problem.formulas;
   std::set<int> moves, observations;
-  const auto move = [&](std::vector<Formula> precondition, std::initializer_list<Literal> effects) {
+  const auto move = [&](const std::vector<Formula>& precondition, std::initializer_list<Literal> effects) {
     std::vector<Effect> unconditional;
     for (Literal l : effects) unconditional.push_back({Formula(true), l});
     moves.insert(static_cast<int>(problem.actions.size()));
-    problem.add_action("move", pool.conjunction(std::move(precondition)), unconditional);
+    problem.add_action("move", pool.conjunction(precondition), unconditional);
   };
   for (int f = 0; f < problem.facts(); ++f) {
     observations.insert(f);

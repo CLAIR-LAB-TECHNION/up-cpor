@@ -84,7 +84,7 @@ Formula random_formula(FormulaPool& pool, int depth, Rng& rng) {
       parts.push_back(~random_formula(pool, depth - 1, rng));
     }
   }
-  return pool.conjunction(std::move(parts));
+  return pool.conjunction(parts);
 }
 
 std::shared_ptr<Problem> random_problem(const RandomProblemOptions& options, Rng& rng) {
@@ -130,7 +130,7 @@ std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng) {
     for (std::uint64_t way = 0, ways = 2 + rng.below(4); way < ways; ++way) {
       std::vector<Formula> required{at(stage)};
       for (int fact : some_of(all_facts(hidden), 2, rng)) required.emplace_back(Literal(fact, rng.coin()));
-      problem->add_action("go", problem->formulas.conjunction(std::move(required)),
+      problem->add_action("go", problem->formulas.conjunction(required),
                           {{Formula(true), ~at(stage)}, {Formula(true), at(stage + 1)}});
     }
   }

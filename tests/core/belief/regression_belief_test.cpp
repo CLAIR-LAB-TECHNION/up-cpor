@@ -20,9 +20,7 @@ using namespace cpor;
 
 namespace {
 
-Formula conjunction(Problem& problem, std::vector<Formula> parts) {
-  return problem.formulas.conjunction(std::move(parts));
-}
+Formula conjunction(Problem& problem, const std::vector<Formula>& parts) { return problem.formulas.conjunction(parts); }
 
 /// Three rooms, and an action that shows which of them the robot may be in.
 struct Rooms {

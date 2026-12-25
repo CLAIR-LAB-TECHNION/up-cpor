@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <memory>
+#include <utility>
 
 #include "bindings/bindings.hpp"
 #include "sdr/conjunctive_form.hpp"
@@ -21,7 +22,7 @@ void register_planning_failure(py::module_& m) {
   type.call_once_and_store_result([&] { return py::exception<PlanningFailure>(m, "PlanningFailure"); });
   py::register_exception_translator([](std::exception_ptr error) {
     try {
-      if (error) std::rethrow_exception(error);
+      if (error) std::rethrow_exception(std::move(error));
     } catch (const PlanningFailure& failure) {
       const py::object exception = type.get_stored()(failure.what());
       exception.attr("outcome") = failure.outcome;
@@ -57,10 +58,8 @@ void bind_sdr(py::module_& m) {
       .def("actions_of", &KnowledgeTranslation::actions_of, py::arg("plan"));
 
   py::class_<OnlinePlanner>(m, "OnlinePlanner")
-      .def(py::init([](std::shared_ptr<Problem> problem, std::shared_ptr<ClassicalPlanner> classical,
-                       std::shared_ptr<Sampler> sampler, int sample_size, std::shared_ptr<Run> run) {
-             return OnlinePlanner(problem, classical, sampler, sample_size, run);
-           }),
+      .def(py::init<std::shared_ptr<Problem>, std::shared_ptr<ClassicalPlanner>, std::shared_ptr<Sampler>, int,
+                    std::shared_ptr<Run>>(),
            py::arg("problem"), py::arg("classical_planner"), py::arg("sampler"), py::arg("sample_size"),
            py::arg("run"));
 

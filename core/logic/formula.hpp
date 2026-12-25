@@ -60,7 +60,7 @@ class FormulaPool {
   std::vector<Formula> parts(Formula f) const;
 
   /// Nested conjunctions, constants, repeated and contradictory parts are simplified away.
-  Formula conjunction(std::vector<Formula> parts);
+  Formula conjunction(const std::vector<Formula>& parts);
   Formula disjunction(std::vector<Formula> parts);
 
   /// The same as `f`, but if it has many parts, conjunction() and disjunction() take it as one part, also after a

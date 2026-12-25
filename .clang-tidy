@@ -1,11 +1,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Switched off:
+#   bugprone-easily-swappable-parameters         too many functions take two integers
+#   bugprone-signed-bitwise                      complains about the literal in `x >> 1`
+#   bugprone-std-exception-baseclass             a function may throw its result to end early, if it catches it itself
+#   bugprone-unchecked-optional-access           does not see what a caller, an invariant or a test's REQUIRE has checked
+#   performance-enum-size                        no enum of ours is stored often enough for its size to matter
+#   performance-faster-string-find,
+#   performance-prefer-single-char-overloads     ")" is as good as ')' where text is put together
+#   performance-inefficient-vector-operation     a line to reserve space in front of every short loop is not worth it
 Checks: >
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-signed-bitwise,
+  -bugprone-std-exception-baseclass,
+  -bugprone-unchecked-optional-access,
   clang-analyzer-*,
   misc-unused-*,
   modernize-use-nullptr,
   modernize-use-override,
-  performance-*
+  performance-*,
+  -performance-enum-size,
+  -performance-faster-string-find,
+  -performance-inefficient-vector-operation,
+  -performance-prefer-single-char-overloads
 WarningsAsErrors: "*"
 HeaderFilterRegex: "/(core|ff_helper|tests)/"

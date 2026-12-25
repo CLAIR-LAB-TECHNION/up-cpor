@@ -6,6 +6,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -37,7 +38,7 @@ struct Execution {
 
 /// Plays the environment whose initial state is `state`.
 Execution execute(const Problem& problem, SdrSession& session, State state) {
-  Execution execution{{}, state};
+  Execution execution{{}, std::move(state)};
   while (const std::optional<int> given = session.next_action()) {
     const Action& action = problem.actions[*given];
     REQUIRE(holds(problem.formulas, action.precondition, execution.final));
