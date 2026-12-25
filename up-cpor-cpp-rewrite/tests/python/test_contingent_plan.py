@@ -30,8 +30,8 @@ def _collect_leaves(node, leaves):
 
 
 def _build_plan(domain_name, force_compaction=None):
-    domain_file = os.path.join(_REPO_ROOT, "tests", domain_name, "d.pddl")
-    problem_file = os.path.join(_REPO_ROOT, "tests", domain_name, "p.pddl")
+    domain_file = os.path.join(_REPO_ROOT, "benchmarks", "problems", domain_name, "domain.pddl")
+    problem_file = os.path.join(_REPO_ROOT, "benchmarks", "problems", domain_name, "problem.pddl")
 
     reader = PDDLReader()
     problem = reader.parse_problem(domain_file, problem_file)

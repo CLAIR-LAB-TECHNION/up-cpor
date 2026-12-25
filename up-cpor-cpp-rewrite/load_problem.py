@@ -111,10 +111,10 @@ def print_plan_tree(node, depth=0, path=None):
 def main():
     parser = argparse.ArgumentParser(
         description="Build a contingent plan graph for a (contingent) PDDL problem.")
-    parser.add_argument("domain", nargs="?", default="../tests/blocks2/d.pddl",
-                        help="domain PDDL file (default: ../tests/blocks2/d.pddl)")
-    parser.add_argument("problem", nargs="?", default="../tests/blocks2/p.pddl",
-                        help="problem PDDL file (default: ../tests/blocks2/p.pddl)")
+    parser.add_argument("domain", nargs="?", default="../benchmarks/problems/blocks2/domain.pddl",
+                        help="domain PDDL file (default: ../benchmarks/problems/blocks2/domain.pddl)")
+    parser.add_argument("problem", nargs="?", default="../benchmarks/problems/blocks2/problem.pddl",
+                        help="problem PDDL file (default: ../benchmarks/problems/blocks2/problem.pddl)")
     parser.add_argument("-log", nargs="?", const="cpor_trace.log", default=None,
                         metavar="PATH", dest="log",
                         help="write the planner decision trace to PATH "

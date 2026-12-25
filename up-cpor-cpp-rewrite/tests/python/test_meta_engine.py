@@ -39,8 +39,8 @@ def _make_env():
 def _solve(domain):
     env = _make_env()
     reader = PDDLReader(env)
-    d = os.path.join(_REPO_ROOT, "tests", domain, "d.pddl")
-    p = os.path.join(_REPO_ROOT, "tests", domain, "p.pddl")
+    d = os.path.join(_REPO_ROOT, "benchmarks", "problems", domain, "domain.pddl")
+    p = os.path.join(_REPO_ROOT, "benchmarks", "problems", domain, "problem.pddl")
     problem = reader.parse_problem(d, p)
     with env.factory.OneshotPlanner(
         name="MetaCPORPlanning[ff]", params={"random_seed": 0}

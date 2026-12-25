@@ -9,12 +9,12 @@ from unified_planning.engines.results import PlanGenerationResultStatus
 from unified_planning.io import PDDLReader
 from unified_planning.shortcuts import OneshotPlanner
 
+from domains import domain_files
+
 
 def run_poc():
     print("Starting POC pipeline for blocks2...")
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    domain_path = os.path.join(base_dir, "blocks2", "d.pddl")
-    problem_path = os.path.join(base_dir, "blocks2", "p.pddl")
+    domain_path, problem_path = domain_files("blocks2")
     if not os.path.exists(domain_path) or not os.path.exists(problem_path):
         print(f"Error: could not find {domain_path} or {problem_path}")
         return

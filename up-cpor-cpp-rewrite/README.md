@@ -48,7 +48,7 @@ This produces `build/cpor_engine.so` (the native module) and `build/run_tests`
 pair. The compiled module lives in `build/`, so put that on the path:
 
 ```bash
-PYTHONPATH=build $PY load_problem.py ../tests/blocks3/d.pddl ../tests/blocks3/p.pddl
+PYTHONPATH=build $PY load_problem.py ../benchmarks/problems/blocks3/domain.pddl ../benchmarks/problems/blocks3/problem.pddl
 ```
 
 It prints a summary line and writes a Graphviz DOT graph to `output.txt`:
@@ -64,7 +64,7 @@ Useful flags:
 * `-log trace.log` writes the planner decision trace (useful when a branch dead-ends).
 * `-o graph.dot` changes the output DOT file name.
 
-Other domains under `../tests/`: `blocks2`, `blocks7`, `doors5`, `localize5`,
+Other domains under `../benchmarks/problems/`: `blocks2`, `blocks7`, `doors5`, `localize5`,
 `wumpus05`, `wumpus10`, `medpks010`, `colorballs2-2`, `unix1`.
 
 ## 4. Render the plan graph (optional)

@@ -129,7 +129,7 @@ pytest up_cpor/test_grounder.py          # formula compilation unit tests
 cd cpp/build && ctest --output-on-failure  # C++ test programs
 ```
 
-`tests/test_plan_correctness.py` executes every returned plan in every possible initial world (a sample for the largest domains); `tests/extra_domains/` holds small domains that exercise specific features (sensing actions with effects, dead ends, disjunctive goals, `forall` effects, ...).
+`tests/test_plan_correctness.py` executes every returned plan in every possible initial world (a sample for the largest domains); `benchmarks/extra/` holds small domains that exercise specific features (sensing actions with effects, dead ends, disjunctive goals, `forall` effects, ...).
 
 Setting `CPOR_DEBUG_STATS=1` prints search statistics, and `CPOR_DEBUG_FALLBACK=1` prints why the CPOR loop fell back to the exhaustive search.
 

@@ -17,7 +17,7 @@ from unified_planning.model.mixins.time_model import TimeModelMixin
 from unified_planning.model.mixins.user_types_set import UserTypesSetMixin
 from up_cpor.caching_simulator import CachingSequentialSimulator
 
-from domains import TESTS_DIR
+from domains import domain_files
 
 TEST_RANDOM_SEED = 0
 
@@ -45,17 +45,13 @@ def make_test_environment(*, sdr: bool = False, cpor: bool = False, meta_cpor: b
 @lru_cache(maxsize=None)
 def _parse_cached_test_problem(domain: str, sdr: bool, cpor: bool, meta_cpor: bool):
     env = _make_cached_test_environment(sdr, cpor, meta_cpor)
-    reader = PDDLReader(env)
-    domain_dir = TESTS_DIR / domain
-    return reader.parse_problem(str(domain_dir / "d.pddl"), str(domain_dir / "p.pddl"))
+    return PDDLReader(env).parse_problem(*domain_files(domain))
 
 
 def parse_test_problem(domain: str, env):
     cache_key = getattr(env, "_test_cache_key", None)
     if cache_key is None:
-        reader = PDDLReader(env)
-        domain_dir = TESTS_DIR / domain
-        return reader.parse_problem(str(domain_dir / "d.pddl"), str(domain_dir / "p.pddl"))
+        return PDDLReader(env).parse_problem(*domain_files(domain))
 
     return _parse_cached_test_problem(domain, *cache_key).clone()
 

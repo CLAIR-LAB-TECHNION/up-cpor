@@ -30,8 +30,8 @@ def _chdir(monkeypatch):
 
 
 def test_kt_blocks3_root_plan_uses_sense_and_merge():
-    d = os.path.join(_REPO_ROOT, "tests", "blocks3", "d.pddl")
-    p = os.path.join(_REPO_ROOT, "tests", "blocks3", "p.pddl")
+    d = os.path.join(_REPO_ROOT, "benchmarks", "problems", "blocks3", "domain.pddl")
+    p = os.path.join(_REPO_ROOT, "benchmarks", "problems", "blocks3", "problem.pddl")
     problem = PDDLReader().parse_problem(d, p)
     sdr = NativeSDRImpl(problem=problem)
     uncertain = set(sdr.sat_solver.unknown_facts)
