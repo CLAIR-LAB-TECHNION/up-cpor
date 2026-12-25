@@ -4,8 +4,9 @@
 #include <vector>
 
 #include "classical/classical_task.hpp"
-#include "model/problem.hpp"
 #include "model/state.hpp"
+#include "sdr/conjunctive_form.hpp"
+#include "util/deadline.hpp"
 
 namespace cpor {
 
@@ -16,8 +17,8 @@ namespace cpor {
 class KnowledgeTranslation {
  public:
   /// `worlds` are different, not empty, and start with s', the world that is assumed to be the real one. Their
-  /// current states are the ones to plan from. Throws UnsupportedProblem if a formula cannot be compiled.
-  KnowledgeTranslation(const Problem& problem, const std::vector<World>& worlds);
+  /// current states are the ones to plan from.
+  KnowledgeTranslation(const ConjunctiveForm& problem, const std::vector<World>& worlds, Deadline& deadline);
 
   const ClassicalTask& task() const { return task_; }
 
@@ -26,7 +27,7 @@ class KnowledgeTranslation {
 
  private:
   ClassicalTask task_;
-  std::vector<int> action_of_operator_;  // -1 for an operator that only evaluates a condition
+  std::vector<int> action_of_operator_;  // -1 for a helper operator
 };
 
 }  // namespace cpor
