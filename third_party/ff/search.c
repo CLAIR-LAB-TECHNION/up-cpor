@@ -74,7 +74,6 @@
 
 #include "ff.h"
 
-#include "output.h"
 #include "memory.h"
 
 #include "relax.h"
@@ -208,11 +207,6 @@ Bool do_enforced_hill_climbing( void )
   if ( h == INFINITY ) {
     return FALSE;
   }
-  if ( h == 0 ) {
-    return TRUE;
-  }  
-  printf("\n\nCueing down from goal distance: %4d into depth ", h);
-  fflush(stdout);
 
   while ( h != 0 ) {
     if ( !search_for_better_state( &S, h, &S_, &h_ ) ) {
@@ -220,8 +214,6 @@ Bool do_enforced_hill_climbing( void )
     }
     source_to_dest( &S, &S_ );
     h = h_;
-    printf("\n                                %4d            ", h);
-    fflush(stdout);
   }
 
   return TRUE;
@@ -261,7 +253,7 @@ Bool search_for_better_state( State *S, int h, State *S_, int *h_ )
   static Bool first_call = TRUE;
   static State S__;
 
-  int i, h__, depth = 0, g;
+  int i, h__, g;
   EhcNode *tmp;
 
   if ( first_call ) {
@@ -289,14 +281,6 @@ Bool search_for_better_state( State *S, int h, State *S_, int *h_ )
       reset_ehc_hash_entrys();
       free( tmp );
       return FALSE;
-    }
-    if ( lehc_current_start->depth > depth ) {
-      depth = lehc_current_start->depth;
-      if ( depth > gmax_search_depth ) {
-	gmax_search_depth = depth;
-      }
-      printf("[%d]", depth);
-      fflush( stdout );
     }
     h__ = expand_first_node( h );
     if ( LESS( h__, h ) ) {
@@ -337,11 +321,6 @@ void add_to_ehc_space( State *S, int op, EhcNode *father, int new_goal )
   copy_source_to_dest( &(lehc_current_end->S), S );
   lehc_current_end->op = op;
   lehc_current_end->father = father;
-  if ( !father ) {
-    lehc_current_end->depth = 1;
-  } else {
-    lehc_current_end->depth = father->depth + 1;
-  }
   lehc_current_end->new_goal = new_goal;
 
   hash_ehc_node( lehc_current_end );
@@ -805,8 +784,7 @@ Bool do_best_first_search( void )
   static State S;
 
   BfsNode *first;
-  int i, min = INFINITY;
-  Bool start = TRUE;
+  int i;
 
   if ( fc ) {
     make_state( &S, gnum_ft_conn );
@@ -825,25 +803,12 @@ Bool do_best_first_search( void )
 
   while ( TRUE ) {
     if ( (first = lbfs_space_head->next) == NULL ) {
-      printf("\n\nbest first search space empty! problem proven unsolvable.\n\n");
       return FALSE;
     }
 
     lbfs_space_head->next = first->next;
     if ( first->next ) {
       first->next->prev = lbfs_space_head;
-    }
-
-    if ( LESS( first->h, min ) ) {
-      min = first->h;
-      if ( start ) {
-	printf("\nadvancing to distance : %4d", min);
-	fflush(stdout);
-	start = FALSE;
-      } else {
-	printf("\n                        %4d", min);
-	fflush(stdout);
-      }
     }
 
     if ( first->h == 0 ) {
@@ -1188,20 +1153,5 @@ void copy_source_to_dest( State *dest, State *source )
     dest->F[i] = source->F[i];
   }
   dest->num_F = source->num_F;
-
-}
-
-
-
-void print_state( State S )
-
-{
-
-  int i;
-  
-  for ( i = 0; i < S.num_F; i++ ) {
-    printf("\n");
-    print_ft_name( S.F[i] );
-  }
 
 }

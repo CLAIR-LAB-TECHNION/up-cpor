@@ -114,7 +114,6 @@ Bool bfs_state_hashed( State *S );
 int result_to_dest( State *dest, State *source, int op );
 void source_to_dest( State *dest, State *source );
 void copy_source_to_dest( State *dest, State *source );
-void print_state( State S );
 
 
 

@@ -67,12 +67,6 @@
 
 #include <stdlib.h>
 #include <stdio.h>
-#include <strings.h>
-#include <string.h>
-#include <ctype.h>
-#include <sys/types.h>
-#include <sys/timeb.h>
-#include <sys/times.h>
 
 
 
@@ -96,51 +90,6 @@
 
 
 
-/***********************
- * MEANINGLESS HELPERS *
- ***********************/
-
-
-
-
-/* strcmp returns 0 if two strings are equal, which is not nice */
-#define SAME 0
-
-
-
-
-
-
-
-/****************
- * PARSING ETC. *
- ****************/
-
-
-
-
-
-
-
-
-
-/* various defines used in parsing
- */
-#define HIDDEN_STR "#"
-#define AXIOM_STR "AXIOM"
-#define NAME_STR "name\0"
-#define VARIABLE_STR "variable\0"
-#define STANDARD_TYPE "OBJECT\0"
-#define EITHER_STR "EITHER"
-
-
-
-
-
-
-
-
-
 /***************************
  * SOME ARBITRARY SETTINGS *
  ***************************/
@@ -149,16 +98,6 @@
 
 
 
-
-
-/* maximal string length
- */
-#define MAX_LENGTH 256 
-
-
-/* marks border between connected items 
- */
-#define CONNECTOR "~"
 
 
 /* first size of goals_at array in 1P extraction
@@ -192,49 +131,6 @@
  */
 #define BIG_INT 1500000
 
-
-
-
-
-
-
-/************************
- * INSTANTIATION LIMITS *
- ************************/
-
-
-
-
-
-
-
-
-#define MAX_CONSTANTS 2000
-#define MAX_PREDICATES 500
-#define MAX_TYPES 50
-#define MAX_ARITY 5
-#define MAX_VARS 15
-
-
-#define MAX_TYPE 2000
-
-
-#define MAX_OPERATORS 1000
-
-
-/* in DNF: AND with OR - sons - collect 'hitting set':
- * one son of each OR node. 
- *
- * this here is initial max number of such son s that can be collected
- * (grows dynamically, if required)
- */
-#define MAX_HITTING_SET_DEFAULT 1000
-
-
-#define MAX_TYPE_INTERSECTIONS 10
-
-
-#define MAX_RELEVANT_FACTS 100000
 
 
 
@@ -295,25 +191,11 @@ typedef unsigned char Bool;
 #endif /* Bool */
 
 
-/* code a param number into a negative number and vice versa
- */
-#define ENCODE_VAR( val ) (val * (-1)) - 1
-#define DECODE_VAR( val ) (val + 1) * (-1)
-
-#define GET_CONSTANT( val, pointer ) ( val >= 0 ) ? val : pointer->inst_table[DECODE_VAR( val )]
-
-
 /* Check allocated memory
  */
 #define CHECK_PTR(p) if (NULL == (p)) { \
   fprintf(stdout, "\n\aNO MEMORY in file %s:%d\n\n", __FILE__, __LINE__); \
   exit(1);}
-
-
-/* add elapsed time from main local time vars to specified val
- */
-#define TIME( val ) val += ( float ) ( ( end.tms_utime - start.tms_utime + \
-					 end.tms_stime - start.tms_stime  ) / 100.0 )
 
 
 
@@ -340,466 +222,6 @@ typedef unsigned char Bool;
 
 
 
-/*******************
- * GENERAL HELPERS *
- *******************/
-
-
-
-
-
-
-
-
-/* all command switches
- */
-struct _command_line {
-
-  char path[MAX_LENGTH];
-  char ops_file_name[MAX_LENGTH];
-  char fct_file_name[MAX_LENGTH];
-  int display_info;
-  int debug;
-
-};
-
-
-typedef char *Token;
-
-
-
-
-
-
-
-
-
-
-
-
-/***********
- * PARSING *
- ***********/
-
-
-
-
-
-
-
-
-
-
-/* A list of strings
- */
-typedef struct _TokenList {
-
-  char *item;
-  struct _TokenList *next;
-
-} TokenList;
-
-
-
-/* list of string lists
- */
-typedef struct _FactList {
-
-  TokenList *item;
-  struct _FactList *next;
-
-} FactList;
-
-
-
-/* structure to store  typed-list-of <name>/<variable>,
- * as they are declared in PDDL files
- */
-typedef struct _TypedList {
-
-  char *name;
-
-  /* each item in this list is the name of a type which
-   * our type is the union of (EITHER - types ...)
-   *
-   * usually, this will default to a single-item TokenList.
-   */
-  TokenList *type;
-  /* after first sweep, this will contain the number in type table
-   */
-  int n;
-
-  struct _TypedList *next;
-
-} TypedList;
-
-
-
-/* only needed to parse in the predicates and their arg
- * definitions
- */
-typedef struct _TypedListList {
-
-  char *predicate;
-
-  TypedList *args;
-
-  struct _TypedListList *next;
-
-} TypedListList;
-
-
-
-/* This type indicates whether a node in the pddl tree stands for
- * an atomic expression, a junctor or a quantor. 
- */
-typedef enum _Connective{TRU,
-			   FAL,
-			   ATOM, 
-			   NOT, 
-			   AND, 
-			   OR, 
-			   ALL, 
-			   EX, 
-			   WHEN} Connective;
-
-
-
-/*
- * This is a node in the tree to parse PDDL files
- */
-typedef struct _PlNode {
-
-  /* type of the node
-   */
-  Connective connective;
-
-  /* only for parsing: the var args in quantifiers
-   */
-  TypedList *parse_vars;
-
-  /* AND, OR, NOT, WHEN => NULL
-   * ALL, EX            => the quantified variable with its type
-   * ATOM               => the atom as predicate->param1->param2->...
-   */
-  TokenList *atom;
-
-  /* (a) for AND, OR this is the list of sons(a AND b AND c...),
-   * (b) for the rest this is the son, e.g. a subtree that is negated
-   * (c) for WHEN, the first son is the condition and the next son
-   * is the effect
-   */
-  struct _PlNode *sons;
-
-  /* if you have a list of sons, they are connected by next
-   */
-  struct _PlNode *next;
-
-} PlNode;
-
-
-/*
- * This resembles an uninstantiated PDDL operator
- */
-typedef struct _PlOperator {
-
-  char *name;
-
-  /* only important for PDDL where :VARS may be added to the param list
-   * which must be hidden when writing the plan to an output file
-   */
-  int number_of_real_params; 
-
-  /* the params, as they are declared in domain file
-   */
-  TypedList *parse_params;
-
-  /* params is a list of variable/type pairs, such that:
-   * factlist->item = [variable] -> [type]
-   */
-  FactList *params;
-  PlNode *preconds;
-  PlNode *effects;
-
-  struct _PlOperator *next;
-
-} PlOperator;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/***************** 
- * INSTANTIATION *
- *****************/
-
-
-
-
-
-
-
-
-
-/* helpers
- */
-
-typedef int TypeArray[MAX_TYPE_INTERSECTIONS];
-
-typedef int *int_pointer;
-
-
-
-
-/* first step structures: parsing & preprocessing
- */
-
-typedef struct _Fact {
-
-  int predicate, args[MAX_ARITY];
-
-} Fact;
-
-
-
-typedef struct _Facts {
-
-  Fact *fact;
-
-  struct _Facts *next;
-
-} Facts;
-
-
-
-typedef struct _WffNode {
-
-  Connective connective;
-
-  /* in ALL/EX s
-   */
-  int var, var_type;
-  char *var_name;
-
-  /* in AND/OR s
-   */
-  struct _WffNode *sons;
-  /* sons are doubly connected linear list
-   */
-  struct _WffNode *next;
-  struct _WffNode *prev;
-
-  /* in ATOMs
-   */
-  Fact *fact;
-  /* after translation: mark NOT-p s for efficiency
-   */
-  int NOT_p;
-
-  /* in ALL/EX/NOT
-   */
-  struct _WffNode *son;
-
-  /* for expansion speedup
-   */
-  Bool visited;
-
-  /* no WHEN s here... use Pl Connectives anyway for simplicity
-   */
-
-} WffNode, *WffNode_pointer;
-
-
-
-typedef struct _Literal {
-
-  Bool negated;
-
-  Fact fact;
-
-  struct _Literal *next;
-  struct _Literal *prev;
-
-} Literal;
-
-
-
-typedef struct _Effect {
-
-  int num_vars, var_types[MAX_VARS];
-  char *var_names[MAX_VARS];
-
-  WffNode *conditions;
-
-  Literal *effects;
-
-  struct _Effect *next;
-  struct _Effect *prev;
-
-} Effect;
-
-
-
-typedef struct _Operator {
-
-  char *name, *var_names[MAX_VARS];
-  int number_of_real_params; 
-
-  int num_vars, var_types[MAX_VARS];
-  Bool removed[MAX_VARS];
- 
-  WffNode *preconds;
-
-  Effect *effects;
-
-  Bool hard;
-
-} Operator, *Operator_pointer;
-
-
-
-
-/* second step: structures that keep already normalized
- * operators
- */
-
-
-
-
-typedef struct _NormEffect {
-
-  int num_vars, var_types[MAX_VARS];
-  int inst_table[MAX_VARS];
-
-  Fact *conditions;
-  int num_conditions;
-
-  Fact *adds;
-  int num_adds;
-  Fact *dels;
-  int num_dels;
-
-  struct _NormEffect *prev;
-  struct _NormEffect *next;
-
-} NormEffect;
-
-
-
-typedef struct _NormOperator {
-  
-  Operator *operator;
-
-  int num_vars, var_types[MAX_VARS];
-  int inst_table[MAX_VARS];
-  int removed_vars[MAX_VARS], num_removed_vars, type_removed_vars[MAX_VARS];
-
-  Fact *preconds;
-  int num_preconds;
-
-  NormEffect *effects;
-
-  Bool out;
-
-} NormOperator, *NormOperator_pointer;
-  
-
-
-/* minimal info for a fully instantiated easy operator;
- * yields one action when expanded
- */
-typedef struct _EasyTemplate {
-
-  NormOperator *op;
-  int inst_table[MAX_VARS];
-
-  struct _EasyTemplate *prev;
-  struct _EasyTemplate *next;
-
-} EasyTemplate;
-
-
-
-
-
-
-/* structures for hard ops
- */
-
-
-
-
-
-/* intermediate step: structure for keeping hard ops
- * with normalized precondition, but arbitrary
- * effect conditions
- */
-typedef struct _MixedOperator {
-  
-  Operator *operator;
-
-  int inst_table[MAX_VARS];
-
-  Fact *preconds;
-  int num_preconds;
-
-  Effect *effects;
-
-  struct _MixedOperator *next;
-
-} MixedOperator;
-
-
-
-
-
-/* last hard step: everything is action - like, except that
- * facts are not yet integer coded
- */  
-
-typedef struct _PseudoActionEffect {
-
-  Fact *conditions;
-  int num_conditions;
-
-  Fact *adds;
-  int num_adds;
-  Fact *dels;
-  int num_dels;
-
-  struct _PseudoActionEffect *next;
-
-} PseudoActionEffect;
-
-
-
-typedef struct _PseudoAction {
-
-  Operator *operator;
-
-  int inst_table[MAX_VARS];
-
-  Fact *preconds;
-  int num_preconds;
-
-  PseudoActionEffect *effects;
-  int num_effects;
-
-} PseudoAction, *PseudoAction_pointer;
-
-
-
-
 /* final domain representation structure
  */
 
@@ -822,22 +244,11 @@ typedef struct _ActionEffect {
 
 typedef struct _Action {
 
-  NormOperator *norm_operator;
-  PseudoAction *pseudo_action;
-
-  char *name;
-  int num_name_vars;
-  int name_inst_table[MAX_VARS];
-
-  int inst_table[MAX_VARS];
-
   int *preconds;
   int num_preconds;
 
   ActionEffect *effects;
   int num_effects;
-
-  struct _Action *next;
 
 } Action;
 
@@ -866,10 +277,6 @@ typedef struct _Action {
 
 
 typedef struct _OpConn {
-
-  /* to get name
-   */
-  Action *action;
 
   /* effects
    */
@@ -998,7 +405,6 @@ typedef struct _EhcNode {
   State S;
 
   int op;
-  int depth;
 
   struct _EhcNode *father;
   struct _EhcNode *next;
@@ -1092,16 +498,10 @@ typedef struct _BfsHashEntry {
 
 
 
-void print_official_result( void );/* AIPS 2002 output routine */
-void print_official_op_name( int index );
-
-
-
-
-
-void output_planner_info( void );
-void ff_usage( void );
-Bool process_command_line( int argc, char *argv[] );
+/* searches a plan for the actions, the initial state and the goal below and
+ * leaves it in gplan_ops; FALSE says that there is none
+ */
+Bool find_plan( void );
 
 
 
@@ -1114,129 +514,6 @@ Bool process_command_line( int argc, char *argv[] );
 /*
  *  ----------------------------- GLOBAL VARIABLES ----------------------------
  */
-
-
-
-
-
-
-
-
-
-
-
-
-/*******************
- * GENERAL HELPERS *
- *******************/
-
-
-
-
-
-
-
-
-
-
-/* used to time the different stages of the planner
- */
-extern float gtempl_time, greach_time, grelev_time, gconn_time;
-extern float gsearch_time;
-
-/* the command line inputs
- */
-extern struct _command_line gcmd_line;
-
-/* number of states that got heuristically evaluated
- */
-extern int gevaluated_states;
-
-/* maximal depth of breadth first search
- */
-extern int gmax_search_depth;
-
-
-
-
-
-
-
-
-
-/***********
- * PARSING *
- ***********/
-
-
-
-
-
-
-
-
-
-
-
-/* used for pddl parsing, flex only allows global variables
- */
-extern int gbracket_count;
-extern char *gproblem_name;
-
-/* The current input line number
- */
-extern int lineno;
-
-/* The current input filename
- */
-extern char *gact_filename;
-
-/* The pddl domain name
- */
-extern char *gdomain_name;
-
-/* loaded, uninstantiated operators
- */
-extern PlOperator *gloaded_ops;
-
-/* stores initials as fact_list 
- */
-extern PlNode *gorig_initial_facts;
-
-/* not yet preprocessed goal facts
- */
-extern PlNode *gorig_goal_facts;
-
-/* the types, as defined in the domain file
- */
-extern TypedList *gparse_types;
-
-/* the constants, as defined in domain file
- */
-extern TypedList *gparse_constants;
-
-/* the predicates and their arg types, as defined in the domain file
- */
-extern TypedListList *gparse_predicates;
-
-/* the objects, declared in the problem file
- */
-extern TypedList *gparse_objects;
-
-
-
-/* connection to instantiation ( except ops, goal, initial )
- */
-
-/* all typed objects 
- */
-extern FactList *gorig_constant_list;
-
-/* the predicates and their types
- */
-extern FactList *gpredicates_and_types;
-
-
 
 
 
@@ -1262,112 +539,9 @@ extern FactList *gpredicates_and_types;
 
 
 
-/* global arrays of constant names,
- *               type names (with their constants),
- *               predicate names,
- *               predicate aritys,
- *               defined types of predicate args
+/* the actions and problem representation, to be set before find_plan
  */
-extern Token gconstants[MAX_CONSTANTS];
-extern int gnum_constants;
-extern Token gtype_names[MAX_TYPES];
-extern int gtype_consts[MAX_TYPES][MAX_TYPE];
-extern Bool gis_member[MAX_CONSTANTS][MAX_TYPES];
-extern int gmember_nr[MAX_CONSTANTS][MAX_TYPES];/* nr of object within a type */
-extern int gtype_size[MAX_TYPES];
-extern int gnum_types;
-extern Token gpredicates[MAX_PREDICATES];
-extern int garity[MAX_PREDICATES];
-extern int gpredicates_args_type[MAX_PREDICATES][MAX_ARITY];
-extern int gnum_predicates;
-
-
-
-
-/* the domain in first step integer representation
- */
-extern Operator_pointer goperators[MAX_OPERATORS];
-extern int gnum_operators;
-extern Fact *gfull_initial;
-extern int gnum_full_initial;
-extern WffNode *ggoal;
-
-
-
-/* stores inertia - information: is any occurence of the predicate
- * added / deleted in the uninstantiated ops ?
- */
-extern Bool gis_added[MAX_PREDICATES];
-extern Bool gis_deleted[MAX_PREDICATES];
-
-
-
-/* splitted initial state:
- * initial non static facts,
- * initial static facts, divided into predicates
- * (will be two dimensional array, allocated directly before need)
- */
-extern Facts *ginitial;
-extern int gnum_initial;
-extern Fact **ginitial_predicate;
-extern int *gnum_initial_predicate;
-
-
-
-/* the type numbers corresponding to any unary inertia
- */
-extern int gtype_to_predicate[MAX_PREDICATES];
-extern int gpredicate_to_type[MAX_TYPES];
-
-/* (ordered) numbers of types that new type is intersection of
- */
-extern TypeArray gintersected_types[MAX_TYPES];
-extern int gnum_intersected_types[MAX_TYPES];
-
-
-
-/* splitted domain: hard n easy ops
- */
-extern Operator_pointer *ghard_operators;
-extern int gnum_hard_operators;
-extern NormOperator_pointer *geasy_operators;
-extern int gnum_easy_operators;
-
-
-
-/* so called Templates for easy ops: possible inertia constrained
- * instantiation constants
- */
-extern EasyTemplate *geasy_templates;
-extern int gnum_easy_templates;
-
-
-
-/* first step for hard ops: create mixed operators, with conjunctive
- * precondition and arbitrary effects
- */
-extern MixedOperator *ghard_mixed_operators;
-extern int gnum_hard_mixed_operators;
-
-
-
-/* hard ''templates'' : pseudo actions
- */
-extern PseudoAction_pointer *ghard_templates;
-extern int gnum_hard_templates;
-
-
-
-/* store the final "relevant facts"
- */
-extern Fact grelevant_facts[MAX_RELEVANT_FACTS];
 extern int gnum_relevant_facts;
-extern int gnum_pp_facts;
-
-
-
-/* the final actions and problem representation
- */
 extern Action *gactions;
 extern int gnum_actions;
 extern State ginitial_state;

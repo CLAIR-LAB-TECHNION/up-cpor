@@ -1,3 +1,9 @@
+This copy of FF-v2.3 was changed for up-cpor on 2026-12-25. It is a library
+without the PDDL front end: find_plan() in ff.h searches a plan for actions that
+are already ground. The rest of this file is the original README.
+
+------------------------------------------------------------------------------
+
 This directory contains the C implementation of FF-v2.3, as it was
 used in the 3rd international planning competition. Build the planner
 by typing

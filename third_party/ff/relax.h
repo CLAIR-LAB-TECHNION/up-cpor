@@ -87,7 +87,6 @@ void new_fact( int index );
 void new_ef( int index );
 void reset_fixpoint( void );
 Bool all_goals_activated( int time ); 
-void print_fixpoint_result( void );
 
 
 

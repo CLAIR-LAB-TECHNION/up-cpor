@@ -16,6 +16,11 @@ if(UP_CPOR_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
+file(GLOB ff_sources CONFIGURE_DEPENDS third_party/ff/*.c)
+add_library(ff STATIC ${ff_sources})
+target_include_directories(ff PUBLIC third_party/ff)
+target_compile_options(ff PRIVATE -Wall -Wextra -Wpedantic)
+
 file(GLOB_RECURSE core_sources CONFIGURE_DEPENDS core/*.cpp)
 list(FILTER core_sources EXCLUDE REGEX "/core/bindings/")
 add_library(cpor STATIC ${core_sources})

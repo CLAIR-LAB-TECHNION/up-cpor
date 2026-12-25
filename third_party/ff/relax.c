@@ -79,7 +79,6 @@
 
 #include "ff.h"
 
-#include "output.h"
 #include "memory.h"
 
 #include "relax.h"
@@ -208,14 +207,8 @@ int get_1P_and_H( State *S )
 
   int h, max;
 
-  gevaluated_states++;
-
   max = build_fixpoint( S );
   h = extract_1P( max, TRUE );
-
-  if ( gcmd_line.display_info == 122 ) {
-    print_fixpoint_result();
-  }
 
   reset_fixpoint();
 
@@ -231,14 +224,8 @@ int get_1P( State *S )
 
   int h, max;
 
-  gevaluated_states++;
-
   max = build_fixpoint( S );
   h = extract_1P( max, FALSE );
-
-  if ( gcmd_line.display_info == 122 ) {
-    print_fixpoint_result();
-  }
 
   reset_fixpoint();
 
@@ -555,64 +542,6 @@ Bool all_goals_activated( int time )
 
 
 
-void print_fixpoint_result( void )
-
-{
-
-  int time, i;
-  Bool hit, hit_F, hit_E;
-
-  time = 0;
-  while ( 1 ) {
-    hit = FALSE;
-    hit_F = FALSE;
-    hit_E = FALSE;
-    for ( i = 0; i < gnum_ft_conn; i++ ) {
-      if ( gft_conn[i].level == time ) {
-	hit = TRUE;
-	hit_F = TRUE;
-	break;
-      }
-    }
-    for ( i = 0; i < gnum_ef_conn; i++ ) {
-      if ( gef_conn[i].level == time ) {
-	hit = TRUE;
-	hit_E = TRUE;
-	break;
-      }
-    }
-    if ( !hit ) {
-      break;
-    }
- 
-    printf("\n\nLEVEL %d:", time);
-    if ( hit_F ) {
-      printf("\n\nFACTS:");
-      for ( i = 0; i < gnum_ft_conn; i++ ) {
-	if ( gft_conn[i].level == time ) {
-	  printf("\n");
-	  print_ft_name( i );
-	}
-      }
-    }
-    if ( hit_E ) {
-      printf("\n\nEFS:");
-      for ( i = 0; i < gnum_ef_conn; i++ ) {
-	if ( gef_conn[i].level == time ) {
-	  printf("\neffect %d to ", i);
-	  print_op_name( gef_conn[i].op );
-	}
-      }
-    }
-
-    time++;
-  }
-  fflush( stdout );
-
-}
-    
-
-
 
 
 
@@ -753,10 +682,6 @@ void achieve_goals( int time )
 
   int i, j, k, ft, min_p, min_e, ef, p, op;
 
-  if ( gcmd_line.display_info == 123 ) {
-    printf("\nselecting at step %3d: ", time-1);
-  }
-
   for ( i = 0; i < lnum_goals_at[time]; i++ ) {
     ft = lgoals_at[time][i];
 
@@ -793,10 +718,6 @@ void achieve_goals( int time )
       }
       gop_conn[op].is_used = time;
       lh++;
-      if ( gcmd_line.display_info == 123 ) {
-	print_op_name( op );
-	printf("\n                       ");
-      }
     }
 
     for ( j = 0; j < gef_conn[ef].num_PC; j++ ) {
@@ -920,13 +841,6 @@ void collect_H_info( void )
     gH[j] = H[i];
     D[j] = d;
     gnum_H++;
-  }
-  if ( gcmd_line.display_info == 124 ) {
-    printf("\ncollected H: ");
-    for ( i = 0; i < gnum_H; i++ ) {
-      print_op_name( gH[i] );
-      printf("\n              ");
-    }
   }
 
 }

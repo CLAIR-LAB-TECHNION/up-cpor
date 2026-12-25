@@ -1,3 +1,4 @@
+/* Modified for up-cpor on 2026-12-25. */
 
 
 /*********************************************************************
@@ -48,7 +49,7 @@
 
 /*********************************************************************
  * File: inst_final.h
- * Description: headers for final domain representation functions
+ * Description: headers for the connectivity graph
  *
  *
  * Author: Joerg Hoffmann 2000
@@ -63,23 +64,6 @@
 
 #ifndef _INST_FINAL_H
 #define _INST_FINAL_H
-
-#include <stdlib.h> /* for random functions [2016/09/28:rpg] */
-
-void perform_reachability_analysis( void );
-int fact_adress( void );
-void make_name_inst_table_from_NormOperator( Action *a, NormOperator *o, EasyTemplate *t );
-void make_name_inst_table_from_PseudoAction( Action *a, PseudoAction *pa );
-
-
-
-void collect_relevant_facts( void );
-void create_final_goal_state( void );
-void set_relevants_in_wff( WffNode **w );
-void create_final_initial_state( void );
-void create_final_actions( void );
-
-
 
 void build_connectivity_graph( void );
 
