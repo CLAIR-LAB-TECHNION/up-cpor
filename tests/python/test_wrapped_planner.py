@@ -204,16 +204,39 @@ def test_what_the_engine_logs_goes_to_the_logger(caplog):
 
 
 def test_features_that_are_not_compiled_away(monkeypatch):
-    """First there is no compiler; then removing the conditional effects brings in negative conditions."""
-    task = ClassicalTask(2, [0], [1], [operator([], ([0], [1], []), ([], [0], []))])
+    """First there is no compiler; then removing the negative conditions leaves a disjunctive one."""
+    task = ClassicalTask(3, [0], [2], [operator([], ([0, 1], [2], []), ([], [0], []))])
     monkeypatch.setattr(wrapped_planner, "_COMPILATIONS", wrapped_planner._COMPILATIONS[:1])
     with monkeypatch.context() as context:
         context.setattr(get_environment().factory, "preference_list", [])
         first = solve(None, task, {"ACTION_BASED", "FLAT_TYPING"})
     second = solve(None, task, {"ACTION_BASED", "FLAT_TYPING"})
     assert first.outcome == second.outcome == Outcome.UNSUPPORTED
-    assert first.reason == "fake does not support CONDITIONAL_EFFECTS"
-    assert second.reason == "fake does not support NEGATIVE_CONDITIONS"
+    assert first.reason == "fake does not support DISJUNCTIVE_CONDITIONS, NEGATIVE_CONDITIONS"
+    assert second.reason == "fake does not support DISJUNCTIVE_CONDITIONS"
+
+
+def test_conditional_effects_become_actions():
+    """There is one for each set of conditions that may be all those that hold, however many effects they have. None
+    both adds and deletes a fact, not even one that can never be applied."""
+    facts = range(3, 30)
+    effects = [*[([0, 1], [fact], []) for fact in facts], *[([2], [], [fact]) for fact in facts]]
+    effects.append(([0, 1, 2], [3], []))  # its condition holds if and only if the other two do
+    values: list[list[bool]] = []
+
+    def answer(problem, _):
+        values.extend([effect.value.is_true() for effect in action.effects] for action in problem.actions)
+        return result(Status.UNSOLVABLE_PROVEN)
+
+    solve(answer, ClassicalTask(30, [], [3], [operator([], *effects)]), CLASSICAL - {"CONDITIONAL_EFFECTS"})
+    assert values == [[False] * 27, [True] * 27, [True] * 27]
+
+
+def test_too_many_sets_of_conditions():
+    run = Run()
+    run.deadline.start(0.1)
+    task = ClassicalTask(41, [0], [40], [operator([], *[([fact], [40], []) for fact in range(40)])])
+    assert solve(None, task, CLASSICAL - {"CONDITIONAL_EFFECTS"}, run).outcome == Outcome.INTERRUPTED
 
 
 def holds(expression, state):

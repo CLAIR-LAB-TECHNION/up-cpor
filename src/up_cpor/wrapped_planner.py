@@ -3,8 +3,9 @@
 
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
+from itertools import compress, product
 from math import isinf
 
 from unified_planning.engines import (
@@ -30,11 +31,10 @@ Outcome = ClassicalResult.Outcome
 _logger = logging.getLogger(__name__)
 
 _COMPILATIONS = [
-    ("CONDITIONAL_EFFECTS", CompilationKind.CONDITIONAL_EFFECTS_REMOVING),
     ("NEGATIVE_CONDITIONS", CompilationKind.NEGATIVE_CONDITIONS_REMOVING),
     ("DISJUNCTIVE_CONDITIONS", CompilationKind.DISJUNCTIVE_CONDITIONS_REMOVING),
 ]
-"""The features that an exported task can have and what removes them. Removing one can bring in those below it."""
+"""Features of an exported task that an engine may lack and what removes them. Removing one can bring in the next."""
 
 _OUTCOMES = {
     PlanGenerationResultStatus.SOLVED_SATISFICING: Outcome.PLAN,
@@ -65,8 +65,9 @@ def _is_of_package(engine: type[Engine]) -> bool:
 class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
     """Plans with an engine of a class that `can_wrap` accepts.
 
-    What the engine does not support is removed by the compilers of `environment`. The engine is told how much time is
-    left; neither it nor a compiler is interrupted when the deadline passes.
+    If the engine does not support conditional effects, the problems that it gets have none. What else it lacks is
+    removed by the compilers of `environment`. The engine is told how much time is left; neither it nor a compiler is
+    interrupted when the deadline passes.
     """
 
     def __init__(self, engine: Engine, environment: Environment):
@@ -74,6 +75,7 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
         assert isinstance(engine, OneshotPlannerMixin)
         self._engine = engine
         self._environment = environment
+        self._splits = self._lacks("CONDITIONAL_EFFECTS")
         self._compilations = [compilation for feature, compilation in _COMPILATIONS if self._lacks(feature)]
         self._type = environment.type_manager.UserType("fact")
         self._holds = Fluent("holds", environment=environment, fact=self._type)
@@ -97,7 +99,7 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
             return ClassicalResult(Outcome.INTERNAL_ERROR, reason=reason)
 
     def _solve(self, task: ClassicalTask, deadline: _core.Deadline) -> ClassicalResult:
-        problem, numbers = self._export(task)
+        problem, numbers = self._export(task, deadline)
         compiled, restore = self._compile(problem)
         deadline.check()
         timeout = deadline.remaining()
@@ -119,7 +121,7 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
         lines = [line for message in result.log_messages or () for line in message.message.splitlines() if line.strip()]
         return ": ".join([self._engine.name, result.status.name, *lines[-1:]])
 
-    def _export(self, task: ClassicalTask) -> tuple[Problem, dict[str, int]]:
+    def _export(self, task: ClassicalTask, deadline: _core.Deadline) -> tuple[Problem, dict[str, int]]:
         """The task as a problem, and the numbers of the operators by the names of the actions.
 
         An operator without effects has no action.
@@ -136,10 +138,12 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
             problem.add_goal(self._atoms[fact])
         numbers = {}
         for number, operator in enumerate(task.operators):
-            action = self._action(f"o{number}", operator)
-            if action.effects:
-                problem.add_action(action)
-                numbers[action.name] = number
+            name = f"o{number}"
+            actions = self._split(name, operator, deadline) if self._splits else [self._action(name, operator)]
+            for action in actions:
+                if action.effects:
+                    problem.add_action(action)
+                    numbers[action.name] = number
         return problem, numbers
 
     def _action(self, name: str, operator: ClassicalTask.Operator) -> InstantaneousAction:
@@ -147,22 +151,46 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
         it at the same time."""
         manager = self._environment.expression_manager
         action = InstantaneousAction(name, _env=self._environment)
-        precondition = set(operator.precondition)
-        for atom in self._atoms_of(precondition):
+        for atom in self._atoms_of(operator.precondition):
             action.add_precondition(atom)
-        effects = [(set(effect.condition) - precondition, effect.add, effect.delete) for effect in operator.effects]
-        adding = defaultdict(list)  # the conditions of the effects that add a fact
-        for condition, added, _ in effects:
-            for fact in added:
+        changes = _changes(operator)
+        adding = defaultdict(list)  # the conditions under which a fact is added
+        for condition, (added, _) in changes.items():
+            for fact in sorted(added):
                 adding[fact].append(condition)
                 action.add_effect(self._atoms[fact], True, manager.And(self._atoms_of(condition)))
-        for condition, _, deleted in effects:
-            for fact in deleted:
+        for condition, (_, deleted) in changes.items():
+            for fact in sorted(deleted):
                 rests = [other - condition for other in adding[fact]]
-                if all(rests):  # otherwise an effect adds the fact whenever this one deletes it
-                    not_added = [manager.Or([manager.Not(atom) for atom in self._atoms_of(rest)]) for rest in rests]
+                if all(rests):  # otherwise the fact is added whenever this condition holds
+                    not_added = [self._not_all(rest) for rest in rests]
                     action.add_effect(self._atoms[fact], False, manager.And(*self._atoms_of(condition), *not_added))
         return action
+
+    def _split(
+        self, name: str, operator: ClassicalTask.Operator, deadline: _core.Deadline
+    ) -> Iterator[InstantaneousAction]:
+        """The operator as actions without conditional effects: one for each set of conditions that may be all those
+        that hold. None of the actions both adds and deletes a fact."""
+        changes = _changes(operator)
+        for number, choice in enumerate(product([False, True], repeat=len(changes))):
+            deadline.check()
+            holding = set(compress(changes, choice))
+            facts = set(operator.precondition).union(*holding)
+            rests = [condition - facts for condition in changes if condition not in holding]
+            if all(rests):  # otherwise another condition holds whenever these do
+                action = InstantaneousAction(f"{name}_{number}", _env=self._environment)
+                for condition in [*self._atoms_of(facts), *map(self._not_all, rests)]:
+                    action.add_precondition(condition)
+                added = {fact for condition in holding for fact in changes[condition][0]}
+                deleted = {fact for condition in holding for fact in changes[condition][1]}
+                for fact in sorted(added | deleted):
+                    action.add_effect(self._atoms[fact], fact in added)
+                yield action
+
+    def _not_all(self, facts: Iterable[int]) -> FNode:
+        manager = self._environment.expression_manager
+        return manager.Or([manager.Not(atom) for atom in self._atoms_of(facts)])
 
     def _atoms_of(self, facts: Iterable[int]) -> list[FNode]:
         return [self._atoms[fact] for fact in sorted(facts)]
@@ -188,3 +216,13 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
 
     def _lacks(self, feature: str) -> bool:
         return not self._engine.supports(ProblemKind({feature}, version=LATEST_PROBLEM_KIND_VERSION))
+
+
+def _changes(operator: ClassicalTask.Operator) -> dict[frozenset[int], tuple[set[int], set[int]]]:
+    """The facts that the operator adds and those that it deletes, by what their condition adds to its precondition."""
+    changes: dict[frozenset[int], tuple[set[int], set[int]]] = {}
+    for effect in operator.effects:
+        added, deleted = changes.setdefault(frozenset(effect.condition) - set(operator.precondition), (set(), set()))
+        added.update(effect.add)
+        deleted.update(effect.delete)
+    return changes
