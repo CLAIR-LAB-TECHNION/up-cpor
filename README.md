@@ -1,123 +1,147 @@
-> **The planner is being rebuilt on this branch.** The previous C# planner is the tag `archive/master-csharp`.
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# up-cpor
 
-# CPOR
+> **Version 2 is being built on this branch.** The previous C# planner is the tag `archive/master-csharp`.
 
-CPOR is an offline contingent planner that computes a complete plan tree (or graph) where each node is labeled by an action, and edges are labeled by observations. The leaves of the plan tree correspond to goal states. CPOR uses the SDR translation to compute actions. When a sensing action is chosen, CPOR expands both child nodes corresponding to the possible observations. CPOR contains a mechanism for reusing plan segments (Plan Graph Compaction), resulting in a more compact graph.
+Planners for agents that do not know everything about their initial state, for
+[unified-planning](https://github.com/aiplan4eu/unified-planning):
 
-More information about CPOR can be found in the paper: "Computing Contingent Plan Graphs using Online Planning" by Maliah, Komarnitski and Shani, published in TAAS in 2022.
+* **CPOR** plans offline. It computes a complete contingent plan: a graph of actions that branches on what the agent
+  observes (Maliah, Komarnitski and Shani,
+  [Computing Contingent Plan Graphs using Online Planning](https://doi.org/10.1145/3488903), TAAS 2022).
+* **SDR** plans online. It gives one action at a time and learns from what is observed (Brafman and Shani,
+  [Replanning in Domains with Partial Information and Sensing Actions](https://doi.org/10.1613/jair.3711), JAIR 2012).
 
-# SDR
+Both reduce the problem to classical planning problems. These are solved by the FF planner that comes with the package,
+or by any classical planner of unified-planning.
 
-SDR is an online contingent replanner that provides one action at a time and then awaits to receive an observation from the environment. SDR operates by compiling a contingent problem into a classical problem, representing only some of the partial knowledge that the agent has. The classical problem is then solved. If an action is not applicable due to the partial information, SDR modifies the classical problem and replans.
+## Installation
 
-More information about SDR can be found in the paper: "Replanning in Domains with Partial Information and Sensing Actions" by Brafman and Shani, published in JAIR in 2012.
-
-# Installation
-
-The native core needs CMake 3.15+, a C++20 compiler and the Z3 development headers (`libz3-dev` on Debian/Ubuntu).
-
-Clone the project and open a terminal in the project directory. Create a fresh environment, either with conda:
-
-```bash
-conda create -n up_cpor_env python=3.11
-conda activate up_cpor_env
-```
-
-or with a virtual environment:
+Python 3.11 or newer on Linux (x86_64, aarch64) or macOS (arm64, x86_64). Install a wheel from the
+[releases](https://github.com/CLAIR-LAB-TECHNION/up-cpor/releases), or build from source with a C++17 compiler:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+pip install git+https://github.com/CLAIR-LAB-TECHNION/up-cpor
 ```
 
-Build the native planning core and install the `up_cpor` package with its dependencies:
+The package is not on PyPI, because it needs a version of unified-planning that is not there either.
 
-```bash
-./build.sh
-```
+## Usage
 
-The tests and the example with a wrapped planner need a few more packages:
-
-```bash
-pip install -e ".[dev]"
-```
-
-# Usage
-
-CPOR and SDR can be used in different ways, depending on the specific requirements of your project. Here are the four supported usage patterns:
-
-### CPOR Engine
+The examples solve a problem that was read from PDDL. One that was built with unified-planning's `ContingentProblem`
+works as well.
 
 ```python
-import unified_planning.environment as environment
+from unified_planning.io import PDDLReader
+
+problem = PDDLReader().parse_problem("domain.pddl", "problem.pddl")
+```
+
+The engines are registered with unified-planning first:
+
+```python
+from unified_planning.shortcuts import get_environment
+
+factory = get_environment().factory
+factory.add_engine("CPORPlanning", "up_cpor.engine", "CPORImpl")
+factory.add_engine("SDRPlanning", "up_cpor.engine", "SDRImpl")
+factory.add_meta_engine("MetaCPORPlanning", "up_cpor.engine", "CPORMetaEngineImpl")
+factory.add_meta_engine("MetaSDRPlanning", "up_cpor.engine", "SDRMetaEngineImpl")
+```
+
+### Offline
+
+```python
 from unified_planning.shortcuts import OneshotPlanner
 
-env = environment.get_environment()
-env.factory.add_engine('CPORPlanning', 'up_cpor.engine', 'CPORImpl')
-
-with OneshotPlanner(name='CPORPlanning') as planner:
-    result = planner.solve(problem)
+with OneshotPlanner(name="CPORPlanning", params={"random_seed": 1}) as planner:
+    result = planner.solve(problem, timeout=60)
+    print(result.status, result.plan)
 ```
 
-### CPOR Meta Engine
+The result has a plan, or a status and a log message that say why there is none. A conformant problem, which has no
+sensing actions, is solved in the same way; its plan is a sequence.
+
+### Online
 
 ```python
-import unified_planning.environment as environment
-from unified_planning.shortcuts import OneshotPlanner
-
-env = environment.get_environment()
-env.factory.add_meta_engine('MetaCPORPlanning', 'up_cpor.engine', 'CPORMetaEngineImpl')
-
-with OneshotPlanner(name='MetaCPORPlanning[tamer]') as planner:
-    result = planner.solve(problem)
-```
-
-### SDR Engine - with UP Simulated Environment
-
-```python
-import unified_planning.environment as environment
-from unified_planning.model.contingent import SimulatedExecutionEnvironment
-from unified_planning.shortcuts import ActionSelector
-
-env = environment.get_environment()
-env.factory.add_engine('SDRPlanning', 'up_cpor.engine', 'SDRImpl')
-
-with ActionSelector(name='SDRPlanning', problem=problem) as solver:
-    simulated_env = SimulatedExecutionEnvironment(problem)
-    while not simulated_env.is_goal_reached():
-        action = solver.get_action()
-        observation = simulated_env.apply(action)
-        solver.update(observation)
-```
-
-### SDR Engine - with SDR Simulated Environment
-
-```python
-import unified_planning.environment as environment
 from unified_planning.shortcuts import ActionSelector
 
 from up_cpor.simulator import SDRSimulator
 
-env = environment.get_environment()
-env.factory.add_engine('SDRPlanning', 'up_cpor.engine', 'SDRImpl')
-
-with ActionSelector(name='SDRPlanning', problem=problem) as solver:
-    simulated_env = SDRSimulator(problem)
-    while not simulated_env.is_goal_reached():
-        action = solver.get_action()
-        observation = simulated_env.apply(action)
-        solver.update(observation)
+with ActionSelector(name="SDRPlanning", problem=problem) as planner:
+    environment = SDRSimulator(problem)
+    while (action := planner.get_action()) is not None:
+        observation = environment.apply(action)
+        planner.update(observation)
+    assert environment.is_goal_reached()
 ```
 
-### Command line
+`get_action()` returns None when the goal is known to hold. If there is no action to give, it raises an
+`up_cpor.engine.ActionSelectionError` with the status and the reason. `update()` takes the observed fluent with its value
+after a sensing action, and `{}` after any other action.
+
+`SDRSimulator` executes the actions from an initial state that its `random_seed` selects, or that is given as `world`.
+unified-planning's own simulated environment can take its place:
+
+```python
+from unified_planning.model.contingent import SimulatedExecutionEnvironment
+
+with ActionSelector(name="SDRPlanning", problem=problem) as planner:
+    environment = SimulatedExecutionEnvironment(problem)
+    while (action := planner.get_action()) is not None:
+        planner.update(environment.apply(action))
+```
+
+### With another classical planner
+
+The two meta-engines use any classical planner that is installed for unified-planning, for example Fast Downward
+(`pip install up-fast-downward`):
+
+```python
+with OneshotPlanner(name="MetaCPORPlanning[fast-downward]") as planner:
+    result = planner.solve(problem)
+
+with ActionSelector(name="MetaSDRPlanning[fast-downward]", problem=problem) as planner:
+    action = planner.get_action()
+```
+
+A solve makes tens to thousands of calls to the classical planner. FF needs a few milliseconds for each, others much
+longer.
+
+### On the command line
 
 ```bash
-up-cpor-run domain.pddl problem.pddl             # CPOR: print a complete contingent plan and statistics
-up-cpor-run domain.pddl problem.pddl --online    # SDR: act step by step in a simulated environment
+up-cpor-run domain.pddl problem.pddl --timeout 60
+up-cpor-run domain.pddl problem.pddl --online --world-seed 3
 ```
 
-`up-cpor-run --help` lists the options.
+## What to expect
 
-# Notebooks
+* **Problems.** Contingent and conformant problems with deterministic actions and exact sensing. Actions may have
+  conditional effects, and conditions may be any formula with quantifiers and equality over Boolean fluents. A sensing
+  action observes one fluent and has no effects. Numbers, costs and time are not supported.
+* **Guarantee.** Every problem that has a solution and no dead ends is solved, given time and memory;
+  [docs/GUARANTEE.md](docs/GUARANTEE.md) has the exact statement and the proof.
+* **No solution.** The planner cannot prove that a problem has none, and it does not search for a way around dead ends.
+  It then ends with `UNSOLVABLE_INCOMPLETELY`, or runs until its `timeout`; without one, that can take very long.
+* **Repeatable.** The same `random_seed` gives the same plan.
+* **Left out of the papers:** non-deterministic actions with the detection of cycles (CPOR §5.7), and the variants of SDR
+  that prefer to sense (SDR §5.4.1).
 
-The `notebooks` directory contains examples that demonstrate how to use CPOR and SDR on sample contingent-planning domains.
+## Finding out what the planner does
+
+The engine parameter `verbosity`, from 1 to 3, reports the classical plans, the branches and the questions about what is
+known to the logger `up_cpor` and to the `output_stream` of `solve()`; `trace_path` names a file for the same as JSON.
+`result.metrics` has counters and the time of each stage. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and
+debug the code.
+
+[notebooks/](notebooks) has a worked example.
+
+## Credits and licence
+
+[AUTHORS.md](AUTHORS.md) names the authors of the algorithms, of the original planner in C# and of this implementation.
+To cite the package, see [CITATION.cff](CITATION.cff).
+
+up-cpor is licensed under the GNU General Public License, version 3 or later. [NOTICE](NOTICE) lists what comes from
+elsewhere, first of all FF v2.3 by Jörg Hoffmann.
