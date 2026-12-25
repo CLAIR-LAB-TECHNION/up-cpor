@@ -1,0 +1,1202 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The problems of all suites. Paths are relative to this directory.
+#
+# [domains.<family>]
+#   dead_ends        whether some reachable belief has no solution. A belief is reachable through any sequence of
+#                    actions that are applicable in the belief and any observations that are possible in it.
+#   argument         why
+#
+# [[problem]]
+#   name             unique over all suites
+#   suite            problems | extra | conformant | probes | reliability | regressions
+#   domain, problem  the PDDL files, or instead of them
+#   builder          "module:function", a function without arguments that returns the problem, if PDDL cannot state it
+#   family           its table in [domains]
+#   solvable         whether the initial belief has a solution
+#   initial_worlds   the number of possible initial states
+#   expected         the acceptable statuses of the planner
+#   parses           false if unified-planning cannot read the files
+
+[domains.blocks]
+dead_ends = false
+argument = "Blocks can always be moved back to the table, nothing is lost, and everything can be observed at any time."
+
+[domains.blocks-onto-itself]
+dead_ends = true
+argument = "Unlike in blocks, a block can be put on itself. It is then never clear again, so it cannot be moved."
+
+[domains.colorballs]
+dead_ends = false
+argument = "The grid is connected both ways, a ball that was picked up stays in the hand, and every ball can be trashed anywhere."
+
+[domains.doors]
+dead_ends = false
+argument = "The agent only enters cells that it knows to be open, so it can always go back, and doors never change."
+
+[domains.doors-blocked]
+dead_ends = true
+argument = "If the open door of row 2 is the last one, it does not lead to row 3. The initial belief has no solution."
+
+[domains.doors-impossible-goal]
+dead_ends = true
+argument = "The goal asks for a fact that is false in some initial world and that no action makes true. The initial belief has no solution."
+
+[domains.localize]
+dead_ends = false
+argument = "Every move can be undone, and checking the surroundings and observing them tells one position from another."
+
+[domains.medical-stains]
+dead_ends = false
+argument = "A treatment needs the illness to be known, so a wrong one is never given, and the stains reveal the illness."
+
+[domains.unix]
+dead_ends = false
+argument = "Directories are connected both ways, and a file that was moved is at a known place."
+
+# From ViPlan-HH, https://github.com/merlerm/ViPlan (MIT licence). The sensing actions and the uncertainty were added.
+[domains.viplan]
+dead_ends = false
+argument = "In every state this works without observations: go to an object that is neither movable nor a container, put down what is held, open the container if there is one, and fetch the goal objects one by one."
+
+[domains.wumpus]
+dead_ends = false
+argument = "The agent only enters cells that it knows to be safe, so it never dies and can always go back."
+
+[domains.bomb]
+dead_ends = false
+argument = "Toilets can always be flushed, and dunking every package disarms them all."
+
+[domains.elog]
+dead_ends = false
+argument = "Roads go both ways, and a package that was moved is at a known place."
+
+[domains.grid]
+dead_ends = false
+argument = "Going right often enough reaches the last cell from every cell."
+
+[domains.keys]
+dead_ends = false
+argument = "Places are connected both ways, and the key is kept once it was taken."
+
+[domains.lights]
+dead_ends = false
+argument = "Every light can be observed and toggled at any time."
+
+[domains.medpks]
+dead_ends = true
+argument = "A treatment does not need the illness to be known, and the wrong one kills the patient."
+
+[domains.rocks]
+dead_ends = false
+argument = "The path can be walked both ways, and nothing is lost."
+
+[domains.scan]
+dead_ends = false
+argument = "The corridor is connected both ways, and the battery can always be recharged at its start."
+
+[domains.bomb-in-toilet]
+dead_ends = false
+argument = "The toilet can always be flushed, and dunking every package defuses the bomb."
+
+[domains.safe]
+dead_ends = false
+argument = "Trying every combination opens the safe."
+
+[domains.ring]
+dead_ends = false
+argument = "Closing and locking the window in every room of the ring, one after the other, works from every belief."
+
+[domains.cube]
+dead_ends = false
+argument = "Moving against the walls makes the position known, whatever it was."
+
+[domains.dispose]
+dead_ends = false
+argument = "The agent knows where it is. It can visit every cell, pick up what is there and end at the bin, whatever happened before."
+
+[domains.uts]
+dead_ends = false
+argument = "The edges go both ways, so walking around the ring often enough brings all possible positions through every node."
+
+[domains.treasure]
+dead_ends = false
+argument = "Steps can be undone, except for those onto the place of the treasure, and nothing that the goal needs is lost."
+
+[domains.treasure-noisy]
+dead_ends = true
+argument = "A noisy observation never makes the place of the treasure certain. The initial belief has no solution."
+
+[domains.treasure-unreachable]
+dead_ends = true
+argument = "If the treasure is in l3, no step leads to it. The initial belief has no solution."
+
+[domains.treasure-fuel]
+dead_ends = true
+argument = "Every step uses fuel, which cannot be refilled."
+
+[domains.one-way-path]
+dead_ends = false
+argument = "The only steps follow the path to the goal."
+
+[domains.medical-test]
+dead_ends = false
+argument = "Every disease can be tested at any time, and all are curable."
+
+[domains.medical-incurable]
+dead_ends = true
+argument = "If the disease is d4, nothing cures it. The initial belief has no solution."
+
+[domains.bomb-inspected]
+dead_ends = false
+argument = "Every package can be inspected at any time."
+
+[domains.bomb-hidden]
+dead_ends = true
+argument = "Dunking needs the package with the bomb to be known, and no observation tells it. The initial belief has no solution."
+
+[domains.observable]
+dead_ends = false
+argument = "What the goal depends on can be observed at any time, and nothing is lost."
+
+[domains.single-action]
+dead_ends = false
+argument = "The only action reaches the goal."
+
+[domains.history]
+dead_ends = false
+argument = "(z) can be observed at any time and made false, and then P1, P2 and F reach the goal."
+
+[domains.no-evidence]
+dead_ends = true
+argument = "Finishing needs the value of (c), and no observation tells it. The initial belief has no solution."
+
+[[problem]]
+name = "blocks2"
+suite = "problems"
+domain = "problems/blocks2/domain.pddl"
+problem = "problems/blocks2/problem.pddl"
+family = "blocks"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "blocks3"
+suite = "problems"
+domain = "problems/blocks3/domain.pddl"
+problem = "problems/blocks3/problem.pddl"
+family = "blocks"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "blocks7"
+suite = "problems"
+domain = "problems/blocks7/domain.pddl"
+problem = "problems/blocks7/problem.pddl"
+family = "blocks-onto-itself"
+solvable = true
+initial_worlds = 8
+expected = ["SOLVED_SATISFICING", "UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "colorballs2-2"
+suite = "problems"
+domain = "problems/colorballs2-2/domain.pddl"
+problem = "problems/colorballs2-2/problem.pddl"
+family = "colorballs"
+solvable = true
+initial_worlds = 256
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "doors5"
+suite = "problems"
+domain = "problems/doors5/domain.pddl"
+problem = "problems/doors5/problem.pddl"
+family = "doors"
+solvable = true
+initial_worlds = 25
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "doors7"
+suite = "problems"
+domain = "problems/doors7/domain.pddl"
+problem = "problems/doors7/problem.pddl"
+family = "doors"
+solvable = true
+initial_worlds = 343
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "doors9"
+suite = "problems"
+domain = "problems/doors9/domain.pddl"
+problem = "problems/doors9/problem.pddl"
+family = "doors"
+solvable = true
+initial_worlds = 6561
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "doors11"
+suite = "problems"
+domain = "problems/doors11/domain.pddl"
+problem = "problems/doors11/problem.pddl"
+family = "doors"
+solvable = true
+initial_worlds = 161051
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "doors13"
+suite = "problems"
+domain = "problems/doors13/domain.pddl"
+problem = "problems/doors13/problem.pddl"
+family = "doors"
+solvable = true
+initial_worlds = 4826809
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "doors15"
+suite = "problems"
+domain = "problems/doors15/domain.pddl"
+problem = "problems/doors15/problem.pddl"
+family = "doors"
+solvable = true
+initial_worlds = 170859375
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "localize5"
+suite = "problems"
+domain = "problems/localize5/domain.pddl"
+problem = "problems/localize5/problem.pddl"
+family = "localize"
+solvable = true
+initial_worlds = 19
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "medpks010"
+suite = "problems"
+domain = "problems/medpks010/domain.pddl"
+problem = "problems/medpks010/problem.pddl"
+family = "medical-stains"
+solvable = true
+initial_worlds = 11
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "unix1"
+suite = "problems"
+domain = "problems/unix1/domain.pddl"
+problem = "problems/unix1/problem.pddl"
+family = "unix"
+solvable = true
+initial_worlds = 4
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "unsolvable-doors5-blocked"
+suite = "problems"
+domain = "problems/unsolvable-doors5-blocked/domain.pddl"
+problem = "problems/unsolvable-doors5-blocked/problem.pddl"
+family = "doors-blocked"
+solvable = false
+initial_worlds = 25
+expected = ["UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "unsolvable-doors5-goal"
+suite = "problems"
+domain = "problems/unsolvable-doors5-goal/domain.pddl"
+problem = "problems/unsolvable-doors5-goal/problem.pddl"
+family = "doors-impossible-goal"
+solvable = false
+initial_worlds = 25
+expected = ["UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "viplan-cleaning-out-drawers"
+suite = "problems"
+domain = "problems/viplan-cleaning-out-drawers/domain.pddl"
+problem = "problems/viplan-cleaning-out-drawers/problem.pddl"
+family = "viplan"
+solvable = true
+initial_worlds = 16
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "viplan-organizing-file-cabinet"
+suite = "problems"
+domain = "problems/viplan-organizing-file-cabinet/domain.pddl"
+problem = "problems/viplan-organizing-file-cabinet/problem.pddl"
+family = "viplan"
+solvable = true
+initial_worlds = 1024
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "viplan-putting-away-toys"
+suite = "problems"
+domain = "problems/viplan-putting-away-toys/domain.pddl"
+problem = "problems/viplan-putting-away-toys/problem.pddl"
+family = "viplan"
+solvable = true
+initial_worlds = 64
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "viplan-sorting-books"
+suite = "problems"
+domain = "problems/viplan-sorting-books/domain.pddl"
+problem = "problems/viplan-sorting-books/problem.pddl"
+family = "viplan"
+solvable = true
+initial_worlds = 8
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "wumpus05"
+suite = "problems"
+domain = "problems/wumpus05/domain.pddl"
+problem = "problems/wumpus05/problem.pddl"
+family = "wumpus"
+solvable = true
+initial_worlds = 216
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "wumpus10"
+suite = "problems"
+domain = "problems/wumpus10/domain.pddl"
+problem = "problems/wumpus10/problem.pddl"
+family = "wumpus"
+solvable = true
+initial_worlds = 1679616
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "bomb"
+suite = "extra"
+domain = "extra/bomb/domain.pddl"
+problem = "extra/bomb/problem.pddl"
+family = "bomb"
+solvable = true
+initial_worlds = 4
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "bomb8"
+suite = "extra"
+domain = "extra/bomb8/domain.pddl"
+problem = "extra/bomb8/problem.pddl"
+family = "bomb"
+solvable = true
+initial_worlds = 8
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "elog"
+suite = "extra"
+domain = "extra/elog/domain.pddl"
+problem = "extra/elog/problem.pddl"
+family = "elog"
+solvable = true
+initial_worlds = 9
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "elog3"
+suite = "extra"
+domain = "extra/elog3/domain.pddl"
+problem = "extra/elog3/problem.pddl"
+family = "elog"
+solvable = true
+initial_worlds = 36
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "grid"
+suite = "extra"
+domain = "extra/grid/domain.pddl"
+problem = "extra/grid/problem.pddl"
+family = "grid"
+solvable = true
+initial_worlds = 5
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "keys"
+suite = "extra"
+domain = "extra/keys/domain.pddl"
+problem = "extra/keys/problem.pddl"
+family = "keys"
+solvable = true
+initial_worlds = 6
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "lights"
+suite = "extra"
+domain = "extra/lights/domain.pddl"
+problem = "extra/lights/problem.pddl"
+family = "lights"
+solvable = true
+initial_worlds = 6
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "medpks"
+suite = "extra"
+domain = "extra/medpks/domain.pddl"
+problem = "extra/medpks/problem.pddl"
+family = "medpks"
+solvable = true
+initial_worlds = 3
+expected = ["SOLVED_SATISFICING", "UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "medpks6"
+suite = "extra"
+domain = "extra/medpks6/domain.pddl"
+problem = "extra/medpks6/problem.pddl"
+family = "medpks"
+solvable = true
+initial_worlds = 6
+expected = ["SOLVED_SATISFICING", "UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "rocks"
+suite = "extra"
+domain = "extra/rocks/domain.pddl"
+problem = "extra/rocks/problem.pddl"
+family = "rocks"
+solvable = true
+initial_worlds = 7
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "rocks6"
+suite = "extra"
+domain = "extra/rocks6/domain.pddl"
+problem = "extra/rocks6/problem.pddl"
+family = "rocks"
+solvable = true
+initial_worlds = 9
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "scan"
+suite = "extra"
+domain = "extra/scan/domain.pddl"
+problem = "extra/scan/problem.pddl"
+family = "scan"
+solvable = true
+initial_worlds = 3
+expected = ["UNSUPPORTED_PROBLEM"]
+
+[[problem]]
+name = "unix9"
+suite = "extra"
+domain = "extra/unix9/domain.pddl"
+problem = "extra/unix9/problem.pddl"
+family = "unix"
+solvable = true
+initial_worlds = 9
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "bomb-in-toilet4"
+suite = "conformant"
+domain = "conformant/bomb-in-toilet4/domain.pddl"
+problem = "conformant/bomb-in-toilet4/problem.pddl"
+family = "bomb-in-toilet"
+solvable = true
+initial_worlds = 4
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "bomb-in-toilet32"
+suite = "conformant"
+domain = "conformant/bomb-in-toilet32/domain.pddl"
+problem = "conformant/bomb-in-toilet32/problem.pddl"
+family = "bomb-in-toilet"
+solvable = true
+initial_worlds = 32
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "safe40"
+suite = "conformant"
+domain = "conformant/safe40/domain.pddl"
+problem = "conformant/safe40/problem.pddl"
+family = "safe"
+solvable = true
+initial_worlds = 40
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "ring3"
+suite = "conformant"
+domain = "conformant/ring3/domain.pddl"
+problem = "conformant/ring3/problem.pddl"
+family = "ring"
+solvable = true
+initial_worlds = 24
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "ring8"
+suite = "conformant"
+domain = "conformant/ring8/domain.pddl"
+problem = "conformant/ring8/problem.pddl"
+family = "ring"
+solvable = true
+initial_worlds = 2048
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "cube3"
+suite = "conformant"
+domain = "conformant/cube3/domain.pddl"
+problem = "conformant/cube3/problem.pddl"
+family = "cube"
+solvable = true
+initial_worlds = 27
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "cube9-center"
+suite = "conformant"
+domain = "conformant/cube9-center/domain.pddl"
+problem = "conformant/cube9-center/problem.pddl"
+family = "cube"
+solvable = true
+initial_worlds = 729
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "dispose3"
+suite = "conformant"
+domain = "conformant/dispose3/domain.pddl"
+problem = "conformant/dispose3/problem.pddl"
+family = "dispose"
+solvable = true
+initial_worlds = 9
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "dispose5-3"
+suite = "conformant"
+domain = "conformant/dispose5-3/domain.pddl"
+problem = "conformant/dispose5-3/problem.pddl"
+family = "dispose"
+solvable = true
+initial_worlds = 15625
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "uts10"
+suite = "conformant"
+domain = "conformant/uts10/domain.pddl"
+problem = "conformant/uts10/problem.pddl"
+family = "uts"
+solvable = true
+initial_worlds = 10
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "viplan-cleaning-out-drawers-conformant"
+suite = "conformant"
+domain = "conformant/viplan-cleaning-out-drawers-conformant/domain.pddl"
+problem = "conformant/viplan-cleaning-out-drawers-conformant/problem.pddl"
+family = "viplan"
+solvable = true
+initial_worlds = 17
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "viplan-organizing-file-cabinet-conformant"
+suite = "conformant"
+domain = "conformant/viplan-organizing-file-cabinet-conformant/domain.pddl"
+problem = "conformant/viplan-organizing-file-cabinet-conformant/problem.pddl"
+family = "viplan"
+solvable = true
+initial_worlds = 1024
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "viplan-putting-away-toys-conformant"
+suite = "conformant"
+domain = "conformant/viplan-putting-away-toys-conformant/domain.pddl"
+problem = "conformant/viplan-putting-away-toys-conformant/problem.pddl"
+family = "viplan"
+solvable = true
+initial_worlds = 64
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "viplan-sorting-books-conformant"
+suite = "conformant"
+domain = "conformant/viplan-sorting-books-conformant/domain.pddl"
+problem = "conformant/viplan-sorting-books-conformant/problem.pddl"
+family = "viplan"
+solvable = true
+initial_worlds = 8
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p01_base"
+suite = "probes"
+domain = "probes/p01_base/domain.pddl"
+problem = "probes/p01_base/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p02_untyped"
+suite = "probes"
+domain = "probes/p02_untyped/domain.pddl"
+problem = "probes/p02_untyped/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p03_hier_types"
+suite = "probes"
+domain = "probes/p03_hier_types/domain.pddl"
+problem = "probes/p03_hier_types/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p04_deep_types"
+suite = "probes"
+domain = "probes/p04_deep_types/domain.pddl"
+problem = "probes/p04_deep_types/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p05_constants"
+suite = "probes"
+domain = "probes/p05_constants/domain.pddl"
+problem = "probes/p05_constants/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p06_neg_pre_known"
+suite = "probes"
+domain = "probes/p06_neg_pre_known/domain.pddl"
+problem = "probes/p06_neg_pre_known/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p07_neg_pre_hidden"
+suite = "probes"
+domain = "probes/p07_neg_pre_hidden/domain.pddl"
+problem = "probes/p07_neg_pre_hidden/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p08_disj_pre"
+suite = "probes"
+domain = "probes/p08_disj_pre/domain.pddl"
+problem = "probes/p08_disj_pre/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p09_equality_neg"
+suite = "probes"
+domain = "probes/p09_equality_neg/domain.pddl"
+problem = "probes/p09_equality_neg/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p10_equality_pos"
+suite = "probes"
+domain = "probes/p10_equality_pos/domain.pddl"
+problem = "probes/p10_equality_pos/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p11_forall_pre"
+suite = "probes"
+domain = "probes/p11_forall_pre/domain.pddl"
+problem = "probes/p11_forall_pre/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p12_exists_pre"
+suite = "probes"
+domain = "probes/p12_exists_pre/domain.pddl"
+problem = "probes/p12_exists_pre/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p13_imply_pre"
+suite = "probes"
+domain = "probes/p13_imply_pre/domain.pddl"
+problem = "probes/p13_imply_pre/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p14_nested_quant_pre"
+suite = "probes"
+domain = "probes/p14_nested_quant_pre/domain.pddl"
+problem = "probes/p14_nested_quant_pre/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p15_cond_eff_conformant"
+suite = "probes"
+domain = "probes/p15_cond_eff_conformant/domain.pddl"
+problem = "probes/p15_cond_eff_conformant/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p16_cond_eff_sensing"
+suite = "probes"
+domain = "probes/p16_cond_eff_sensing/domain.pddl"
+problem = "probes/p16_cond_eff_sensing/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p17_cond_eff_neg_cond"
+suite = "probes"
+domain = "probes/p17_cond_eff_neg_cond/domain.pddl"
+problem = "probes/p17_cond_eff_neg_cond/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p18_cond_eff_disj_cond"
+suite = "probes"
+domain = "probes/p18_cond_eff_disj_cond/domain.pddl"
+problem = "probes/p18_cond_eff_disj_cond/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p19_forall_eff"
+suite = "probes"
+domain = "probes/p19_forall_eff/domain.pddl"
+problem = "probes/p19_forall_eff/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p20_forall_when_eff"
+suite = "probes"
+domain = "probes/p20_forall_when_eff/domain.pddl"
+problem = "probes/p20_forall_when_eff/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p21_forall_eq_eff"
+suite = "probes"
+domain = "probes/p21_forall_eq_eff/domain.pddl"
+problem = "probes/p21_forall_eq_eff/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p22_add_del_same"
+suite = "probes"
+domain = "probes/p22_add_del_same/domain.pddl"
+problem = "probes/p22_add_del_same/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p23_neg_goal"
+suite = "probes"
+domain = "probes/p23_neg_goal/domain.pddl"
+problem = "probes/p23_neg_goal/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p24_disj_goal"
+suite = "probes"
+domain = "probes/p24_disj_goal/domain.pddl"
+problem = "probes/p24_disj_goal/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p25_forall_goal"
+suite = "probes"
+domain = "probes/p25_forall_goal/domain.pddl"
+problem = "probes/p25_forall_goal/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p26_exists_goal"
+suite = "probes"
+domain = "probes/p26_exists_goal/domain.pddl"
+problem = "probes/p26_exists_goal/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p27_goal_true_init"
+suite = "probes"
+domain = "probes/p27_goal_true_init/domain.pddl"
+problem = "probes/p27_goal_true_init/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p28_or_init"
+suite = "probes"
+domain = "probes/p28_or_init/domain.pddl"
+problem = "probes/p28_or_init/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 3
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p29_unknown_only"
+suite = "probes"
+domain = "probes/p29_unknown_only/domain.pddl"
+problem = "probes/p29_unknown_only/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p30_two_hidden_vars"
+suite = "probes"
+domain = "probes/p30_two_hidden_vars/domain.pddl"
+problem = "probes/p30_two_hidden_vars/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 4
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p31_three_way_oneof"
+suite = "probes"
+domain = "probes/p31_three_way_oneof/domain.pddl"
+problem = "probes/p31_three_way_oneof/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 4
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p32_noisy_observe"
+suite = "probes"
+domain = "probes/p32_noisy_observe/domain.pddl"
+problem = "probes/p32_noisy_observe/problem.pddl"
+family = "treasure-noisy"
+solvable = false
+initial_worlds = 2
+expected = []
+parses = false
+
+[[problem]]
+name = "p33_name_collision"
+suite = "probes"
+domain = "probes/p33_name_collision/domain.pddl"
+problem = "probes/p33_name_collision/problem.pddl"
+family = "one-way-path"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p34_name_case"
+suite = "probes"
+domain = "probes/p34_name_case/domain.pddl"
+problem = "probes/p34_name_case/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "p35_unsolvable"
+suite = "probes"
+domain = "probes/p35_unsolvable/domain.pddl"
+problem = "probes/p35_unsolvable/problem.pddl"
+family = "treasure-unreachable"
+solvable = false
+initial_worlds = 2
+expected = ["UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "p36_numeric"
+suite = "probes"
+domain = "probes/p36_numeric/domain.pddl"
+problem = "probes/p36_numeric/problem.pddl"
+family = "treasure-fuel"
+solvable = true
+initial_worlds = 2
+expected = ["UNSUPPORTED_PROBLEM"]
+
+[[problem]]
+name = "p37_action_costs"
+suite = "probes"
+domain = "probes/p37_action_costs/domain.pddl"
+problem = "probes/p37_action_costs/problem.pddl"
+family = "treasure"
+solvable = true
+initial_worlds = 2
+expected = ["UNSUPPORTED_PROBLEM"]
+
+[[problem]]
+name = "rel-s-medical"
+suite = "reliability"
+domain = "reliability/rel-s-medical/domain.pddl"
+problem = "reliability/rel-s-medical/problem.pddl"
+family = "medical-test"
+solvable = true
+initial_worlds = 4
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "rel-s-sense-bomb"
+suite = "reliability"
+domain = "reliability/rel-s-sense-bomb/domain.pddl"
+problem = "reliability/rel-s-sense-bomb/problem.pddl"
+family = "bomb-inspected"
+solvable = true
+initial_worlds = 6
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "rel-u-doors7-blocked"
+suite = "reliability"
+domain = "reliability/rel-u-doors7-blocked/domain.pddl"
+problem = "reliability/rel-u-doors7-blocked/problem.pddl"
+family = "doors-blocked"
+solvable = false
+initial_worlds = 343
+expected = ["UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "rel-u-doors7-static"
+suite = "reliability"
+domain = "reliability/rel-u-doors7-static/domain.pddl"
+problem = "reliability/rel-u-doors7-static/problem.pddl"
+family = "doors-impossible-goal"
+solvable = false
+initial_worlds = 343
+expected = ["UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "rel-u-doors9-blocked"
+suite = "reliability"
+domain = "reliability/rel-u-doors9-blocked/domain.pddl"
+problem = "reliability/rel-u-doors9-blocked/problem.pddl"
+family = "doors-blocked"
+solvable = false
+initial_worlds = 6561
+expected = ["UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "rel-u-medical-nocure"
+suite = "reliability"
+domain = "reliability/rel-u-medical-nocure/domain.pddl"
+problem = "reliability/rel-u-medical-nocure/problem.pddl"
+family = "medical-incurable"
+solvable = false
+initial_worlds = 4
+expected = ["UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "rel-u-nosense-bomb"
+suite = "reliability"
+domain = "reliability/rel-u-nosense-bomb/domain.pddl"
+problem = "reliability/rel-u-nosense-bomb/problem.pddl"
+family = "bomb-hidden"
+solvable = false
+initial_worlds = 6
+expected = ["UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "rel-u-useless-sensor"
+suite = "reliability"
+domain = "reliability/rel-u-useless-sensor/domain.pddl"
+problem = "reliability/rel-u-useless-sensor/problem.pddl"
+family = "bomb-hidden"
+solvable = false
+initial_worlds = 6
+expected = ["UNSOLVABLE_INCOMPLETELY"]
+
+[[problem]]
+name = "add_beats_delete"
+suite = "regressions"
+domain = "regressions/add_beats_delete/domain.pddl"
+problem = "regressions/add_beats_delete/problem.pddl"
+family = "observable"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "compound_observation"
+suite = "regressions"
+domain = "regressions/compound_observation/domain.pddl"
+problem = "regressions/compound_observation/problem.pddl"
+family = "observable"
+solvable = true
+initial_worlds = 4
+expected = ["UNSUPPORTED_PROBLEM"]
+
+[[problem]]
+name = "disjunctive_effect_condition"
+suite = "regressions"
+domain = "regressions/disjunctive_effect_condition/domain.pddl"
+problem = "regressions/disjunctive_effect_condition/problem.pddl"
+family = "single-action"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "history_dependent_reuse"
+suite = "regressions"
+domain = "regressions/history_dependent_reuse/domain.pddl"
+problem = "regressions/history_dependent_reuse/problem.pddl"
+family = "history"
+solvable = true
+initial_worlds = 8
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "member_only_negated"
+suite = "regressions"
+domain = "regressions/member_only_negated/domain.pddl"
+problem = "regressions/member_only_negated/problem.pddl"
+family = "observable"
+solvable = true
+initial_worlds = 3
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "observed_negation"
+suite = "regressions"
+domain = "regressions/observed_negation/domain.pddl"
+problem = "regressions/observed_negation/problem.pddl"
+family = "observable"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "oneof_member_with_value"
+suite = "regressions"
+domain = "regressions/oneof_member_with_value/domain.pddl"
+problem = "regressions/oneof_member_with_value/problem.pddl"
+family = "observable"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "oneof_negated_member"
+suite = "regressions"
+domain = "regressions/oneof_negated_member/domain.pddl"
+problem = "regressions/oneof_negated_member/problem.pddl"
+family = "observable"
+solvable = true
+initial_worlds = 2
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "several_observed_fluents"
+suite = "regressions"
+domain = "regressions/several_observed_fluents/domain.pddl"
+problem = "regressions/several_observed_fluents/problem.pddl"
+family = "observable"
+solvable = true
+initial_worlds = 2
+expected = ["UNSUPPORTED_PROBLEM"]
+
+[[problem]]
+name = "unchanged_effect_is_no_evidence"
+suite = "regressions"
+domain = "regressions/unchanged_effect_is_no_evidence/domain.pddl"
+problem = "regressions/unchanged_effect_is_no_evidence/problem.pddl"
+family = "no-evidence"
+solvable = false
+initial_worlds = 2
+expected = ["UNSOLVABLE_INCOMPLETELY"]
