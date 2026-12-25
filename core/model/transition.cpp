@@ -54,7 +54,11 @@ Formula regress(FormulaPool& formulas, const Action& action, Formula f, FormulaP
         const Formula positive = Literal(fact, true);
         const Write* write = find_write(action, fact);
         if (!write) return positive;
-        return formulas.disjunction({write->add, formulas.conjunction({positive, ~write->del})});
+        // Where the fact is false there is nothing to delete, so `del` is only read where it is true.
+        FormulaPool::Memo of_del;
+        const Formula del = formulas.substitute(
+            write->del, [&](int f) { return f == fact ? Formula(true) : Formula(Literal(f, true)); }, of_del);
+        return formulas.disjunction({write->add, formulas.conjunction({positive, ~del})});
       },
       memo);
 }
