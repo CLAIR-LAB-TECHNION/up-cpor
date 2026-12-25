@@ -99,11 +99,6 @@
 
 
 
-/* first size of goals_at array in 1P extraction
- */
-#define RELAXED_STEPS_DEFAULT 25
-
-
 /* size of hash table for repeated states checking
  * during EHC breadth first search
  */

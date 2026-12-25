@@ -79,7 +79,7 @@ void collect_A_info( void );
 
 
 
-int build_fixpoint( State *S );
+void build_fixpoint( State *S );
 void initialize_fixpoint( State *S );
 void activate_ft( int index, int time );
 void activate_ef( int index, int time );
@@ -90,8 +90,8 @@ Bool all_goals_activated( int time );
 
 
 
-int extract_1P( int max, Bool H_info );
-int initialize_goals( int max );
+int extract_1P( Bool H_info );
+int initialize_goals( void );
 void achieve_goals( int time );
 void collect_H_info( void );
 void reset_search_info( void );

@@ -125,6 +125,12 @@ int lnum_0P_E;
 
 /* 1P extraction
  */
+
+/* the goals at each level. a goal has the level at which the fixpoint reaches
+ * it, so the lists share one array, in which each has the place that the facts
+ * of its level have in lF
+ */
+int *lgoals;
 int **lgoals_at;
 int *lnum_goals_at;
 
@@ -205,10 +211,10 @@ int get_1P_and_H( State *S )
 
 {
 
-  int h, max;
+  int h;
 
-  max = build_fixpoint( S );
-  h = extract_1P( max, TRUE );
+  build_fixpoint( S );
+  h = extract_1P( TRUE );
 
   reset_fixpoint();
 
@@ -222,10 +228,10 @@ int get_1P( State *S )
 
 {
 
-  int h, max;
+  int h;
 
-  max = build_fixpoint( S );
-  h = extract_1P( max, FALSE );
+  build_fixpoint( S );
+  h = extract_1P( FALSE );
 
   reset_fixpoint();
 
@@ -323,7 +329,7 @@ void collect_A_info( void )
 
 
 
-int build_fixpoint( State *S )
+void build_fixpoint( State *S )
 
 {
 
@@ -338,6 +344,13 @@ int build_fixpoint( State *S )
     lE = ( int * ) checked_calloc( gnum_ef_conn, sizeof( int ) );
     lch_E = ( int * ) checked_calloc( gnum_ef_conn, sizeof( int ) );
     l0P_E = ( int * ) checked_calloc( gnum_ef_conn, sizeof( int ) );
+
+    /* every level but the first has a new fact, and collect_H_info always
+     * looks at level 1
+     */
+    lgoals = ( int * ) checked_calloc( gnum_ft_conn, sizeof( int ) );
+    lgoals_at = ( int ** ) checked_calloc( gnum_ft_conn + 2, sizeof( int * ) );
+    lnum_goals_at = ( int * ) checked_calloc( gnum_ft_conn + 2, sizeof( int ) );
     
     /* initialize connectivity graph members for
      * relaxed planning
@@ -369,6 +382,9 @@ int build_fixpoint( State *S )
   start_ft = 0;
   start_ef = 0;
   while ( TRUE ) {
+    lgoals_at[time] = lgoals + start_ft;
+    lnum_goals_at[time] = 0;
+
     if ( all_goals_activated( time ) ) {
       break;
     }
@@ -400,8 +416,6 @@ int build_fixpoint( State *S )
     start_ef = stop_ef;
     time++;
   }
-
-  return time;
 
 }    
 
@@ -568,7 +582,7 @@ Bool all_goals_activated( int time )
 
 
 
-int extract_1P( int max, Bool H_info )
+int extract_1P( Bool H_info )
 
 {
 
@@ -598,7 +612,7 @@ int extract_1P( int max, Bool H_info )
 
   reset_search_info();
 
-  if ( (max_goal_level = initialize_goals( max )) == INFINITY ) {
+  if ( (max_goal_level = initialize_goals()) == INFINITY ) {
     return INFINITY;
   }
 
@@ -616,42 +630,11 @@ int extract_1P( int max, Bool H_info )
 
 
 
-int initialize_goals( int max )
+int initialize_goals( void )
 
 {
 
-  static Bool first_call = TRUE;
-  static int highest_seen;
-
   int i, max_goal_level, ft;
-
-  if ( first_call ) {
-    lgoals_at = ( int ** ) checked_calloc( RELAXED_STEPS_DEFAULT, sizeof( int * ) );
-    lnum_goals_at = ( int * ) checked_calloc( RELAXED_STEPS_DEFAULT, sizeof( int ) );
-    for ( i = 0; i < RELAXED_STEPS_DEFAULT; i++ ) {
-      lgoals_at[i] = ( int * ) checked_calloc( gnum_ft_conn, sizeof( int ) );
-    }
-    highest_seen = RELAXED_STEPS_DEFAULT;
-    first_call = FALSE;
-  }
-
-  if ( max + 1 > highest_seen ) {
-    for ( i = 0; i < highest_seen; i++ ) {
-      free( lgoals_at[i] );
-    }
-    free( lgoals_at );
-    free( lnum_goals_at );
-    highest_seen = max + 1;
-    lgoals_at = ( int ** ) checked_calloc( highest_seen, sizeof( int * ) );
-    lnum_goals_at = ( int * ) checked_calloc( highest_seen, sizeof( int ) );
-    for ( i = 0; i < highest_seen; i++ ) {
-      lgoals_at[i] = ( int * ) checked_calloc( gnum_ft_conn, sizeof( int ) );
-    }
-  }
-
-  for ( i = 0; i < max + 1; i++ ) {
-    lnum_goals_at[i] = 0;
-  }
 
   max_goal_level = 0;
   for ( i = 0; i < ggoal_state.num_F; i++ ) {
