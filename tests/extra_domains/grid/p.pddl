@@ -1,0 +1,5 @@
+(define (problem grid-5)
+  (:domain grid)
+  (:init (unknown (at c1)) (unknown (at c2)) (unknown (at c3)) (unknown (at c4)) (unknown (at c5))
+         (oneof (at c1) (at c2) (at c3) (at c4) (at c5)))
+  (:goal (at c5)))

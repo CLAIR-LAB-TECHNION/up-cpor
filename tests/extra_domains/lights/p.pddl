@@ -1,0 +1,6 @@
+(define (problem lights-3)
+  (:domain lights)
+  (:objects a b c - light)
+  (:init (unknown (on a)) (unknown (on b)) (unknown (on c))
+         (or (on a) (on b)))
+  (:goal (and (not (on a)) (not (on b)) (not (on c)))))
