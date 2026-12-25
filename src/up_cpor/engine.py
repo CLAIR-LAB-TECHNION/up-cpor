@@ -18,6 +18,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import dataclass, fields
 from os import PathLike
 from pathlib import Path
@@ -357,7 +358,7 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
     """
 
     _work: _Work
-    _given: ActionInstance | None = None
+    _session: _core.SdrSession
 
     def _start(self, problem: AbstractProblem, parameters: OnlineParameters, components: Components) -> None:
         self._timeout = parameters.timeout
@@ -379,16 +380,17 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
     def _get_action(self) -> ActionInstance | None:  # type: ignore[override]
         with self._call(), self._work.during("planning"):
             action = self._session.next_action()
-        self._given = None if action is None else self._work.problem.actions[action]
-        return self._given
+        return None if action is None else self._work.problem.actions[action]
 
     def _update(self, observation: Mapping[FNode, FNode]) -> None:
-        if self._given is None:
+        given = self._session.given
+        if given is None:
             raise UPUsageError("update() reports on the action that get_action() has given, but there is none")
-        value = observed_value(self._given, observation)
+        value = observed_value(self._work.problem.actions[given], observation)
         with self._call(), self._work.during("planning"):
-            self._session.update(value)
-        self._given = None
+            session = copy(self._session)
+            session.update(value)
+        self._session = session  # the last step, so that Ctrl-C before it changes nothing
 
     @contextmanager
     def _call(self) -> Iterator[None]:

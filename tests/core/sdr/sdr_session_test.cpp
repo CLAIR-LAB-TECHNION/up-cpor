@@ -68,10 +68,13 @@ TEST_CASE("an action is given until its outcome is reported") {
   Setup setup(pr);
   SdrSession session(setup.planner, setup.belief);
   CHECK_THROWS_AS(session.update(std::nullopt), std::invalid_argument);
+  CHECK(session.given() == std::nullopt);
   CHECK(session.next_action() == 0);
   CHECK(session.next_action() == 0);
   CHECK_THROWS_AS(session.update(std::nullopt), std::invalid_argument);
+  CHECK(session.given() == 0);
   session.update(false);
+  CHECK(session.given() == std::nullopt);
   CHECK(session.next_action() == 2);
   CHECK_THROWS_AS(session.update(true), std::invalid_argument);
   session.update(std::nullopt);

@@ -9,7 +9,9 @@ import os
 import signal
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -605,6 +607,55 @@ def test_a_call_that_failed_can_be_repeated():
             planner.get_action()
         assert error.value.status == status
     assert executed(planner, {OPEN(A): FALSE(), OPEN(B): FALSE()})[-1] == "finish"
+
+
+def corridor(length: int) -> Problem:
+    """The goal is reached by the actions `step0`, `step1`..., one after the other."""
+    problem = Problem("corridor")
+    places = [Fluent(f"place{i}") for i in range(length + 1)]
+    for place in places:
+        problem.add_fluent(place, default_initial_value=place is places[0])
+    for number, (here, there) in enumerate(pairwise(places)):
+        step = InstantaneousAction(f"step{number}")
+        step.add_precondition(here)
+        step.add_effect(here, False)
+        step.add_effect(there, True)
+        problem.add_action(step)
+    problem.add_goal(places[-1])
+    return problem
+
+
+@pytest.fixture
+def ends_before() -> Iterator[Callable[[Callable[[], object], float], bool]]:
+    """Tells whether a call ends before Ctrl-C ends it, which comes after a given number of seconds."""
+
+    def run(call: Callable[[], object], seconds: float) -> bool:
+        has_ended = False
+        with suppress(KeyboardInterrupt):
+            signal.setitimer(signal.ITIMER_REAL, seconds)
+            call()
+            has_ended = True
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.pthread_kill(threading.get_ident(), 0)  # handles a signal that still waits for its handler
+        return has_ended
+
+    handler = signal.signal(signal.SIGALRM, signal.default_int_handler)
+    yield run
+    signal.signal(signal.SIGALRM, handler)
+
+
+def test_an_update_that_ctrl_c_ended_can_be_repeated(ends_before):
+    """The moment of Ctrl-C moves over the whole duration of a call."""
+    planner = SDRImpl(corridor(400))
+    actions = []
+    interruptions = 0
+    while (action := planner.get_action()) is not None:
+        actions.append(action.action.name)
+        if not ends_before(lambda: planner.update({}), len(actions) % 100 * 1e-6):
+            interruptions += 1
+            planner.update({})
+    assert actions == [f"step{i}" for i in range(400)]
+    assert interruptions > 0
 
 
 def test_the_time_limit_holds_for_every_call():

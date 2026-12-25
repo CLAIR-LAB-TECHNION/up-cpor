@@ -23,13 +23,16 @@ class SdrSession {
   /// std::invalid_argument if there is no such action or if the observation does not fit it.
   void update(std::optional<bool> observed);
 
+  /// The action that waits for update().
+  std::optional<int> given() const { return given_; }
+
   const Situation& situation() const { return situation_; }
 
  private:
   OnlinePlanner planner_;
   Situation situation_;
   std::optional<std::deque<int>> plan_;  // what is left of the current plan
-  std::optional<int> given_;             // the action that waits for update()
+  std::optional<int> given_;
 };
 
 }  // namespace cpor
