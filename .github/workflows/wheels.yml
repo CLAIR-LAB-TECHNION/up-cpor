@@ -4,6 +4,8 @@ name: Wheels
 on:
   push:
     tags: ["v*"]
+    branches: [cpp-migrate, master]
+    paths: [.github/workflows/wheels.yml, .github/actions/**, CMakeLists.txt, pyproject.toml, uv.lock]  # not for tags
   workflow_dispatch:
 
 permissions:

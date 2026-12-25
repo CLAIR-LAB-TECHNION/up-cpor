@@ -4,6 +4,9 @@ name: Nightly
 on:
   schedule:
     - cron: "17 1 * * *"
+  push:
+    branches: [cpp-migrate, master]
+    paths: [.github/workflows/nightly.yml]
   workflow_dispatch:
 
 permissions:
