@@ -18,6 +18,9 @@ dependencies = [
 [project.optional-dependencies]
 test = ["hypothesis", "pytest", "pytest-cov", "pytest-timeout", "pytest-xdist", "up-enhsp", "up-fast-downward", "up-pyperplan", "up-tamer; python_version < '3.13'", "z3-solver"]
 
+[project.scripts]
+up-cpor-run = "up_cpor.cli:main"
+
 [tool.scikit-build]
 minimum-version = "0.11"
 wheel.packages = ["src/up_cpor"]

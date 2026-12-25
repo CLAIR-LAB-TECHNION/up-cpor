@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The command `up-cpor-run`."""
+
+import json
+
+import pytest
+
+from up_cpor.cli import main
+
+DOMAIN = """(define (domain rooms) (:requirements :strips :typing :contingent) (:types room)
+ (:predicates (in ?r - room) (found))
+ (:action look :parameters (?r - room) :precondition () :observe (in ?r))
+ (:action fetch :parameters (?r - room) :precondition (in ?r) :effect (found)))"""
+PROBLEM = """(define (problem rooms) (:domain rooms) (:objects a b - room)
+ (:init (oneof (in a) (in b))) (:goal {goal}))"""
+
+
+@pytest.fixture
+def files(tmp_path):
+    (tmp_path / "domain.pddl").write_text(DOMAIN)
+    for name, goal in (("found", "(found)"), ("both", "(and (in a) (in b))")):
+        (tmp_path / f"{name}.pddl").write_text(PROBLEM.format(goal=goal))
+    return lambda problem: [str(tmp_path / "domain.pddl"), str(tmp_path / f"{problem}.pddl")]
+
+
+def test_offline(files, capsys):
+    assert main(files("found")) == 0
+    output = capsys.readouterr().out
+    for part in ("look", "fetch(a)", "fetch(b)", "0 -> 1 if ", "SOLVED_SATISFICING", "\nnodes: 3\n"):
+        assert part in output
+
+
+def test_online(files, capsys):
+    rooms = set()
+    for seed in range(5):
+        assert main([*files("found"), "--online", "--world-seed", str(seed)]) == 0
+        *actions, last = capsys.readouterr().out.splitlines()
+        assert last == "the goal is reached"
+        assert actions[0].split(" -> ")[1] in ("true", "false")
+        rooms.add(actions[1])
+    assert rooms == {"fetch(a)", "fetch(b)"}
+
+
+@pytest.mark.parametrize("mode", [[], ["--online"]])
+def test_failure(files, capsys, mode):
+    assert main([*files("both"), *mode]) == 1
+    assert "UNSOLVABLE_INCOMPLETELY: planning" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode", [[], ["--online"]])
+def test_options(files, tmp_path, capsys, mode):
+    options = ["--random-seed", "2", "--sample-size", "1", "--sampler", "diverse", "--verbosity", "1"]
+    assert main([*files("found"), *mode, *options, "--trace-path", str(tmp_path / "trace"), "--timeout", "60"]) == 0
+    events = [json.loads(line) for line in (tmp_path / "trace").read_text().splitlines()]
+    assert next(event["worlds"] for event in events if event["event"] == "plan") == 1
+    with pytest.raises(SystemExit) as end:
+        main([*files("found"), *mode, "--sample-size", "0"])
+    assert end.value.code == 2
+    assert "sample_size must be a positive integer" in capsys.readouterr().err
