@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The simulated environment."""
+
+import pytest
+from unified_planning.exceptions import UPUnsupportedProblemTypeError, UPUsageError
+from unified_planning.model.contingent import ContingentProblem, SensingAction
+from unified_planning.plans import ActionInstance
+from unified_planning.shortcuts import FALSE, TRUE, Fluent, InstantaneousAction, Not, Object, UserType
+
+from up_cpor.simulator import SDRSimulator
+
+DIRECTORY = UserType("directory")
+A, B = Object("a", DIRECTORY), Object("b", DIRECTORY)
+IN, AT, FOUND = Fluent("in", x=DIRECTORY), Fluent("at", x=DIRECTORY), Fluent("found")
+
+
+def search() -> ContingentProblem:
+    """A file is in one of two directories. It can be taken from the present directory if it is there."""
+    problem = ContingentProblem("search")
+    problem.add_objects([A, B])
+    for fluent in (IN, AT, FOUND):
+        problem.add_fluent(fluent, default_initial_value=False)
+    problem.add_oneof_initial_constraint([IN(A), IN(B)])
+    enter = InstantaneousAction("enter", x=DIRECTORY)
+    enter.add_effect(AT(enter.x), True)
+    ls = SensingAction("ls", x=DIRECTORY)
+    ls.add_precondition(AT(ls.x))
+    ls.add_observed_fluent(Not(IN(ls.x)))
+    look = SensingAction("look")  # what it observes is known and never changes
+    look.add_observed_fluent(FOUND())
+    take = InstantaneousAction("take", x=DIRECTORY)
+    take.add_precondition(IN(take.x))
+    take.add_precondition(AT(take.x))
+    take.add_effect(IN(take.x), False)
+    problem.add_actions([enter, ls, look, take])
+    problem.add_goal(Not(IN(A)))
+    problem.add_goal(Not(IN(B)))
+    return problem
+
+
+def test_an_execution():
+    """Observations speak of the fluent, also if an action observes the negation."""
+    problem = search()
+    simulator = SDRSimulator(problem, world={IN(A): False})
+
+    def reported(action, *parameters):
+        return simulator.apply(ActionInstance(problem.action(action), parameters))
+
+    assert reported("look") == {FOUND(): FALSE()}
+    for x, value in ((A, FALSE()), (B, TRUE())):
+        assert reported("enter", x) == {}
+        assert reported("ls", x) == {IN(x): value}
+    assert simulator.is_goal_reached() is False
+    assert reported("take", B) == {}
+    assert simulator.is_goal_reached() is True
+
+
+def test_an_inapplicable_action_is_refused_and_changes_nothing():
+    problem = search()
+    simulator = SDRSimulator(problem)
+    before = simulator.state
+    other = InstantaneousAction("other")
+    for action in (ActionInstance(problem.action("take"), [A]), ActionInstance(other)):
+        with pytest.raises(UPUsageError, match="not applicable"):
+            simulator.apply(action)
+    assert simulator.state == before
+
+
+def hidden_state(simulator: SDRSimulator) -> tuple[bool, ...]:
+    return simulator.state[IN(A)], simulator.state[IN(B)]
+
+
+def test_the_seed_selects_one_of_the_possible_states():
+    states = [hidden_state(SDRSimulator(search(), seed)) for seed in range(20)]
+    assert set(states) == {(True, False), (False, True)}
+    assert states == [hidden_state(SDRSimulator(search(), seed)) for seed in range(20)]
+
+
+@pytest.mark.parametrize(
+    "world",
+    [{IN(A): True, IN(B): True}, {IN(A): False, IN(B): False}, {AT(A): False}, {FOUND(): True}, {Not(IN(A)): True}],
+    ids=str,
+)
+def test_worlds_that_the_problem_excludes(world):
+    with pytest.raises(UPUsageError):
+        SDRSimulator(search(), world=world)
+
+
+def test_problems_that_cannot_be_simulated():
+    contradictory = search()
+    contradictory.add_or_initial_constraint([Not(IN(A))])
+    contradictory.add_or_initial_constraint([Not(IN(B))])
+    with pytest.raises(UPUsageError, match="no initial state"):
+        SDRSimulator(contradictory)
+    unsupported = search()
+    unsupported.add_action(SensingAction("no-observation"))
+    with pytest.raises(UPUnsupportedProblemTypeError, match="observes 0 fluents"):
+        SDRSimulator(unsupported)
+
+
+def test_a_problem_with_very_many_initial_states():
+    problem = ContingentProblem("many")
+    things = [Object(f"o{i}", DIRECTORY) for i in range(300)]
+    problem.add_objects(things)
+    problem.add_fluent(IN, default_initial_value=False)
+    for first in range(0, 300, 10):
+        problem.add_oneof_initial_constraint([IN(thing) for thing in things[first : first + 10]])
+    state = SDRSimulator(problem, 1).state
+    for first in range(0, 300, 10):
+        assert sum(state[IN(thing)] for thing in things[first : first + 10]) == 1

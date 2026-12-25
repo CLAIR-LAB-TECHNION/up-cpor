@@ -1,100 +1,62 @@
-"""A native execution environment ("SDR Engine - with SDR Simulated Environment" in the README).
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A simulated environment for an agent that does not know its initial state."""
 
-``SDRSimulator`` plays the environment: it picks one hidden world consistent
-with the problem's initial constraints (oneofs and or-constraints) and applies
-actions to it in the native engine. It is the counterpart of the planner's own
-session (``SDRImpl``): the planner tracks what it *believes*, the simulator
-holds what is actually *true*, as with unified-planning's
-``SimulatedExecutionEnvironment``.
-"""
-from __future__ import annotations
+from collections.abc import Mapping
 
-from typing import Dict, Optional, Tuple
-
-import unified_planning as up
-from unified_planning.exceptions import UPUsageError
+from unified_planning.exceptions import UPUnsupportedProblemTypeError, UPUsageError
+from unified_planning.model import FNode, Problem
 from unified_planning.model.contingent import ExecutionEnvironment
-from unified_planning.model.contingent.sensing_action import SensingAction
-from unified_planning.model.walkers import Substituter
+from unified_planning.plans import ActionInstance
 
-from up_cpor import native_api
+from up_cpor import _core
+from up_cpor.grounding import ground, observation
 
 
 class SDRSimulator(ExecutionEnvironment):
-    """Execution environment over one hidden world chosen by the native engine.
+    """Executes actions from one of the possible initial states of a problem, which the agent is not told."""
 
-    ``apply`` raises ``UPUsageError`` for an inapplicable action (as UP's
-    simulated environment does) and returns the observation of a sensing
-    action; ``is_goal_reached`` evaluates the goal in the hidden world.
+    def __init__(self, problem: Problem, random_seed: int = 0, world: Mapping[FNode, bool] | None = None):
+        """
+        :param problem: The problem to simulate.
+        :param random_seed: Selects the initial state among all that satisfy the constraints of the problem.
+        :param world: Initial values that are not left to the seed, by ground fluent expression. Only fluents that
+            occur in the constraints can be given; the others have the values that the problem gives them.
+        """
+        super().__init__(problem)  # type: ignore[arg-type]
+        try:
+            self._ground = ground(problem, keep_known_observations=True)
+        except _core.UnsupportedProblem as error:
+            raise UPUnsupportedProblemTypeError(str(error)) from error
+        core = self._ground.core
+        run = _core.Run(random_seed)
+        belief: _core.Belief = _core.RegressionBelief(core, run)
+        for fluent, value in (world or {}).items():
+            fact = self._ground.facts.get(fluent)
+            if fact is None or not core.is_hidden(fact):
+                raise UPUsageError(f"the problem does not leave the initial value of {fluent} open")
+            belief = belief.observe(_core.Literal(fact, value))
+        possible = _core.RandomSampler(core).sample(belief, 1, run)
+        if not possible:
+            raise UPUsageError("the problem has no initial state" + (" with the given values" if world else ""))
+        self._state = possible[0].initial
 
-    ``random_seed`` is accepted for interface compatibility; the world is
-    chosen deterministically.
-    """
+    @property
+    def state(self) -> dict[FNode, bool]:
+        """The present value of every fluent expression that was unknown initially or that an action can change."""
+        return {fluent: self._state[fact] for fluent, fact in self._ground.facts.items()}
 
-    def __init__(
-        self,
-        problem: "up.model.contingent.contingent_problem.ContingentProblem",
-        random_seed: Optional[int] = None,
-    ):
-        super().__init__(problem)
-        self.problem = problem
-        self.random_seed = random_seed
+    def apply(self, action: ActionInstance) -> dict[FNode, FNode]:
+        """Executes an action and returns what it observes: the value of one fluent, or nothing.
 
-        from up_cpor.problem_grounder import UpCporConverter
-
-        # Grounding is deterministic, so loading the problem again leaves an
-        # SDR session started on the same problem consistent.
-        self._converter = UpCporConverter()
-        self._converter.generate_native_problem(problem)
-        self._substituter = Substituter(problem.environment)
-        self._em = problem.environment.expression_manager
-
-        # Actions are matched by name and parameters, so instances created by
-        # another converter (e.g. the planner's) are recognised.
-        self._action_key_to_id: Dict[Tuple[str, Tuple[str, ...]], int] = {
-            self._action_key(instance): action_id
-            for action_id, instance in self._converter.action_id_to_up_action.items()
-        }
-
-        if not native_api.sim_session_init():
-            raise UPUsageError(
-                "SDRSimulator: no world satisfies the problem's initial constraints."
-            )
-
-    @staticmethod
-    def _action_key(action: "up.plans.ActionInstance") -> Tuple[str, Tuple[str, ...]]:
-        return (
-            action.action.name,
-            tuple(str(p) for p in action.actual_parameters),
-        )
-
-    def apply(
-        self, action: "up.plans.ActionInstance"
-    ) -> Dict["up.model.FNode", "up.model.FNode"]:
-        action_id = self._action_key_to_id.get(self._action_key(action))
-        if action_id is None:
-            raise UPUsageError(
-                f"SDRSimulator: unrecognized action instance {action} -- not "
-                "part of the grounded problem this simulator was built from."
-            )
-
-        if not native_api.sim_apply_action(action_id):
-            raise UPUsageError("The given action is not applicable!")
-
-        observation: Dict["up.model.FNode", "up.model.FNode"] = {}
-        if isinstance(action.action, SensingAction) and action.action.observed_fluents:
-            subs = dict(zip(action.action.parameters, action.actual_parameters))
-            for observed in action.action.observed_fluents:
-                grounded = self._substituter.substitute(observed, subs)
-                fact_id = self._converter.fluent_to_id.get(str(grounded))
-                if fact_id is None:
-                    continue
-                value = native_api.sim_get_fact_value(fact_id)
-                observation[grounded] = self._em.TRUE() if value == 1 else self._em.FALSE()
-        return observation
+        Raises UPUsageError if the action is not applicable, and changes nothing then.
+        """
+        core = self._ground.core
+        number = self._ground.number_of(action)
+        if number is None or not core.holds(core.action(number).precondition, self._state):
+            raise UPUsageError(f"{action} is not applicable")
+        self._state = core.progress(number, self._state)
+        observed = core.action(number).observed
+        return observation(self._ground.actions[number], None if observed is None else self._state[observed])
 
     def is_goal_reached(self) -> bool:
-        return native_api.sim_is_goal_reached()
-
-    def destroy(self) -> None:
-        native_api.sim_session_destroy()
+        return bool(self._ground.core.holds(self._ground.core.goal, self._state))
