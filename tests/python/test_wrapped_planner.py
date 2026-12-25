@@ -142,6 +142,7 @@ def test_no_plan(status, outcome):
     ("error", "outcome", "reason"),
     [
         (ValueError("no luck"), Outcome.INTERNAL_ERROR, "fake raised ValueError: no luck"),
+        (SystemExit(1), Outcome.INTERNAL_ERROR, "fake raised SystemExit: 1"),
         (MemoryError(), Outcome.OUT_OF_MEMORY, "fake ran out of memory"),
     ],
 )

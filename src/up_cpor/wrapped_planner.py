@@ -88,7 +88,7 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
             return ClassicalResult(Outcome.INTERRUPTED, reason=str(error))
         except MemoryError:
             return ClassicalResult(Outcome.OUT_OF_MEMORY, reason=f"{self._engine.name} ran out of memory")
-        except Exception as error:
+        except (Exception, SystemExit) as error:
             reason = f"{self._engine.name} raised {type(error).__name__}: {error}"
             return ClassicalResult(Outcome.INTERNAL_ERROR, reason=reason)
 
