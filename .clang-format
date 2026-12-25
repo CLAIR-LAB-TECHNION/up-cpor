@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+BasedOnStyle: Google
+ColumnLimit: 120
+DerivePointerAlignment: false
+PointerAlignment: Left

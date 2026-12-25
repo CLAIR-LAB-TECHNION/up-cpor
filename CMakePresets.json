@@ -1,0 +1,32 @@
+{
+  "version": 4,
+  "configurePresets": [
+    {
+      "name": "test",
+      "description": "Optimised, with assertions, the C++ tests and the test oracles",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/test",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "UP_CPOR_TEST_COMPONENTS": "ON"
+      }
+    },
+    {
+      "name": "debug",
+      "description": "No optimisation, debug symbols, address and undefined-behaviour sanitizers",
+      "inherits": "test",
+      "binaryDir": "${sourceDir}/build/debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "UP_CPOR_SANITIZE": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "test", "configurePreset": "test" },
+    { "name": "debug", "configurePreset": "debug" }
+  ],
+  "testPresets": [
+    { "name": "test", "configurePreset": "test", "output": { "outputOnFailure": true } },
+    { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } }
+  ]
+}

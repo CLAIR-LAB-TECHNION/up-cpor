@@ -1,49 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 [build-system]
-requires = ["setuptools>=64", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["scikit-build-core>=0.11", "pybind11>=3.0"]
+build-backend = "scikit_build_core.build"
 
 [project]
-name = "up_cpor"
-dynamic = ["version"]
-description = "up_cpor"
+name = "up-cpor"
+version = "2.0.0.dev0"
+description = "CPOR and SDR: contingent and conformant planners for unified-planning"
 readme = "README.md"
-license = "Apache-2.0"
-requires-python = ">=3.7"
-authors = [
-    { name = "BGU CPOR Development Team", email = "shanigu@bgu.ac.il" },
-]
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE", "third_party/*/LICENSE*"]
+requires-python = ">=3.11"
 dependencies = [
     "unified-planning @ git+https://github.com/aiplan4eu/unified-planning@9494d0b9e9a60cfb3db61707fe8a9a7fa58c3538",
-    "pysmt",
-    "z3-solver",
 ]
 
 [project.optional-dependencies]
-dev = [
-    "pytest",
-    "up-tamer",
-    "up-pyperplan",
-]
+test = ["pytest", "pytest-cov", "pytest-timeout", "pytest-xdist", "up-enhsp", "up-fast-downward", "up-pyperplan", "up-tamer; python_version < '3.13'", "z3-solver"]
 
-[project.scripts]
-up-cpor-run = "up_cpor.cli:main"
-
-[tool.setuptools]
-packages = ["up_cpor"]
-
-[tool.setuptools.dynamic]
-version = { attr = "up_cpor.__version__" }
+[tool.scikit-build]
+minimum-version = "0.11"
+wheel.packages = ["src/up_cpor"]
+sdist.exclude = [".github"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["tests", "benchmarks"]
+testpaths = ["tests/python", "tests/end_to_end"]
+pythonpath = ["src", "tests", "benchmarks"]
 addopts = ["--import-mode=importlib"]
 
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-src = ["benchmarks"]
-include = ["benchmarks/**/*.py", "tests/core/**/*.py", "tests/python/**/*.py", "tests/end_to_end/**/*.py"]
+src = ["src", "benchmarks"]
+include = ["src/**/*.py", "benchmarks/**/*.py", "tests/core/**/*.py", "tests/python/**/*.py", "tests/oracles/**/*.py", "tests/end_to_end/**/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]
@@ -51,7 +40,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]
 [tool.mypy]
 strict = true
 files = ["benchmarks", "tests/python"]
-mypy_path = "benchmarks:tests"
+mypy_path = "src:benchmarks:tests"
 python_version = "3.11"
 explicit_package_bases = true
 
