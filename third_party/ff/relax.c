@@ -741,16 +741,6 @@ void achieve_goals( int time )
 	gft_conn[ft].ch = TRUE;
       }
     }
-    for ( j = 0; j < gef_conn[ef].num_I; j++ ) {
-      for ( k = 0; k < gef_conn[gef_conn[ef].I[j]].num_A; k++ ) {
-	ft = gef_conn[gef_conn[ef].I[j]].A[k];
-	gft_conn[ft].is_true = time;
-	if ( !gft_conn[ft].ch ) {
-	  lch_F[lnum_ch_F++] = ft;
-	  gft_conn[ft].ch = TRUE;
-	}
-      }
-    }
   }
 
 }

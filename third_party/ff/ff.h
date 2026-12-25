@@ -280,13 +280,6 @@ typedef struct _EfConn {
   int *D;
   int num_D;
 
-  /* implied effects
-   */
-  int *I;
-  int num_I;
-
-  Bool removed;
-
   /* members for relaxed fixpoint computation
    */
   int level;
@@ -309,13 +302,10 @@ typedef struct _FtConn {
   int *PC;
   int num_PC;
 
-  /* efs that add or del it
+  /* efs that add it
    */
   int *A;
   int num_A;
-
-  int *D;
-  int num_D;
 
   /* members for relaxed fixpoint computation
    */
@@ -513,7 +503,8 @@ _Noreturn void out_of_memory( void );
 
 
 
-/* the actions and problem representation, to be set before find_plan
+/* the actions and problem representation, to be set before find_plan and left
+ * alone during it. no list of facts holds a fact twice
  */
 extern int gnum_relevant_facts;
 extern Action *gactions;
