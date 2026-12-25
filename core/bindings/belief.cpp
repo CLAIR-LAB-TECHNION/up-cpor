@@ -14,11 +14,11 @@ class PyBelief : public Belief, public py::trampoline_self_life_support {
  public:
   using MaybeWorld = std::optional<World>;
 
-  bool consistent() const override { PYBIND11_OVERRIDE_PURE(bool, Belief, consistent); }
+  bool consistent() const override { PYBIND11_OVERRIDE_PURE(bool, Belief, consistent, ); }
   bool entails(Formula f, const std::vector<Literal>& assuming) const override {
     PYBIND11_OVERRIDE_PURE(bool, Belief, entails, f, assuming);
   }
-  LiteralSet known() const override { PYBIND11_OVERRIDE_PURE(LiteralSet, Belief, known); }
+  LiteralSet known() const override { PYBIND11_OVERRIDE_PURE(LiteralSet, Belief, known, ); }
   Ptr apply(int action) const override { PYBIND11_OVERRIDE_PURE(Ptr, Belief, apply, action); }
   Ptr observe(Literal literal) const override { PYBIND11_OVERRIDE_PURE(Ptr, Belief, observe, literal); }
   std::optional<World> world(const std::vector<Literal>& preferences,
