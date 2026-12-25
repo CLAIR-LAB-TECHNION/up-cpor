@@ -178,14 +178,23 @@ def test_effects(effects):
     assert_same_semantics(problem)
 
 
-def test_deep_formulas():
+# Each has the value of f or its opposite if q(a) and r are false.
+LEVELS = {
+    "negated conjunction": lambda f: Not(And(f, Not(And(Q(A), R())))),
+    "iff": lambda f: Iff(f, Q(A)),
+    "part that occurs twice": lambda f: And(Or(f, Q(A)), Or(f, R())),
+}
+
+
+@pytest.mark.parametrize("level", LEVELS.values(), ids=LEVELS)
+def test_deep_formulas(level):
     problem = small(Problem())
     formula = P(A)
     for _ in range(3_000):
-        formula = Not(And(formula, Not(And(Q(A), R()))))
+        formula = level(formula)
     problem.add_goal(formula)
-    core = ground(problem).core
-    for value in (False, True):  # the formula negates p(a) an even number of times if q(a) or r is false
+    core = grounding.ground(problem, Countdown(100_000)).core
+    for value in (False, True):
         assert core.holds(core.goal, State([value, *[False] * 4])) == value
 
 
@@ -281,7 +290,7 @@ def test_only_static_atoms_known_in_every_initial_state_are_simplified_away():
     problem.add_fluent(Fluent("s"))
     problem.add_unknown_initial_constraint(problem.fluent("s"))
     move = InstantaneousAction("move", x=THING, y=THING)
-    move.add_precondition(And(LINK(move.x, move.y), P(move.x)))
+    move.add_precondition(And(LINK(move.x, move.y), P(move.x), Not(Equals(move.x, move.y))))
     move.add_effect(P(move.y), True)
     look = SensingAction("look", x=THING)
     look.add_observed_fluent(MARK(look.x))
@@ -289,12 +298,11 @@ def test_only_static_atoms_known_in_every_initial_state_are_simplified_away():
     result = ground(problem)
     core = result.core
     assert core.fact_names == ["p(a)", "p(b)", "q(a)", "q(b)", "r", "link(b, a)", "mark(b)", "s"]
-    assert [a.name for a in core.actions[2:]] == ["move(a, b)", "move(b, a)", "move(b, b)", "look(b)"]
+    assert [a.name for a in core.actions[2:]] == ["move(a, b)", "move(b, a)", "look(b)"]
     p_a, p_b, link_b_a = [Literal(result.facts[atom], True).code for atom in (P(A), P(B), LINK(B, A))]
-    assert [core.postfix(a.precondition) for a in core.actions[2:5]] == [
+    assert [core.postfix(a.precondition) for a in core.actions[2:4]] == [
         [p_a],
         [p_b, link_b_a, _core.conjunction_token(2)],
-        [p_b],
     ]
 
 
@@ -441,8 +449,8 @@ def test_untyped_problem_with_a_predicate_that_never_holds():
     result = ground(problem)
     core = result.core
     assert [action.name for action in core.actions] == ["put(k, r1)", "put(k, r2)"]
-    assert [fluent.fluent().name for fluent in result.fluents] == ["at"] * 9
-    assert all(Literal(fact, False) in core.known for fact in range(9))
+    assert core.fact_names == ["at(k, r1)", "at(k, r2)"]
+    assert all(Literal(fact, False) in core.known for fact in range(2))
     assert core.postfix(core.goal) == [_core.conjunction_token(0)]
 
 
@@ -493,6 +501,25 @@ def test_instantiation_follows_static_atoms():
     ]
 
 
+def test_atoms_that_only_impossible_actions_would_write_are_static():
+    problem = chain(4)
+    problem.add_fluent(Q)
+    move = InstantaneousAction("move", x=THING, y=THING)
+    move.add_precondition(And(LINK(move.x, move.y), P(move.x)))
+    move.add_effect(P(move.y), True)
+    look = SensingAction("look", x=THING)
+    look.add_observed_fluent(P(look.x))
+    arrive = InstantaneousAction("arrive")
+    arrive.add_effect(Q(Y), True, P(Y), [Y])
+    problem.add_actions([move, look, arrive])
+    problem.add_goal(P(problem.object("o1")))
+    core = ground(problem).core
+    # No action writes p(o0), so that nothing can move from o0 to o1, so that no action writes p(o1), and so on.
+    assert core.fact_names == ["p(o3)", "q(o3)"]
+    assert [action.name for action in core.actions] == ["move(o3, o3)", "look(o3)", "arrive"]
+    assert core.postfix(core.goal) == [_core.disjunction_token(0)]
+
+
 def test_a_static_atom_may_repeat_a_parameter():
     problem = chain(2)
     problem.add_objects([A, B])
@@ -529,19 +556,24 @@ def constraint_over_many_objects(problem: ContingentProblem) -> None:
     problem.add_or_initial_constraint([Exists(And(map(P, variables)), *variables)])
 
 
+def many_actions(problem: Problem) -> None:
+    problem.add_action(InstantaneousAction("wait", x=THING, y=THING))
+
+
 @pytest.mark.parametrize(
-    "extend",
+    "extend, checks",
     [
-        many_default_values,
-        long_join,
-        long_formula,
-        constraint_over_many_objects,
+        (many_default_values, 1_000),
+        (long_join, 1_000),
+        (long_formula, 1_000),
+        (constraint_over_many_objects, 1_000),
+        (many_actions, 2_000),  # each of the 900 is checked twice before it is added to the core's problem
     ],
 )
-def test_the_deadline_stops_grounding(extend):
+def test_the_deadline_stops_grounding(extend, checks):
     problem = ContingentProblem(initial_defaults={BoolType(): False})
     problem.add_objects([A, B, *(Object(f"o{number}", THING) for number in range(28))])
     problem.add_fluents([P, LINK])
     extend(problem)
     with pytest.raises(_core.Interrupted):
-        grounding.ground(problem, Countdown(1_000))
+        grounding.ground(problem, Countdown(checks))

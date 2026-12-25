@@ -5,12 +5,12 @@ The package grounds problems itself because it keeps the actions whose precondit
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain, product
 from typing import NamedTuple
 
-from unified_planning.model import Fluent, FNode, InstantaneousAction, OperatorKind, Problem, ProblemKind, Type
+from unified_planning.model import Action, FNode, OperatorKind, Problem, ProblemKind, Type
 from unified_planning.model.contingent import ContingentProblem, SensingAction
 from unified_planning.model.problem_kind_versioning import LATEST_PROBLEM_KIND_VERSION
 from unified_planning.plans import ActionInstance
@@ -56,8 +56,8 @@ class GroundProblem:
 def ground(problem: Problem, deadline: _core.Deadline) -> GroundProblem:
     """Grounds `problem`. The models of the result's initial condition are the initial states of `problem`.
 
-    The facts are the atoms that an action can change or that are not known initially. Facts and actions are numbered in
-    the order in which fluents, actions and objects were declared. An action is left out if its precondition is false
+    The facts are the atoms that an action writes or that are not known initially. Facts and actions are numbered in the
+    order in which fluents, actions and objects were declared. An action is left out if its precondition is false
     because of the other atoms, or if it observes one of them.
 
     Raises UnsupportedProblem, naming the feature, for a problem that the core cannot represent exactly, and Interrupted
@@ -69,24 +69,28 @@ def ground(problem: Problem, deadline: _core.Deadline) -> GroundProblem:
     return _Grounder(problem, deadline).ground()
 
 
-Row = tuple[int, ...]
-"""Arguments of a fluent, as positions in the problem's list of objects."""
+Atom = tuple[int, ...]
+"""The positions of a fluent and of its arguments in the problem's lists of fluents and objects."""
 
 Binding = dict[FNode, int]
-"""The objects that parameters and variables stand for."""
+"""The positions of the objects that parameters and variables stand for."""
 
-_TRUE = [_core.conjunction_token(0)]
-_FALSE = [_core.disjunction_token(0)]
+Token = int | tuple[Atom | int, bool]
+"""An operator of the core's postfix notation, or a literal: the value of an atom, or of the formula that the token with
+the given number completed."""
+
+_TRUE: list[Token] = [_core.conjunction_token(0)]
+_FALSE: list[Token] = [_core.disjunction_token(0)]
 
 
 class _Relation:
-    """A set of rows that can be searched by any of its columns."""
+    """A set of rows of objects that can be searched by any of its columns."""
 
-    def __init__(self, rows: Iterable[Row]):
+    def __init__(self, rows: Iterable[tuple[int, ...]]):
         self.rows = list(rows)
-        self._indexes: dict[tuple[int, ...], dict[Row, list[Row]]] = {}
+        self._indexes: dict[tuple[int, ...], dict[tuple[int, ...], list[tuple[int, ...]]]] = {}
 
-    def by(self, columns: tuple[int, ...]) -> dict[Row, list[Row]]:
+    def by(self, columns: tuple[int, ...]) -> dict[tuple[int, ...], list[tuple[int, ...]]]:
         """The rows, grouped by their values in `columns`."""
         if columns not in self._indexes:
             groups = defaultdict(list)
@@ -100,143 +104,212 @@ class _Relation:
         return len(self.rows) / max(1, len(self.by(columns)))
 
 
+class _Effect(NamedTuple):
+    """Gives `atom` a value where `condition` holds, for all objects that `variables` can stand for."""
+
+    variables: list[FNode]
+    condition: FNode
+    atom: FNode
+    value: bool
+
+
+class _Schema(NamedTuple):
+    """An action whose parameters are not bound yet."""
+
+    action: Action
+    parameters: list[FNode]
+    precondition: FNode
+    effects: list[_Effect]
+    observed: FNode | None
+
+
+class _Instance(NamedTuple):
+    """An action whose parameters are bound."""
+
+    schema: _Schema
+    binding: Binding
+    precondition: list[Token]
+    effects: list[tuple[list[Token], Atom, bool]]
+    observed: Atom | None
+
+    def reads(self) -> set[Atom]:
+        """The atoms that it observes or that occur in its conditions."""
+        conditions = [self.precondition, *[condition for condition, _, _ in self.effects]]
+        names = {token[0] for condition in conditions for token in condition if isinstance(token, tuple)}
+        return {name for name in (*names, self.observed) if isinstance(name, tuple)}
+
+
+@dataclass(frozen=True, eq=False)
+class _Scope:
+    """The binding of a formula or of one instance of a quantifier's body. A scope is equal only to itself."""
+
+    binding: Binding
+
+
+class _Part(NamedTuple):
+    """The statement that an expression has a value."""
+
+    expression: FNode
+    value: bool
+    scope: _Scope
+
+
 class _Operator(NamedTuple):
-    """An operator of a formula in postfix notation whose operands are being written."""
+    """A conjunction or disjunction that says the same as `part` and waits for its operands."""
 
     conjunction: bool
     operands: int
-    start: int
-    """The position of the first token of its first operand."""
-
-    def write(self, tokens: list[int], values: list[bool | None]) -> None:
-        """Completes the operator after its operands, the last ones in `values`, and replaces them there by its value.
-
-        The value of a formula is None if it depends on facts. Only such formulas have tokens.
-        """
-        first = len(values) - self.operands
-        depending = values[first:].count(None)
-        value = None
-        if (not self.conjunction) in values[first:]:
-            value = not self.conjunction
-            del tokens[self.start :]
-        elif depending == 0:
-            value = self.conjunction
-        elif depending > 1:
-            tokens.append((_core.conjunction_token if self.conjunction else _core.disjunction_token)(depending))
-        values[first:] = [value]
+    part: _Part
 
 
 class _Grounder:
     def __init__(self, problem: Problem, deadline: _core.Deadline):
         self._problem = problem
         self._deadline = deadline
-        self._actions = list(problem.instantaneous_actions)
         self._ors = problem.or_constraints if isinstance(problem, ContingentProblem) else []
         self._oneofs = problem.oneof_constraints if isinstance(problem, ContingentProblem) else []
         self._manager = problem.environment.expression_manager
+        self._fluents = {fluent: number for number, fluent in enumerate(problem.fluents)}
         self._objects = [self._manager.ObjectExp(o) for o in problem.all_objects]
         self._numbers = {o: number for number, o in enumerate(self._objects)}
         self._types: dict[Type, _Relation] = {}
+        self._schemas = [self._schema(action) for action in problem.instantaneous_actions]
 
         self._hidden = self._hidden_atoms()
         self._true = self._true_atoms()
-        changing = {effect.fluent.fluent() for action in self._actions for effect in action.effects}
-        # For every fluent that no action changes, the atoms that may be true.
-        self._possible = {
-            fluent: _Relation(self._hidden[fluent] | self._true[fluent])
-            for fluent in problem.fluents
-            if fluent not in changing
-        }
-        self._fluents: list[FNode] = []
-        self._facts: dict[Fluent, dict[Row, int]] = {}
-        for fluent in problem.fluents:
-            rows = self._rows(fluent) if fluent in changing else sorted(self._hidden[fluent])
-            self._facts[fluent] = {row: fact for fact, row in enumerate(rows, start=len(self._fluents))}
-            self._fluents.extend(self._expression(fluent, row) for row in self._facts[fluent])
+        # For the number of every fluent that no action changes, the arguments with which it may be true.
+        changing = {effect.atom.fluent() for schema in self._schemas for effect in schema.effects}
+        rows = defaultdict(list)
+        for number, *row in self._hidden | self._true:
+            rows[number].append(tuple(row))
+        self._possible = {n: _Relation(rows[n]) for fluent, n in self._fluents.items() if fluent not in changing}
+        self._written: set[Atom] | None = None  # by the instances of the actions, once these are known
 
     def ground(self) -> GroundProblem:
-        core = _core.Problem([str(fluent) for fluent in self._fluents])
-        self._add_initial_condition(core)
-        actions = list(self._add_actions(core))
-        core.set_goal(self._formula([(goal, True) for goal in self._problem.goals], {}))
-        return GroundProblem(core, self._fluents, actions, {fluent: fact for fact, fluent in enumerate(self._fluents)})
+        instances, written = self._instances()
+        atoms = sorted(self._hidden | written)
+        facts: dict[Atom, int] = {atom: fact for fact, atom in enumerate(atoms)}
 
-    def _add_initial_condition(self, core: _core.Problem) -> None:
-        for fluent, facts in self._facts.items():
-            for row, fact in facts.items():
-                if row not in self._hidden[fluent]:
-                    core.set_known(Literal(fact, row in self._true[fluent]))
+        def encode(tokens: list[Token]) -> list[int]:
+            codes = []
+            for token in tokens:
+                if isinstance(token, tuple):
+                    name, value = token
+                    token = Literal(len(facts) + name if isinstance(name, int) else facts[name], value).code
+                codes.append(token)
+            return codes
+
+        fluents = [self._expression(atom) for atom in atoms]
+        core = _core.Problem([str(fluent) for fluent in fluents])
+        for atom, fact in facts.items():
+            if atom not in self._hidden:
+                core.set_known(Literal(fact, atom in self._true))
         for members in self._ors:
-            core.add_constraint(self._formula([(self._manager.Or(members), True)], {}))
+            core.add_constraint(encode(self._formula(self._manager.Or(members), {})))
         for members in self._oneofs:
             literals = []
             for member in members:
-                atom = _atom(member, "a member of a oneof constraint")
-                literals.append(Literal(self._facts[atom.fluent()][self._row(atom, {})], not member.is_not()))
+                atom = self._atom(_atom_of(member, "a member of a oneof constraint"), {})
+                literals.append(Literal(facts[atom], not member.is_not()))
             core.add_oneof(literals)
+        actions = []
+        for schema, binding, precondition, effects, observed in instances:
+            self._deadline.check()
+            action = ActionInstance(schema.action, [self._objects[binding[p]] for p in schema.parameters])
+            if observed is None:
+                writes = [(encode(condition), Literal(facts[atom], value)) for condition, atom, value in effects]
+                core.add_action(str(action), encode(precondition), writes)
+            else:
+                core.add_sensing_action(str(action), encode(precondition), facts[observed])
+            actions.append(action)
+        core.set_goal(encode(self._formula(self._manager.And(self._problem.goals), {})))
+        return GroundProblem(core, fluents, actions, {fluent: fact for fact, fluent in enumerate(fluents)})
 
-    def _add_actions(self, core: _core.Problem) -> Iterator[ActionInstance]:
-        """Adds the actions to `core` and yields the instance of each."""
-        for action in self._actions:
-            observed = _observed_atom(action) if isinstance(action, SensingAction) else None
-            parameters = [self._manager.ParameterExp(parameter) for parameter in action.parameters]
-            for binding in self._bindings(parameters, action.preconditions, {}):
-                precondition = self._formula([(p, True) for p in action.preconditions], binding)
-                if precondition == _FALSE:
-                    continue
-                instance = ActionInstance(action, [self._objects[binding[p]] for p in parameters])
-                if observed is None:
-                    core.add_action(str(instance), precondition, list(self._effects(action, binding)))
-                else:
-                    fact = self._facts[observed.fluent()].get(self._row(observed, binding))
-                    if fact is None:
-                        continue
-                    core.add_sensing_action(str(instance), precondition, fact)
-                yield instance
+    def _instances(self) -> tuple[list[_Instance], set[Atom]]:
+        """The instances of the actions and the atoms that they write."""
+        instances = [
+            instance
+            for schema in self._schemas
+            for binding in self._bindings(schema.parameters, schema.precondition, {})
+            if (instance := self._instance(schema, binding))
+        ]
+        # An atom that turns out not to vary can make conditions false, so that even fewer atoms are written.
+        while (written := {atom for i in instances for _, atom, _ in i.effects}) != self._written:
+            self._written = written
+            instances = [
+                new
+                for old in instances
+                if (new := old if all(map(self._varies, old.reads())) else self._instance(old.schema, old.binding))
+            ]
+        return instances, written
 
-    def _effects(self, action: InstantaneousAction, binding: Binding) -> Iterator[tuple[list[int], Literal]]:
+    def _varies(self, atom: Atom) -> bool:
+        """Whether the atom is a fact. Until the instances are known, every atom that an effect could write is one."""
+        if self._written is None:
+            return atom in self._hidden or atom[0] not in self._possible
+        return atom in self._hidden or atom in self._written
+
+    def _instance(self, schema: _Schema, binding: Binding) -> _Instance | None:
+        """The instance, or nothing if its precondition is false or the atom that it observes does not vary."""
+        precondition = self._formula(schema.precondition, binding)
+        observed = None if schema.observed is None else self._atom(schema.observed, binding)
+        if precondition == _FALSE or (observed is not None and not self._varies(observed)):
+            return None
+        effects = []
+        for effect in schema.effects:
+            for extended in self._bindings(effect.variables, effect.condition, binding):
+                condition = self._formula(effect.condition, extended)
+                if condition != _FALSE:
+                    effects.append((condition, self._atom(effect.atom, extended), effect.value))
+        return _Instance(schema, binding, precondition, effects, observed)
+
+    def _schema(self, action: Action) -> _Schema:
+        """Has two effects for each effect of `action`, one for each value that it can give."""
+        effects = []
         for effect in action.effects:
             variables = [self._manager.VariableExp(variable) for variable in effect.forall]
-            for extended in self._bindings(variables, [effect.condition], binding):
-                fact = self._facts[effect.fluent.fluent()][self._row(effect.fluent, extended)]
-                for value in (True, False):
-                    condition = self._formula([(effect.condition, True), (effect.value, value)], extended)
-                    if condition != _FALSE:
-                        yield condition, Literal(fact, value)
+            for value, source in ((True, effect.value), (False, self._manager.Not(effect.value))):
+                condition = self._manager.And(effect.condition, source)
+                effects.append(_Effect(variables, condition, effect.fluent, value))
+        parameters = [self._manager.ParameterExp(parameter) for parameter in action.parameters]
+        observed = _observed_atom(action) if isinstance(action, SensingAction) else None
+        return _Schema(action, parameters, self._manager.And(action.preconditions), effects, observed)
 
-    def _hidden_atoms(self) -> dict[Fluent, set[Row]]:
+    def _hidden_atoms(self) -> set[Atom]:
         """The atoms that occur in a constraint on the initial state."""
         occurring = self._problem.environment.free_vars_extractor.get
-        hidden: dict[Fluent, set[Row]] = {fluent: set() for fluent in self._problem.fluents}
+        hidden: set[Atom] = set()
         for member in chain(*self._ors, *self._oneofs):
-            for atom in occurring(member):
-                variables = list({term for term in atom.args if term.is_variable_exp()})
-                hidden[atom.fluent()].update(self._row(atom, b) for b in self._bindings(variables, [], {}))
+            for expression in occurring(member):
+                variables = list({term for term in expression.args if term.is_variable_exp()})
+                hidden.update(self._atom(expression, b) for b in self._bindings(variables, self._manager.TRUE(), {}))
         return hidden
 
-    def _true_atoms(self) -> dict[Fluent, set[Row]]:
+    def _true_atoms(self) -> set[Atom]:
         """The atoms that are true in every initial state. All others that are not hidden are false in every one."""
-        explicit: dict[Fluent, dict[Row, FNode]] = {fluent: {} for fluent in self._problem.fluents}
-        for atom, value in self._problem.explicit_initial_values.items():
-            explicit[atom.fluent()][self._row(atom, {})] = value
-        true: dict[Fluent, set[Row]] = {fluent: set() for fluent in self._problem.fluents}
-        for fluent, values in explicit.items():
+        values: dict[Atom, FNode | None] = {}
+        for fluent, number in self._fluents.items():
             default = self._problem.fluents_defaults.get(fluent)
-            for row in values if default is not None and default.is_false() else self._rows(fluent):
-                initial = values.get(row, default)
-                if row in self._hidden[fluent]:
-                    continue
-                if initial is None or not initial.is_bool_constant():
-                    raise UnsupportedProblem(f"{self._expression(fluent, row)} has no constant initial value")
-                if initial.is_true():
-                    true[fluent].add(row)
+            if default is None or not default.is_false():
+                for row in product(*([o for (o,) in self._objects_of(p.type).rows] for p in fluent.signature)):
+                    self._deadline.check()
+                    values[number, *row] = default
+        values.update((self._atom(e, {}), value) for e, value in self._problem.explicit_initial_values.items())
+        true = set()
+        for atom, value in values.items():
+            if atom in self._hidden:
+                continue
+            if value is None or not value.is_bool_constant():
+                raise UnsupportedProblem(f"{self._expression(atom)} has no constant initial value")
+            if value.is_true():
+                true.add(atom)
         return true
 
-    def _expression(self, fluent: Fluent, row: Row) -> FNode:
-        return self._manager.FluentExp(fluent, [self._objects[number] for number in row])
+    def _expression(self, atom: Atom) -> FNode:
+        return self._manager.FluentExp(self._problem.fluents[atom[0]], [self._objects[number] for number in atom[1:]])
 
-    def _row(self, atom: FNode, binding: Binding) -> Row:
-        return tuple([self._object(term, binding) for term in atom.args])
+    def _atom(self, expression: FNode, binding: Binding) -> Atom:
+        return self._fluents[expression.fluent()], *[self._object(term, binding) for term in expression.args]
 
     def _object(self, term: FNode, binding: Binding) -> int:
         number = binding.get(term)
@@ -253,26 +326,21 @@ class _Grounder:
             self._types[object_type] = _Relation([(self._numbers[o],) for o in objects])
         return self._types[object_type]
 
-    def _rows(self, fluent: Fluent) -> Iterator[Row]:
-        """The arguments of every atom of `fluent`, in ascending order."""
-        for row in product(*([o for (o,) in self._objects_of(p.type).rows] for p in fluent.signature)):
-            self._deadline.check()
-            yield row
-
-    def _bindings(self, variables: Sequence[FNode], conditions: Iterable[FNode], binding: Binding) -> list[Binding]:
+    def _bindings(self, variables: Sequence[FNode], condition: FNode, binding: Binding) -> list[Binding]:
         """The extensions of `binding` to `variables`, in the order of the objects.
 
-        Leaves out extensions under which one of `conditions` is false because of an atom that is false in every initial
-        state and never changes. The work is proportional to the matches of such atoms, not to the number of extensions.
+        Leaves out extensions under which `condition` is false because of an atom that is false in every initial state
+        and whose fluent never changes. The work is proportional to the matches of such atoms, not to the number of
+        extensions.
         """
         relations: list[tuple[Sequence[FNode], _Relation]] = [((v,), self._objects_of(v.type)) for v in variables]
-        conjuncts = list(conditions)
+        conjuncts = [condition]
         while conjuncts:
             conjunct = conjuncts.pop()
             if conjunct.is_and():
                 conjuncts.extend(conjunct.args)
-            elif conjunct.is_fluent_exp() and conjunct.fluent() in self._possible:
-                relations.append((conjunct.args, self._possible[conjunct.fluent()]))
+            elif conjunct.is_fluent_exp() and (number := self._fluents[conjunct.fluent()]) in self._possible:
+                relations.append((conjunct.args, self._possible[number]))
 
         # A join, always with the relation that multiplies the bindings least.
         free = set(variables)
@@ -293,63 +361,76 @@ class _Grounder:
             bindings = extended
         return sorted(bindings, key=lambda b: [b[variable] for variable in variables])
 
-    def _formula(self, conjuncts: Iterable[tuple[FNode, bool]], binding: Binding) -> list[int]:
-        """The formula, in postfix notation, that says that every expression has the value paired with it.
-
-        Atoms that are not facts are replaced by their values, and constants are simplified away.
-        """
-        tokens: list[int] = []
-        values: list[bool | None] = []
-        todo: list[_Operator | tuple[FNode, bool, Binding]] = []
-
-        def begin(conjunction: bool, operands: list[tuple[FNode, bool, Binding]]) -> None:
-            todo.append(_Operator(conjunction, len(operands), len(tokens)))
-            todo.extend(operands)
-
-        begin(True, [(expression, value, binding) for expression, value in conjuncts])
+    def _formula(self, expression: FNode, binding: Binding) -> list[Token]:
+        """The formula of `expression`, or _TRUE or _FALSE if the atoms that do not vary decide its value."""
+        tokens: list[Token] = []
+        values: list[bool | None] = []  # of the formulas that wait for their operator; None if varying atoms decide
+        written: dict[_Part, tuple[int, bool | None]] = {}  # the token that completed a part, and its value
+        todo: list[_Operator | _Part] = [_Part(expression, True, _Scope(binding))]
         while todo:
             self._deadline.check()
             item = todo.pop()
             if isinstance(item, _Operator):
-                item.write(tokens, values)
-                continue
-            expression, value, binding = item
-            match expression.node_type:
-                case OperatorKind.FLUENT_EXP:
-                    row = self._row(expression, binding)
-                    fact = self._facts[expression.fluent()].get(row)
-                    if fact is None:
-                        values.append((row in self._true[expression.fluent()]) == value)
-                    else:
-                        tokens.append(Literal(fact, value).code)
-                        values.append(None)
-                case OperatorKind.AND | OperatorKind.OR:
-                    begin(expression.is_and() == value, [(arg, value, binding) for arg in expression.args])
-                case OperatorKind.NOT:
-                    todo.append((expression.arg(0), not value, binding))
-                case OperatorKind.IMPLIES:
-                    premise, conclusion = expression.args
-                    begin(not value, [(premise, not value, binding), (conclusion, value, binding)])
-                case OperatorKind.IFF:
-                    left, right = expression.args
-                    implications = [self._manager.Implies(left, right), self._manager.Implies(right, left)]
-                    begin(value, [(implication, value, binding) for implication in implications])
-                case OperatorKind.EXISTS | OperatorKind.FORALL:
-                    body = expression.arg(0)
-                    variables = [self._manager.VariableExp(variable) for variable in expression.variables()]
-                    instances = self._bindings(variables, [body] if expression.is_exists() else [], binding)
-                    begin(expression.is_forall() == value, [(body, value, instance) for instance in instances])
-                case OperatorKind.EQUALS:
-                    objects = {self._object(term, binding) for term in expression.args}
-                    values.append((len(objects) == 1) == value)
-                case OperatorKind.BOOL_CONSTANT:
-                    values.append(expression.is_true() == value)
-                case operator:
-                    raise UnsupportedProblem(f"the operator {operator.name} in {expression}")
-        return tokens or (_TRUE if values == [True] else _FALSE)
+                conjunction, count, part = item
+                first = len(values) - count
+                operands = values[first:]
+                absorbing = not conjunction
+                value = absorbing if absorbing in operands else None if None in operands else conjunction
+                written[part] = len(tokens), value
+                tokens.append((_core.conjunction_token if conjunction else _core.disjunction_token)(count))
+                values[first:] = [value]
+            elif item in written:
+                token, value = written[item]
+                tokens.append((token, True))
+                values.append(value)
+            else:
+                expression, value, scope = item
+                if expression.is_fluent_exp() and self._varies(atom := self._atom(expression, scope.binding)):
+                    tokens.append((atom, value))
+                    values.append(None)
+                else:
+                    conjunction, parts = self._operands(item)
+                    todo.append(_Operator(conjunction, len(parts), item))
+                    todo.extend(parts)
+        [value] = values
+        return tokens if value is None else _TRUE if value else _FALSE
+
+    def _operands(self, part: _Part) -> tuple[bool, list[_Part]]:
+        """The statements whose conjunction, if the first result is true, or else disjunction says the same as `part`.
+
+        A constant has none. An atom in `part` must not vary.
+        """
+        expression, value, scope = part
+        match expression.node_type:
+            case OperatorKind.BOOL_CONSTANT:
+                return expression.is_true() == value, []
+            case OperatorKind.FLUENT_EXP:
+                return (self._atom(expression, scope.binding) in self._true) == value, []
+            case OperatorKind.EQUALS:
+                objects = {self._object(term, scope.binding) for term in expression.args}
+                return (len(objects) == 1) == value, []
+            case OperatorKind.NOT:
+                return True, [_Part(expression.arg(0), not value, scope)]
+            case OperatorKind.AND | OperatorKind.OR:
+                return expression.is_and() == value, [_Part(arg, value, scope) for arg in expression.args]
+            case OperatorKind.IMPLIES:
+                premise, conclusion = expression.args
+                return not value, [_Part(premise, not value, scope), _Part(conclusion, value, scope)]
+            case OperatorKind.IFF:
+                left, right = expression.args
+                implications = [self._manager.Implies(left, right), self._manager.Implies(right, left)]
+                return value, [_Part(implication, value, scope) for implication in implications]
+            case OperatorKind.EXISTS | OperatorKind.FORALL:
+                body = expression.arg(0)
+                variables = [self._manager.VariableExp(variable) for variable in expression.variables()]
+                condition = body if expression.is_exists() else self._manager.TRUE()
+                bindings = self._bindings(variables, condition, scope.binding)
+                return expression.is_forall() == value, [_Part(body, value, _Scope(binding)) for binding in bindings]
+            case operator:
+                raise UnsupportedProblem(f"the operator {operator.name} in {expression}")
 
 
-def _atom(literal: FNode, role: str) -> FNode:
+def _atom_of(literal: FNode, role: str) -> FNode:
     """The fluent expression that `literal` is or negates; `role` says what the literal is used as."""
     atom = literal.arg(0) if literal.is_not() else literal
     if not atom.is_fluent_exp():
@@ -364,4 +445,4 @@ def _observed_atom(action: SensingAction) -> FNode:
         )
     if action.effects:
         raise UnsupportedProblem(f"sensing action {action.name} has effects")
-    return _atom(action.observed_fluents[0], f"the observation of sensing action {action.name}")
+    return _atom_of(action.observed_fluents[0], f"the observation of sensing action {action.name}")
