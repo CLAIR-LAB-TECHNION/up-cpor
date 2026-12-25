@@ -11,12 +11,14 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -115,7 +117,12 @@ class Helper {
   }
   Helper(const Helper&) = delete;
   Helper& operator=(const Helper&) = delete;
-  ~Helper() { stop(); }
+  ~Helper() {
+    if (!running()) return;
+    ::kill(pid_, SIGKILL);
+    while (::waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {
+    }
+  }
 
   /// Sends the message and returns everything that the helper sends until it closes its end or dies.
   std::vector<char> exchange(const std::vector<std::int32_t>& message, Deadline& deadline) {
@@ -124,13 +131,11 @@ class Helper {
     std::vector<char> reply;
     while (true) {
       deadline.check();
-      const int patience = running_ ? static_cast<int>(std::ceil(std::min(deadline.remaining(), 0.05) * 1e3)) : 0;
+      // A process that was forked from this one in the meantime can keep the helper's end open.
+      const bool ended = !running();
+      const int patience = ended ? 0 : static_cast<int>(std::ceil(std::min(deadline.remaining(), 0.05) * 1e3));
       pollfd events{socket_.number, static_cast<short>(next < end ? POLLIN | POLLOUT : POLLIN), 0};
-      if (::poll(&events, 1, patience) == 0) {
-        // A process that was forked from this one in the meantime can keep the helper's end open.
-        if (!running_) return reply;
-        running_ = ::waitpid(pid_, &status_, WNOHANG) == 0;
-      }
+      if (::poll(&events, 1, patience) == 0 && ended) return reply;
       if (events.revents & POLLOUT) {
         next += std::max<ssize_t>(::send(socket_.number, next, static_cast<std::size_t>(end - next), kSendFlags), 0);
       }
@@ -143,13 +148,12 @@ class Helper {
     }
   }
 
-  /// Ends the process if it is still running, and returns its status as waitpid gives it.
-  int stop() {
-    if (running_) {
-      ::kill(pid_, SIGKILL);
-      while (::waitpid(pid_, &status_, 0) < 0 && errno == EINTR) {
-      }
-      running_ = false;
+  /// Waits until the process has ended by itself, normally right after it has closed its end, and returns its status as
+  /// waitpid gives it.
+  int wait(Deadline& deadline) {
+    while (running()) {
+      deadline.check();
+      std::this_thread::sleep_for(std::chrono::microseconds(10));
     }
     return status_;
   }
@@ -180,6 +184,11 @@ class Helper {
     ::posix_spawnattr_destroy(&attributes);
     if (error != 0) fail("cannot start " + path, error);
     running_ = true;
+  }
+
+  bool running() {
+    if (running_) running_ = ::waitpid(pid_, &status_, WNOHANG) == 0;
+    return running_;
   }
 
   Descriptor socket_;
@@ -225,7 +234,7 @@ ClassicalResult FfProcessPlanner::solve(const ClassicalTask& task, Deadline& dea
     const std::vector<std::int32_t> message = encode(task);
     Helper helper(helper_path_);
     const std::vector<char> reply = helper.exchange(message, deadline);
-    return decode(reply, helper.stop());
+    return decode(reply, helper.wait(deadline));
   } catch (const ClassicalResult& failure) {
     return failure;
   } catch (const Interrupted& interrupted) {

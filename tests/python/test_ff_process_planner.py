@@ -101,6 +101,7 @@ ANSWER = r"printf '\0\0\0\0\1\0\0\0\1\0\0\0' >&0"  # the plan of ONE_STEP
         (r"printf '\0\0\0\0\2\0\0\0\1\0\0\0' >&0", Outcome.INTERNAL_ERROR, "no valid answer"),
         (r"printf '\7\0\0\0\0\0\0\0' >&0", Outcome.INTERNAL_ERROR, "no valid answer"),
         ("exec 3<&0; sleep 5 & exit 12", Outcome.INTERNAL_ERROR, "status 12"),
+        ("exec 0<&-; sleep 0.2; exit 12", Outcome.INTERNAL_ERROR, "status 12"),
     ],
 )
 def test_every_end_of_the_helper_is_an_outcome(leaves_no_child, script, lines, outcome, reason):
@@ -108,7 +109,7 @@ def test_every_end_of_the_helper_is_an_outcome(leaves_no_child, script, lines, o
     result = solve(ONE_STEP, script(lines))
     assert (result.outcome, result.plan) == (outcome, [])
     assert reason in result.reason
-    assert time.monotonic() - start < 4  # the last helper leaves a process behind that has the connection open
+    assert time.monotonic() - start < 4  # one helper leaves a process behind that has the connection open
 
 
 def test_a_helper_that_cannot_be_started(tmp_path):
@@ -147,6 +148,10 @@ def test_a_search_that_runs_out_of_memory(script):
 def test_the_deadline_ends_a_search(leaves_no_child):
     result = solve(endless(), seconds=0.2)
     assert (result.outcome, result.reason) == (Outcome.INTERRUPTED, "the time limit was reached")
+
+
+def test_the_deadline_ends_a_helper_that_only_closes_the_connection(leaves_no_child, script):
+    assert solve(ONE_STEP, script("exec 0<&-; exec sleep 5"), seconds=0.2).outcome == Outcome.INTERRUPTED
 
 
 def test_an_exception_of_a_signal_handler_ends_a_search(leaves_no_child):
