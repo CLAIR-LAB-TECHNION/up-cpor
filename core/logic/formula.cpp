@@ -20,9 +20,9 @@ std::vector<Formula> FormulaPool::parts(Formula f) const {
   return result;
 }
 
-std::size_t FormulaPool::hash_parts(const std::vector<Formula>& parts) const {
-  std::uint64_t h = parts.size();
-  for (Formula part : parts) h = (h ^ part.code_) * 0x9E3779B97F4A7C15u, h ^= h >> 32;
+std::size_t FormulaPool::hash_parts(const Formula* first, const Formula* last) const {
+  std::uint64_t h = static_cast<std::uint64_t>(last - first);
+  for (const Formula* part = first; part != last; ++part) h = (h ^ part->code_) * 0x9E3779B97F4A7C15u, h ^= h >> 32;
   return static_cast<std::size_t>(h);
 }
 
@@ -43,7 +43,7 @@ Formula FormulaPool::conjunction(std::vector<Formula> parts) {
   if (flat.empty()) return Formula(true);
   if (flat.size() == 1) return flat.front();
 
-  const std::size_t hash = hash_parts(flat);
+  const std::size_t hash = hash_parts(flat.data(), flat.data() + flat.size());
   const auto [first, last] = nodes_by_hash_.equal_range(hash);
   for (auto it = first; it != last; ++it) {
     const std::size_t k = it->second - atoms_;
@@ -228,12 +228,13 @@ std::vector<int> FormulaPool::to_postfix(Formula f) const {
 void FormulaPool::truncate(std::size_t size) {
   while (this->size() > size) {
     const auto node = static_cast<std::uint32_t>(this->size() - 1);
-    const std::size_t hash = hash_parts(parts(Formula::from_code(2 * node)));
+    const std::size_t hash = hash_parts(parts_.data() + begin_[begin_.size() - 2], parts_.data() + begin_.back());
     const auto [first, last] = nodes_by_hash_.equal_range(hash);
-    nodes_by_hash_.erase(std::find_if(first, last, [&](const auto& entry) { return entry.second == node; }));
+    const auto entry = std::find_if(first, last, [&](const auto& e) { return e.second == node; });
+    if (entry != last) nodes_by_hash_.erase(entry);
     begin_.pop_back();
-    parts_.resize(begin_.back(), Formula(true));
   }
+  parts_.resize(begin_.back(), Formula(true));
 }
 
 }  // namespace cpor

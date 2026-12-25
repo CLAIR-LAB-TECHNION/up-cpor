@@ -92,7 +92,7 @@ class FormulaPool {
   std::vector<int> to_postfix(Formula f) const;
 
   /// The number of nodes. truncate() forgets the nodes added after the pool had `size` nodes, and with them
-  /// every formula that was built since.
+  /// every formula that was built since. It also repairs a pool in which building a formula ran out of memory.
   std::size_t size() const { return atoms_ + begin_.size() - 1; }
   void truncate(std::size_t size);
 
@@ -106,7 +106,7 @@ class FormulaPool {
   /// Calls visit(node) once for every node below and including that of `f`, parts first, except where skip(node).
   template <class Skip, class Visit>
   void post_order(Formula f, Skip&& skip, Visit&& visit) const;
-  std::size_t hash_parts(const std::vector<Formula>& parts) const;
+  std::size_t hash_parts(const Formula* first, const Formula* last) const;
 
   std::uint32_t atoms_;               // the constant and the facts
   std::vector<std::uint32_t> begin_;  // the parts of conjunction k are parts_[begin_[k]] .. parts_[begin_[k + 1] - 1]
