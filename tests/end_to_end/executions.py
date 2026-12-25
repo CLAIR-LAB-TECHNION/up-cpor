@@ -2,6 +2,7 @@
 """Benchmark problems, their initial worlds, and executions of the online planner."""
 
 import argparse
+from collections import defaultdict
 from collections.abc import Iterator
 
 from unified_planning.model import FNode
@@ -12,7 +13,10 @@ from up_cpor import _core
 from up_cpor.engine import SDRImpl
 from up_cpor.grounding import ground
 
-MAX_STEPS = 1000
+MAX_STEPS = defaultdict(
+    lambda: 120, {"doors11": 300, "doors13": 300, "doors15": 500, "wumpus10": 300, "dispose5-3": 1000}
+)
+"""How many actions the online planner may need, by the name of the problem."""
 
 
 def load(name: str) -> ContingentProblem:
@@ -30,13 +34,13 @@ def initial_worlds(problem: ContingentProblem) -> Iterator[dict[FNode, bool]]:
         yield {fluent: world.initial[fact] for fluent, fact in of.facts.items() if of.core.is_hidden(fact)}
 
 
-def execute(planner: SDRImpl, environment: ExecutionEnvironment) -> list[str]:
-    """What the planner does until it knows that the goal is reached, which must be true. The environment raises an
-    exception if an action is not applicable."""
+def execute(planner: SDRImpl, environment: ExecutionEnvironment, max_steps: int) -> list[str]:
+    """What the planner does until it knows that the goal is reached, which must be true after at most `max_steps`
+    actions. The environment raises an exception if an action is not applicable."""
     actions = []
     while (action := planner.get_action()) is not None:
         actions.append(str(action))
-        assert len(actions) <= MAX_STEPS
+        assert len(actions) <= max_steps
         planner.update(environment.apply(action))
     assert environment.is_goal_reached()
     return actions

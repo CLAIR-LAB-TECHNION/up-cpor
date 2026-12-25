@@ -10,7 +10,7 @@ import pytest
 from unified_planning.engines import PlanGenerationResultStatus as Status
 from unified_planning.model.contingent import SimulatedExecutionEnvironment
 
-from end_to_end.executions import execute, initial_worlds, load
+from end_to_end.executions import MAX_STEPS, execute, initial_worlds, load
 from harness.manifest import load_manifest
 from harness.plan_graph import PlanGraph
 from harness.validator import validate
@@ -48,7 +48,7 @@ def test_online(problem_name, components):
     for environment in environments:
         with SDRImpl(problem, _components=components) as planner:
             try:
-                execute(planner, environment)
+                execute(planner, environment, MAX_STEPS[problem_name])
             except ActionSelectionError as error:
                 assert error.status == Status.UNSOLVABLE_INCOMPLETELY, error
                 assert not entry.guaranteed, error
@@ -60,7 +60,7 @@ def test_online(problem_name, components):
 def test_online_in_the_environment_of_unified_planning(name):
     problem = load(name)
     for _ in range(3):
-        execute(SDRImpl(problem), SimulatedExecutionEnvironment(problem))
+        execute(SDRImpl(problem), SimulatedExecutionEnvironment(problem), MAX_STEPS[name])
 
 
 def test_a_plan_starts_with_an_observation_where_nothing_else_is_possible():

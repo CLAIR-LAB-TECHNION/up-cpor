@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from end_to_end.executions import execute, load
+from end_to_end.executions import MAX_STEPS, execute, load
 from harness.validator import validate
 from up_cpor.engine import CPORMetaEngineImpl, SDRMetaEngineImpl
 from up_cpor.simulator import SDRSimulator
@@ -29,4 +29,4 @@ def test_benchmark_problem(engine, name, request):
         result: Any = planner.solve(problem)
         assert validate(problem, result.plan).result == "valid"
     with SDRMetaEngineImpl[factory.engine(engine)](problem) as online:
-        execute(online, SDRSimulator(problem, 1))
+        execute(online, SDRSimulator(problem, 1), MAX_STEPS[name])
