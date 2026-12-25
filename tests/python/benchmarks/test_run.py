@@ -3,13 +3,17 @@
 
 import json
 import sys
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
 from unified_planning.engines import PlanGenerationResult, PlanGenerationResultStatus
 
-from harness import driver
+from harness import driver, plan_hashes
 from harness.adapters import CSharpAdapter
+from harness.manifest import load_manifest
+from harness.plan_graph import digest
 
 PLANNER = '''
 import os
@@ -109,14 +113,20 @@ expected = ["SOLVED_SATISFICING"]
 
 
 @pytest.fixture(scope="module")
-def results(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]]:
-    """The result of each configuration with its last seed, and the verdict on its plan."""
+def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A folder with the planner, the problem and the manifest."""
     folder = tmp_path_factory.mktemp("run")
     (folder / "planner" / "up_cpor").mkdir(parents=True)
     (folder / "planner" / "up_cpor" / "__init__.py").touch()
     (folder / "planner" / "up_cpor" / "engine.py").write_text(PLANNER)
     for name, content in {"domain.pddl": DOMAIN, "problem.pddl": PROBLEM, "manifest.toml": MANIFEST}.items():
         (folder / name).write_text(content)
+    return folder
+
+
+@pytest.fixture(scope="module")
+def results(folder: Path) -> dict[str, dict[str, Any]]:
+    """The result of each configuration with its last seed, and the verdict on its plan."""
     arguments = {
         "plain": ["--timeout", "2.5", "--output-stream", "stream.txt"],
         "invalid": ["--param", "plan=stay", "--no-support-check"],
@@ -189,3 +199,35 @@ def test_earlier_planners(results: dict[str, dict[str, Any]]) -> None:
 def test_original_planner_may_call_a_supported_problem_unsolvable() -> None:
     answer = PlanGenerationResult(PlanGenerationResultStatus.UNSOLVABLE_PROVEN, None, "planner")
     assert CSharpAdapter(None, None).status(answer, declared_supported=True) == "UNSOLVABLE_PROVEN"
+
+
+def test_plans_of_two_platforms(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    line = load_manifest(folder)["line"]
+    problems = {"line": line, "no input": replace(line, parses=False), "no plan": replace(line, expected=("MEMOUT",))}
+    monkeypatch.setattr(plan_hashes, "load_manifest", lambda: problems)
+    monkeypatch.setenv("PYTHONPATH", str(folder / "planner"))
+    here, there = folder / "here.json", folder / "there.json"
+
+    def main(*arguments: str) -> None:
+        monkeypatch.setattr(sys, "argv", ["plan_hashes", *arguments])
+        plan_hashes.main()
+
+    main("write", str(here))
+    assert json.loads(here.read_text()) == {"line": digest([{"action": "reach", "parameters": [], "edges": []}])}
+    main("compare", str(here), str(here))
+    there.write_text(json.dumps({"line": "TIMEOUT"}))
+    main("compare", str(here), str(there))
+    assert "time limit: line" in capsys.readouterr().out
+    there.write_text(json.dumps({"line": "another plan"}))
+    with pytest.raises(SystemExit, match="different plans: line"):
+        main("compare", str(here), str(there))
+
+
+def test_hashes_of_a_planner_that_fails(folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "up_cpor").mkdir()
+    (tmp_path / "up_cpor" / "__init__.py").touch()
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    with pytest.raises(RuntimeError, match=r"line: EXCEPTION ModuleNotFoundError: No module named 'up_cpor.engine'"):
+        plan_hashes.write(tmp_path / "plans.json", load_manifest(folder).values())

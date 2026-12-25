@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -80,6 +82,11 @@ class PlanGraph:
             }
             for node in self.nodes
         ]
+
+
+def digest(plan: list[dict[str, Any]]) -> str:
+    """A hash of what `PlanGraph.to_json` returned."""
+    return hashlib.sha256(json.dumps(plan).encode()).hexdigest()
 
 
 def _atom(expression: FNode) -> Atom:

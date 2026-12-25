@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Reads the result folders of the driver and summarises them per configuration and problem.
 
-cd benchmarks; python -m harness.results RESULTS... [--json]
+cd benchmarks; python -m harness.results RESULTS... [--json] [--check]
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import statistics
+import sys
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -18,6 +18,7 @@ from typing import Any
 
 from harness.driver import LIMITS
 from harness.manifest import BENCHMARKS, Problem, load_manifest
+from harness.plan_graph import digest
 
 
 @dataclass(frozen=True)
@@ -131,7 +132,7 @@ def _load_run(path: Path, manifest: dict[str, Problem]) -> Run:
         peak_rss_mb=data["peak_rss_mb"],
         output_stream_chars=data.get("output_stream_chars", 0),
         plan_nodes=None if plan is None else len(plan),
-        plan_digest=None if plan is None else hashlib.sha256(json.dumps(plan).encode()).hexdigest(),
+        plan_digest=None if plan is None else digest(plan),
         verdict=verdict.get("result"),
         verdict_reason=verdict.get("reason", ""),
     )
@@ -187,6 +188,9 @@ def main() -> None:
     parser.add_argument("results", type=Path, nargs="+")
     parser.add_argument("--benchmarks", type=Path, default=BENCHMARKS, help="directory of the manifest")
     parser.add_argument("--json", action="store_true", help="print the rows as JSON")
+    parser.add_argument(
+        "--check", action="store_true", help="exit with status 1 if there is no run or an unexpected one"
+    )
     arguments = parser.parse_args()
     results = Results.load(arguments.results, load_manifest(arguments.benchmarks))
     rows = summary(results)
@@ -194,6 +198,8 @@ def main() -> None:
         print(json.dumps(rows, indent=1))
     else:
         _print_table(results, rows)
+    if arguments.check and not (rows and all(row["as_expected"] == row["runs"] for row in rows)):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

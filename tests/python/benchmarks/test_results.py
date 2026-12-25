@@ -287,6 +287,12 @@ def test_command_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     monkeypatch.setattr(sys, "argv", ["results", *command, "--json"])
     results_module.main()
     assert json.loads(capsys.readouterr().out)[0]["verdicts"] == {"valid": 1, "invalid": 1}
+    monkeypatch.setattr(sys, "argv", ["results", *command, "--check"])
+    with pytest.raises(SystemExit):
+        results_module.main()
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["results", str(folders[0]), "--benchmarks", str(tmp_path), "--check"])
+    results_module.main()
     monkeypatch.setattr(sys, "argv", ["score", *command])
     score.main()
     output = capsys.readouterr().out
