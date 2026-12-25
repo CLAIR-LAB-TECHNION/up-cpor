@@ -1,0 +1,243 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The acceptance criteria of a release: 100 points. An item with a `measure` is computed from result folders by the
+# function of that name in `harness/score.py`. The others are scored by a reviewer.
+#
+# `at_most` and `at_least` map a measured value to points: the first pair [bound, points] whose bound holds counts, and
+# if none does the item has 0 points.
+#
+# "Solved" means a valid plan, or an unsolvable problem reported as such, with every seed. The reference is the original
+# C# planner.
+
+# The configurations of `configurations.toml` that the measures read.
+[configurations]
+scored = "cpor"
+repeated = "cpor-repeat"
+unchecked = "cpor-unchecked"
+timeouts = { cpor-timeout-5 = 5, cpor-timeout-20 = 20 }
+address_space = "cpor-memory"
+output_stream = "cpor-stream"
+reference = "csharp"
+baseline = "baseline"
+
+# 1. Reliability: 25 points
+
+[[item]]
+id = "1a"
+title = "Soundness: problems of any suite with a wrong answer, which is an invalid plan or UNSOLVABLE_PROVEN"
+points = 12
+measure = "wrong_answers"
+at_most = [[0, 12], [1, 9], [2, 6], [3, 4], [5, 2]]
+
+[[item]]
+id = "1b-unsolvable"
+title = "Unsolvable problems are reported as the manifest expects; points in proportion"
+points = 2
+measure = "unsolvable_problems"
+suites = ["problems", "reliability"]
+
+[[item]]
+id = "1b-timeout"
+title = "solve(timeout=T) returns TIMEOUT, or UNSOLVABLE_INCOMPLETELY, within T + max(5 s, 0.2 T); half the points if later"
+points = 2
+measure = "timeouts"
+
+[[item]]
+id = "1b-memory"
+title = "Out of memory under RLIMIT_AS: solve() returns MEMOUT or INTERNAL_ERROR, or raises MemoryError"
+points = 1
+measure = "memory_exhaustion"
+
+[[item]]
+id = "1b-unsupported"
+title = "Problems with unsupported features are rejected"
+points = 1
+measure = "rejections"
+
+[[item]]
+id = "1b-crashes"
+title = "Problems of any suite with a crash or an uncaught exception"
+points = 2
+measure = "crashes"
+at_most = [[0, 2], [2, 1]]
+
+[[item]]
+id = "1c-seed"
+title = "The seed reaches every random choice (checked in the code), and different seeds give different samples"
+points = 2
+measure = "seed_evidence"
+
+[[item]]
+id = "1c-determinism"
+title = "The same seed gives the same plan: problems solved in under 60 s where it does not"
+points = 2
+measure = "nondeterministic_plans"
+solve_seconds = 60
+at_most = [[0, 2], [2, 1]]
+
+[[item]]
+id = "1c-validity"
+title = "Problems where some seeds give a valid plan and others an invalid one"
+points = 1
+measure = "mixed_validity"
+at_most = [[0, 1]]
+
+# 2. Coverage: 15 points
+
+[[item]]
+id = "2a"
+title = "Capability probes solved, compared with the reference"
+points = 8
+measure = "coverage"
+suites = ["probes"]
+points_at_reference = 6          # in proportion if fewer are solved
+gain_for_full_points = 3         # solved problems more than the reference
+
+[[item]]
+id = "2b"
+title = "Benchmark and conformant problems solved, compared with the reference"
+points = 7
+measure = "coverage"
+suites = ["problems", "conformant"]
+points_at_reference = 5
+gain_for_full_points = 2
+
+# 3. Speed and scalability: 12 points
+
+[[item]]
+id = "3a"
+title = "Geometric mean of the end-to-end speedups over the reference, on the benchmark problems that both solve"
+points = 6
+measure = "speedup"
+at_least = [[5, 6], [3, 5], [1.5, 4], [0.67, 2]]
+
+[[item]]
+id = "3b"
+title = "The largest solved doors problem is larger than that of the reference, the same, or one size smaller"
+points = 3
+measure = "scaling"
+problems = ["doors5", "doors7", "doors9", "doors11", "doors13", "doors15"]
+
+[[item]]
+id = "3c"
+title = "Fixed overhead: median time to import the planner, set up the engine and ground the problem, in seconds"
+points = 1
+measure = "overhead"
+problems = ["blocks2", "blocks3", "unix1", "medpks010", "doors5"]
+grounding_metric = "grounding_seconds"
+at_most = [[0.5, 1], [1.5, 0.5]]
+
+[[item]]
+id = "3d"
+title = "Peak memory over the benchmark problems, in GB"
+points = 2
+measure = "peak_memory"
+at_most = [[2, 2], [8, 1]]
+
+# 4. Debuggability: 8 points
+
+[[item]]
+id = "4a"
+title = "The Python layers can be stepped through, and a documented debug build of the core has symbols and no -O3 or -ffast-math; 1 point if only one holds"
+points = 2
+
+[[item]]
+id = "4b"
+title = "Native failures become Python exceptions or error statuses whose message names the stage and the cause; 0 points if any run ends in a signal or in an error without a message"
+points = 2
+measure = "failure_evidence"
+
+[[item]]
+id = "4c"
+title = "A documented verbosity switch shows the online plans, the sensing branches, replans with their reason and reuse of closed nodes; the plan graph and the belief at a node can be dumped"
+points = 2
+
+[[item]]
+id = "4d"
+title = "Diagnosis: in a build where a closed sensing node takes the observation sets of its second child instead of the union of both, a reviewer who is new to the code finds the cause of an invalid plan within an hour; 1 point if only the module is found"
+points = 2
+
+# 5. Faithfulness to the papers: 15 points
+
+# Detection of cycles (CPOR Alg. 5) is not in the list, because actions are deterministic.
+[[item]]
+id = "5-algorithms"
+title = "The average over the checklist: 1 for a faithful part or a documented and justified deviation, 0.5 for a partial part or a harmless deviation without a reason, 0 for a missing part or an undocumented deviation that changes behaviour"
+points = 12
+checklist = [
+    "Main loop: a stack of open nodes, an online plan per node, the precondition of every action checked, a node pushed back and replanned on failure, both children of a sensing action (CPOR Alg. 2)",
+    "Belief tracking by regression through the history to the initial formula and a consistency test, never by enumerating all worlds (CPOR 4.2, 5.2; SDR 5.3.1)",
+    "A cache of the literals known at a node, carried forward, extended by what a query proves, and used to simplify later regressions (CPOR 5.2; SDR 5.3.3)",
+    "Reuse of closed nodes in simple domains, with what a node requires updated bottom-up and matched (CPOR 5.4 to 5.6, Algs. 3 and 4)",
+    "An observation reflects the state in which it is made, and each child belongs to its outcome (CPOR 2.1, 2.2)",
+    "Sampling a bounded set of initial states from the current initial formula with a randomised solver, one of them distinguished (SDR 5.1, 5.3.2)",
+    "Translation to a classical problem with knowledge literals, copies per sampled state, refutation and merging (SDR 3.2, 3.3)",
+    "The translation is solved by an off-the-shelf classical planner, and its failure is passed on (SDR Alg. 2 l.6-10)",
+    "A state in which a precondition fails is added to the sample before replanning (SDR 5.1, 5.2; CPOR 4.2)",
+    "An observation is regressed through the history and added to the initial formula, which is kept as clauses with unit propagation (SDR 5.3.1, Alg. 2 l.19-20)",
+    "Replanning when an observation contradicts the distinguished state, and only then (SDR Alg. 2 l.22-24)",
+]
+
+[[item]]
+id = "5-deviations"
+title = "The `Deviation:` notes and the scope section of the README name every departure from the papers, with its reason and effect; half the points if some that change behaviour are missing"
+points = 3
+
+# 6. Integration with unified-planning: 10 points
+
+[[item]]
+id = "6a"
+title = "Every returned plan has the structure of a contingent plan of the problem"
+points = 2
+measure = "plan_structure"
+
+[[item]]
+id = "6b"
+title = "The share of probes on which the declared support agrees with the outcome without the support check"
+points = 2
+measure = "declared_support"
+suites = ["probes"]
+at_least = [[0.9, 2], [0.75, 1]]
+
+[[item]]
+id = "6c"
+title = "The parameters timeout, output_stream and random_seed have an effect; a third of the points each"
+points = 2
+measure = "engine_parameters"
+
+[[item]]
+id = "6d"
+title = "Every usage pattern of the README runs on blocks2; 1 point if at least half do"
+points = 2
+
+[[item]]
+id = "6e"
+title = "Runs on the current master of unified-planning, and the declared requirement installs a working version"
+points = 1
+
+[[item]]
+id = "6f"
+title = "Installs with pip under a clear name, registers its engines clearly, and uses the parser and compilers of unified-planning where they fit or says why not"
+points = 1
+
+# 7. Code quality: 15 points
+
+[[item]]
+id = "7a"
+title = "Architecture: clear layers, names that follow the papers, algorithm steps that can be traced to code, no very large files, no dead or duplicate code; 3 points if the structure leaks, 1 if it is hard to follow"
+points = 5
+
+[[item]]
+id = "7b"
+title = "Hygiene: 0.5 points off for each of a second source tree, a stale implementation, committed build output, scratch files or caches, an incomplete .gitignore, a missing licence"
+points = 3
+
+[[item]]
+id = "7c"
+title = "Tests, 1 point each: units for regression, translation and reuse; integration with an independent validator; unsolvable, timeout and unsupported cases; everything passes from a clean checkout by following the documentation"
+points = 4
+
+[[item]]
+id = "7d"
+title = "Packaging: a clean install works as documented (1.5), dependencies are declared and pinned sensibly (0.5), no flags such as -ffast-math or -march=native without a reason (0.5), supported platforms are stated (0.5)"
+points = 3
