@@ -7,6 +7,7 @@ from unified_planning.engines.compilers.utils import get_fresh_name
 from unified_planning.exceptions import UPUsageError
 from unified_planning.model import Fluent, FNode, Problem
 from unified_planning.model.contingent import ContingentProblem
+from unified_planning.model.fluent import get_all_fluent_exp
 
 
 def make_contingent_problem_from_possible_initial_states(
@@ -27,14 +28,14 @@ def make_contingent_problem_from_possible_initial_states(
     if not distinct:
         raise UPUsageError("At least one possible initial state is required.")
     atoms = list(dict.fromkeys(atom for state in distinct for atom in state))
+    boolean_fluents = [fluent for fluent in problem.fluents if fluent.type.is_bool_type()]
+    ground_atoms = {atom for fluent in boolean_fluents for atom in get_all_fluent_exp(problem, fluent)}
     for atom in atoms:
-        if not (
-            atom.is_fluent_exp()
-            and atom.type.is_bool_type()
-            and atom.fluent() in problem.fluents
-            and all(arg.is_constant() for arg in atom.args)
-        ):
+        if atom not in ground_atoms:
             raise UPUsageError(f"{atom} is not a ground Boolean fluent of the problem.")
+    for value in (value for state in distinct for value in state.values()):
+        if not isinstance(value, bool):
+            raise UPUsageError(f"The value {value!r} of a possible initial state is not a bool.")
 
     result = ContingentProblem(problem.name, problem.environment)
     problem._clone_to(result)
