@@ -67,7 +67,8 @@ class Parameters:
     def __post_init__(self) -> None:
         self._require("random_seed", _is_integer(self.random_seed, 0, 2**64 - 1), "an integer from 0 to 2**64 - 1")
         self._require("sample_size", _is_integer(self.sample_size, 1, 2**31 - 1), "a positive integer")
-        self._require("sampler", self.sampler in SAMPLERS, f"one of {', '.join(SAMPLERS)}")
+        is_sampler = isinstance(self.sampler, str) and self.sampler in SAMPLERS
+        self._require("sampler", is_sampler, f"one of {', '.join(SAMPLERS)}")
         self._require("verbosity", _is_integer(self.verbosity, 0, 3), "0, 1, 2 or 3")
         self._require("trace_path", isinstance(self.trace_path, str | PathLike | None), "a path")
 
@@ -114,12 +115,18 @@ class OnlineParameters(Parameters):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        is_number = isinstance(self.timeout, int | float) and not isinstance(self.timeout, bool)
-        self._require("timeout", self.timeout is None or (is_number and self.timeout >= 0), "a number of seconds")
+        _check_timeout(self.timeout)
 
 
 def _is_integer(value: object, least: int, greatest: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and least <= value <= greatest
+
+
+def _check_timeout(timeout: object) -> None:
+    if timeout is None:
+        return
+    if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not timeout >= 0:
+        raise UPUsageError(f"timeout must be a number of seconds, not {timeout!r}")
 
 
 class Components(NamedTuple):
@@ -290,6 +297,7 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
     ) -> PlanGenerationResult:
         if kwargs:
             raise UPUsageError(f"solve() has no parameters {', '.join(kwargs)}")
+        _check_timeout(timeout)
         for name, value in (("heuristic", heuristic), ("warm_start_plan", warm_start_plan)):
             if value is not None:
                 warn(f"{self.name} ignores {name}", stacklevel=3)

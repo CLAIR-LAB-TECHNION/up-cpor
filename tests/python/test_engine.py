@@ -344,7 +344,7 @@ print(result.status.name, result.metrics["stage"], result.log_messages[0].messag
 INVALID: dict[str, list[Any]] = {
     "random_seed": [-1, 2**64, 1.5, "0", None, True],
     "sample_size": [0, 2**31, "2", None],
-    "sampler": ["best", None],
+    "sampler": ["best", None, ["random"]],
     "verbosity": [-1, 4, "1", True],
     "trace_path": [3],
 }
@@ -367,15 +367,19 @@ def test_invalid_parameters(make, name, value):
         lambda: CPORImpl(reuse=1),
         lambda: CPORImpl(continue_plan="yes"),
         lambda: SDRImpl(rooms(), reuse=False),
-        lambda: SDRImpl(rooms(), timeout=-1),
-        lambda: SDRImpl(rooms(), timeout="1"),
-        lambda: SDRImpl(rooms(), timeout=float("nan")),
         lambda: CPORImpl().solve(rooms(), depth=3),
     ],
 )
 def test_invalid_parameters_of_one_engine(make):
     with pytest.raises(UPUsageError):
         make()
+
+
+@pytest.mark.parametrize("call", [CPORImpl().solve, SDRImpl], ids=["CPOR", "SDR"])
+@pytest.mark.parametrize("timeout", [-1, "1", float("nan"), True])
+def test_invalid_time_limits(call, timeout):
+    with pytest.raises(UPUsageError, match="timeout"):
+        call(rooms(), timeout=timeout)
 
 
 def lines(path) -> list[dict[str, Any]]:
