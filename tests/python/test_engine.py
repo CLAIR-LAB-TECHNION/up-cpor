@@ -1,0 +1,656 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The engines: parameters, statuses, results and the exchange with the user. That the planners are right is tested in
+C++ and end to end."""
+
+import io
+import json
+import logging
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Mapping
+from typing import Any
+
+import pytest
+from unified_planning.engines import PlanGenerationResultStatus as Status
+from unified_planning.environment import Environment
+from unified_planning.exceptions import UPUsageError
+from unified_planning.model.contingent import ContingentProblem, SensingAction
+from unified_planning.shortcuts import (
+    FALSE,
+    TRUE,
+    And,
+    Equals,
+    Exists,
+    Fluent,
+    Forall,
+    InstantaneousAction,
+    IntType,
+    Not,
+    Object,
+    Or,
+    Problem,
+    UserType,
+    Variable,
+)
+
+import up_cpor
+from harness.validator import validate
+from up_cpor import _core, engine
+from up_cpor._core import ClassicalResult
+from up_cpor.engine import DEFAULT_COMPONENTS, ActionSelectionError, Components
+
+# The tests know which of the optional parts of a result are there.
+CPORImpl: Any = engine.CPORImpl
+SDRImpl: Any = engine.SDRImpl
+Outcome: Any = ClassicalResult.Outcome
+
+PLACE = UserType("place")
+ROOM = UserType("room", PLACE)
+A, B = Object("a", ROOM), Object("b", ROOM)
+OPEN, LIT, DONE, ALLOWED = Fluent("open", x=ROOM), Fluent("lit", x=ROOM), Fluent("done"), Fluent("allowed")
+SEEN = Fluent("seen", x=PLACE)
+X = Variable("x", ROOM)
+
+
+def rooms(
+    parameters: Mapping[str, Any] | None = None,
+    conditions: Callable[..., list[Any]] = lambda: [OPEN(A)],
+    effects: Callable[..., list[Any]] = lambda: [(DONE, True)],
+    goals: tuple[Any, ...] = (DONE,),
+) -> ContingentProblem:
+    """The doors of two rooms are open or not. `look` tells it, `unlock` opens a door that is not.
+
+    The goal needs the action `finish`, which the arguments describe; functions get its parameters.
+    """
+    problem = ContingentProblem("rooms")
+    problem.add_objects([A, B])
+    problem.add_fluent(OPEN)
+    for fluent in (LIT, DONE, SEEN, ALLOWED):
+        problem.add_fluent(fluent, default_initial_value=fluent is ALLOWED)
+    for room in (A, B):
+        problem.add_unknown_initial_constraint(OPEN(room))
+    look = SensingAction("look", x=ROOM)
+    look.add_observed_fluent(OPEN(look.x))
+    unlock = InstantaneousAction("unlock", x=ROOM)
+    unlock.add_precondition(Not(OPEN(unlock.x)))
+    unlock.add_effect(OPEN(unlock.x), True)
+    finish = InstantaneousAction("finish", **parameters or {})
+    for condition in conditions(*finish.parameters):
+        finish.add_precondition(condition)
+    for effect in effects(*finish.parameters):
+        finish.add_effect(*effect)
+    problem.add_actions([look, unlock, finish])
+    for goal in goals:
+        problem.add_goal(goal)
+    return problem
+
+
+def without(problem: ContingentProblem, *actions: str) -> ContingentProblem:
+    remaining = [action for action in problem.actions if action.name not in actions]
+    problem.clear_actions()
+    problem.add_actions(remaining)
+    return problem
+
+
+def endless() -> Problem:
+    """The goal wants two facts that exclude each other, and there are 40 switches to try in all combinations."""
+    problem = Problem("endless")
+    switches = [Fluent(f"switch{i}") for i in range(40)]
+    left, right = Fluent("left"), Fluent("right")
+    for fluent in (*switches, left, right):
+        problem.add_fluent(fluent, default_initial_value=False)
+    for on, off, name in ((left, right, "go_left"), (right, left, "go_right")):
+        action = InstantaneousAction(name)
+        action.add_effect(on, True)
+        action.add_effect(off, False)
+        problem.add_action(action)
+    for switch in switches:
+        for value in (True, False):
+            action = InstantaneousAction(f"turn_{switch.name}_{value}")
+            action.add_precondition(Not(switch) if value else switch)
+            action.add_effect(switch, value)
+            problem.add_action(action)
+    problem.add_goal(And(left, right))
+    return problem
+
+
+class Scripted(_core.ClassicalPlanner):
+    """Does what it is told in one call after another; plans with FF for None and after the last one."""
+
+    def __init__(self, *script: ClassicalResult | Exception | None):
+        super().__init__()
+        self.script = list(script)
+
+    def solve(self, task, deadline):
+        answer = self.script.pop(0) if self.script else None
+        if isinstance(answer, Exception):
+            raise answer
+        return answer or DEFAULT_COMPONENTS.classical_planner.solve(task, deadline)
+
+
+def scripted(*script: ClassicalResult | Exception | None) -> Components:
+    return DEFAULT_COMPONENTS._replace(classical_planner=Scripted(*script))
+
+
+def answer(outcome: Any, reason: str = "") -> ClassicalResult:
+    return ClassicalResult(outcome, reason=reason)
+
+
+def executed(planner: Any, reports: Mapping[Any, Any]) -> list[str]:
+    """What the planner does until it knows the goal; `reports` has the values of the observed fluents."""
+    actions = []
+    while (action := planner.get_action()) is not None:
+        actions.append(str(action))
+        observed = OPEN(action.actual_parameters[0]) if action.action.name == "look" else None
+        planner.update({} if observed is None else {observed: reports[observed]})
+    return actions
+
+
+# The kind
+
+
+FEATURES: dict[str, ContingentProblem] = {
+    "ACTION_BASED": rooms(),
+    "CONTINGENT": rooms(),
+    "UNDEFINED_INITIAL_SYMBOLIC": rooms(),
+    "FLAT_TYPING": rooms(),
+    "HIERARCHICAL_TYPING": rooms({"x": PLACE}, lambda x: [], lambda x: [(SEEN(x), True)], (SEEN(A), SEEN(B))),
+    "NEGATIVE_CONDITIONS": rooms(goals=(DONE, Not(LIT(A)))),
+    "DISJUNCTIVE_CONDITIONS": rooms(conditions=lambda: [Or(OPEN(A), OPEN(B))]),
+    "EQUALITIES": rooms(
+        {"x": ROOM, "y": ROOM}, lambda x, y: [Not(Equals(x, y)), OPEN(x), OPEN(y)], lambda x, y: [(DONE, True)]
+    ),
+    "EXISTENTIAL_CONDITIONS": rooms(conditions=lambda: [Exists(OPEN(X), X)]),
+    "UNIVERSAL_CONDITIONS": rooms(conditions=lambda: [Forall(OPEN(X), X)]),
+    "CONDITIONAL_EFFECTS": rooms(conditions=list, effects=lambda: [(DONE, True, OPEN(A))]),
+    "FORALL_EFFECTS": rooms(effects=lambda: [(LIT(X), True, TRUE(), [X])], goals=(LIT(A), LIT(B))),
+    "FLUENTS_IN_BOOLEAN_ASSIGNMENTS": rooms(conditions=list, effects=lambda: [(DONE, OPEN(A))]),
+    "STATIC_FLUENTS_IN_BOOLEAN_ASSIGNMENTS": rooms(effects=lambda: [(DONE, ALLOWED)]),
+}
+
+
+@pytest.mark.parametrize("feature", sorted(CPORImpl.supported_kind().features))
+def test_every_declared_feature_works(feature):
+    problem = FEATURES[feature]
+    assert feature in problem.kind.features
+    assert CPORImpl.supports(problem.kind)
+    assert SDRImpl.supports(problem.kind)
+    result = CPORImpl().solve(problem)
+    assert result.status == Status.SOLVED_SATISFICING
+    assert validate(problem, result.plan).result == "valid"
+
+
+def test_conditional_effects_on_a_hidden_fluent():
+    """Without a sensing action there is no plan. With one, the plan branches."""
+    problem = rooms(conditions=list, effects=lambda: [(LIT(A), True, OPEN(A)), (LIT(B), True, Not(OPEN(A)))])
+    for number, room in enumerate((A, B)):
+        end = InstantaneousAction(f"end{number}")
+        end.add_precondition(LIT(room))
+        end.add_effect(DONE, True)
+        problem.add_action(end)
+    blind = without(problem.clone(), "look", "unlock")
+    assert CPORImpl().solve(blind).status == Status.UNSOLVABLE_INCOMPLETELY
+    result = CPORImpl().solve(without(problem, "unlock"))
+    assert validate(problem, result.plan).result == "valid"
+    assert "end0" in str(result.plan)
+    assert "end1" in str(result.plan)
+
+
+# Statuses
+
+
+def changed(change: Callable[[ContingentProblem], object]) -> ContingentProblem:
+    problem = rooms()
+    change(problem)
+    return problem
+
+
+def contradict(problem: ContingentProblem) -> None:
+    problem.add_or_initial_constraint([OPEN(A)])
+    problem.add_or_initial_constraint([Not(OPEN(A))])
+
+
+UNSOLVABLE, UNSUPPORTED = Status.UNSOLVABLE_INCOMPLETELY, Status.UNSUPPORTED_PROBLEM
+
+FAILURES: dict[str, tuple[ContingentProblem, list[ClassicalResult | Exception], Status, str, str]] = {
+    "no plan": (without(rooms(), "finish"), [], UNSOLVABLE, "planning", "no solution, or the plan led into a dead end"),
+    "search given up": (rooms(), [answer(Outcome.CUT_OFF, "too large")], UNSOLVABLE, "planning", "too large"),
+    "task not understood": (rooms(), [answer(Outcome.UNSUPPORTED, "strange")], UNSOLVABLE, "planning", "strange"),
+    "planner broken": (rooms(), [answer(Outcome.INTERNAL_ERROR, "oh")], Status.INTERNAL_ERROR, "planning", "oh"),
+    "exception": (rooms(), [KeyError("lost")], Status.INTERNAL_ERROR, "planning", "KeyError: 'lost'"),
+    "no memory for the helper": (rooms(), [answer(Outcome.OUT_OF_MEMORY)], Status.MEMOUT, "planning", "memory"),
+    "no memory here": (rooms(), [MemoryError()], Status.MEMOUT, "planning", "memory"),
+    "time limit": (rooms(), [answer(Outcome.INTERRUPTED)], Status.TIMEOUT, "planning", "time limit"),
+    "kind": (
+        changed(lambda p: p.add_fluent(Fluent("level", IntType(0, 9)), default_initial_value=0)),
+        [],
+        UNSUPPORTED,
+        "grounding",
+        "INT_FLUENTS",
+    ),
+    "missing value": (
+        changed(lambda p: p.add_fluent(Fluent("missing"))),
+        [],
+        UNSUPPORTED,
+        "grounding",
+        "missing has no constant initial value",
+    ),
+    "no initial state": (changed(contradict), [], UNSUPPORTED, "planning", "contradict"),
+}
+
+
+@pytest.mark.filterwarnings("ignore:We cannot establish")
+@pytest.mark.parametrize(("problem", "script", "status", "stage", "reason"), FAILURES.values(), ids=FAILURES)
+def test_failures_have_a_status_a_stage_and_a_reason(problem, script, status, stage, reason):
+    result = CPORImpl(_components=scripted(*script)).solve(problem)
+    assert (result.status, result.plan, result.metrics["stage"]) == (status, None, stage)
+    [message] = result.log_messages
+    assert reason in result.metrics["reason"]
+    assert result.metrics["reason"] in message.message
+    assert stage in message.message
+
+
+@pytest.mark.filterwarnings("ignore:We cannot establish")
+@pytest.mark.parametrize(("problem", "script", "status", "stage", "reason"), FAILURES.values(), ids=FAILURES)
+def test_failures_online_are_exceptions(problem, script, status, stage, reason):
+    with pytest.raises(ActionSelectionError) as error:
+        SDRImpl(problem, _components=scripted(*script)).get_action()
+    assert (error.value.status, error.value.stage) == (status, stage)
+    assert reason in error.value.reason
+    assert error.value.reason in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("function", "stage"), [("ground", "grounding"), ("contingent_plan", "export")], ids=["grounding", "export"]
+)
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [(MemoryError(), Status.MEMOUT), (_core.Interrupted(), Status.TIMEOUT), (OSError(), Status.INTERNAL_ERROR)],
+    ids=["memory", "time", "other"],
+)
+def test_failures_outside_the_core(monkeypatch, function, stage, error, status):
+    def fail(*_):
+        raise error
+
+    monkeypatch.setattr(engine, function, fail)
+    result = CPORImpl().solve(rooms())
+    assert (result.status, result.plan, result.metrics["stage"]) == (status, None, stage)
+
+
+def test_an_unsupported_kind_raises_only_on_request():
+    problem = FAILURES["kind"][0]
+    with pytest.raises(UPUsageError):
+        SDRImpl(problem, error_on_failed_checks=True)
+    planner = CPORImpl()
+    planner.error_on_failed_checks = True
+    with pytest.raises(UPUsageError):
+        planner.solve(problem)
+
+
+# Limits and signals
+
+
+def test_the_time_limit_covers_every_stage():
+    for limit, stage in ((0, "grounding"), (0.5, "planning")):
+        start = time.monotonic()
+        result = CPORImpl().solve(endless(), timeout=limit)
+        assert (result.status, result.metrics["stage"]) == (Status.TIMEOUT, stage)
+        assert limit <= time.monotonic() - start < limit + 2
+
+
+def test_ctrl_c_stops_a_solve_and_its_helper(leaves_no_child):
+    timer = threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGINT))
+    timer.start()
+    start = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        CPORImpl().solve(endless())
+    assert time.monotonic() - start < 2.5
+
+
+def test_other_threads_run_during_a_solve():
+    solve = threading.Thread(target=lambda: CPORImpl().solve(endless(), timeout=0.5))
+    solve.start()
+    turns = 0
+    while solve.is_alive():
+        time.sleep(0.01)
+        turns += 1
+    assert turns > 10
+
+
+@pytest.mark.skipif(
+    sys.platform == "darwin" or "libasan" in os.environ.get("LD_PRELOAD", ""),
+    reason="macOS does not limit the address space, and the address sanitizer has its own way to fail",
+)
+def test_the_memory_limit_of_the_process():
+    """An action with 100**4 instances does not fit into the memory that is left."""
+    script = """
+import resource
+from unified_planning.shortcuts import *
+from up_cpor.engine import CPORImpl
+problem, thing = Problem(), UserType("thing")
+problem.add_objects([Object(f"o{i}", thing) for i in range(100)])
+problem.add_fluent("p", default_initial_value=False, x=thing)
+action = InstantaneousAction("a", x=thing, y=thing, z=thing, u=thing)
+action.add_effect(problem.fluent("p")(action.x), True)
+problem.add_action(action)
+used = int(open("/proc/self/statm").read().split()[0]) * resource.getpagesize()
+resource.setrlimit(resource.RLIMIT_AS, (used + 2**28, used + 2**28))
+result = CPORImpl().solve(problem)
+print(result.status.name, result.metrics["stage"], result.log_messages[0].message)
+"""
+    search_path = os.pathsep.join(sys.path)
+    run = subprocess.run(
+        [sys.executable, "-c", script], env={**os.environ, "PYTHONPATH": search_path}, capture_output=True, text=True
+    )
+    assert run.stdout.startswith("MEMOUT grounding"), run.stderr
+    assert "the memory is exhausted" in run.stdout
+
+
+# Parameters
+
+INVALID: dict[str, list[Any]] = {
+    "random_seed": [-1, 2**64, 1.5, "0", None, True],
+    "sample_size": [0, 2**31, "2", None],
+    "sampler": ["best", None],
+    "verbosity": [-1, 4, "1", True],
+    "trace_path": [3],
+}
+
+
+@pytest.mark.parametrize("make", [CPORImpl, lambda **parameters: SDRImpl(rooms(), **parameters)], ids=["CPOR", "SDR"])
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [(name, value) for name, values in INVALID.items() for value in values] + [("bOnline", True), ("samples", 3)],
+)
+def test_invalid_parameters(make, name, value):
+    with pytest.raises(UPUsageError, match=name):
+        make(**{name: value})
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: CPORImpl(timeout=3),
+        lambda: CPORImpl(reuse=1),
+        lambda: CPORImpl(continue_plan="yes"),
+        lambda: SDRImpl(rooms(), reuse=False),
+        lambda: SDRImpl(rooms(), timeout=-1),
+        lambda: SDRImpl(rooms(), timeout="1"),
+        lambda: SDRImpl(rooms(), timeout=float("nan")),
+        lambda: CPORImpl().solve(rooms(), depth=3),
+    ],
+)
+def test_invalid_parameters_of_one_engine(make):
+    with pytest.raises(UPUsageError):
+        make()
+
+
+def lines(path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def six_rooms() -> ContingentProblem:
+    """Six doors are open or not, independently of each other, and all have to be open."""
+    problem = rooms(conditions=lambda: [Forall(OPEN(X), X)])
+    more = [Object(f"room{i}", ROOM) for i in range(4)]
+    problem.add_objects(more)
+    for room in more:
+        problem.add_unknown_initial_constraint(OPEN(room))
+    return problem
+
+
+def test_the_seed_decides_the_plan():
+    plans = [str(CPORImpl(random_seed=seed).solve(six_rooms()).plan) for seed in (0, 1, 2, 3, 4)]
+    assert len(set(plans)) > 1
+    assert plans[3] == str(CPORImpl(random_seed=3).solve(six_rooms()).plan)
+    assert plans[0] == str(CPORImpl().solve(six_rooms()).plan)
+
+
+@pytest.mark.parametrize("size", [1, 5])
+def test_the_sample_size_is_the_number_of_worlds(tmp_path, size):
+    CPORImpl(sample_size=size, verbosity=1, trace_path=tmp_path / "trace").solve(six_rooms())
+    first = next(line for line in lines(tmp_path / "trace") if line["event"] == "plan")
+    assert first["worlds"] == size
+
+
+def test_the_sampler_chooses_the_worlds(tmp_path):
+    """The second world of a diverse sample is as different from the first one as possible."""
+
+    def opposite(literal: str) -> str:
+        return literal.removeprefix("not ") if literal.startswith("not ") else f"not {literal}"
+
+    for sampler in ("random", "diverse"):
+        CPORImpl(sampler=sampler, verbosity=3, trace_path=tmp_path / "trace").solve(six_rooms())
+        first, second, *_ = (line["literals"] for line in lines(tmp_path / "trace") if line["event"] == "world")
+        assert (set(second) == set(map(opposite, first))) == (sampler == "diverse")
+
+
+def test_reuse_and_continue_plan_save_work():
+    plain, reusing, continuing = (
+        CPORImpl(reuse=reuse, continue_plan=continue_plan).solve(six_rooms())
+        for reuse, continue_plan in ((False, False), (True, False), (False, True))
+    )
+    for result in (plain, reusing, continuing):
+        assert validate(six_rooms(), result.plan).result == "valid"
+    assert int(reusing.metrics["nodes"]) < int(plain.metrics["nodes"])
+    assert int(reusing.metrics["reuse"]) > 0
+    assert "reuse" not in plain.metrics
+    assert int(continuing.metrics["classical_planner_calls"]) < int(plain.metrics["classical_planner_calls"])
+
+
+# Reports
+
+
+def test_verbosity_and_the_output_stream(caplog):
+    caplog.set_level(logging.DEBUG, "up_cpor")
+    expected = [
+        set(),
+        {"plan"},
+        {"plan", "branch", "reuse"},
+        {"plan", "branch", "reuse", "entails", "world", "witness"},
+    ]
+    for verbosity, names in enumerate(expected):
+        caplog.clear()
+        stream = io.StringIO()
+        CPORImpl(verbosity=verbosity).solve(six_rooms(), output_stream=stream)
+        assert {message.split()[0] for message in caplog.messages[:-1]} >= names
+        assert (len(caplog.messages) == 1) == (verbosity == 0)
+        assert caplog.messages[-1].startswith("SOLVED_SATISFICING: a plan with")
+        assert stream.getvalue().splitlines() == caplog.messages
+
+
+def test_the_trace_file(tmp_path):
+    """It has the problem, the reports and the plan graph, also if this is not finished. A new solve starts it anew."""
+    components = scripted()
+    planner = CPORImpl(trace_path=tmp_path / "trace", verbosity=2, _components=components)
+    for script, is_open in (([], False), ([None, answer(Outcome.CUT_OFF)], True)):
+        components.classical_planner.script = script
+        planner.solve(rooms())
+        problem, *events, graph = lines(tmp_path / "trace")
+        assert (problem["event"], graph["event"]) == ("problem", "plan_graph")
+        assert {event["event"] for event in events} >= {"plan", "branch"}
+        assert ("open" in (graph["nodes"][0]["if_false"], graph["nodes"][0]["if_true"])) == is_open
+
+
+def test_a_trace_file_that_cannot_be_written(tmp_path):
+    result = CPORImpl(trace_path=tmp_path / "missing" / "trace").solve(rooms())
+    assert result.status == Status.INTERNAL_ERROR
+    assert "FileNotFoundError" in result.metrics["reason"]
+
+
+def test_the_package_logs_nothing_unless_asked_to():
+    assert any(isinstance(handler, logging.NullHandler) for handler in logging.getLogger("up_cpor").handlers)
+
+
+def test_metrics():
+    metrics = CPORImpl().solve(six_rooms()).metrics
+    assert all(isinstance(value, str) for value in metrics.values())
+    assert {name for name in metrics if not name.endswith("_seconds")} >= {
+        *("facts", "actions", "nodes", "reuse"),
+        *("classical_planner_calls", "translation_calls", "belief_calls", "sat_calls"),
+    }
+    seconds = {name.removesuffix("_seconds"): float(value) for name, value in metrics.items() if "_seconds" in name}
+    assert seconds.keys() >= {"grounding", "planning", "export", "belief", "sat", "sampling", "translation"}
+    assert seconds["planning"] > seconds["classical_planner"] > 0
+
+
+def test_ignored_arguments_give_a_warning():
+    for argument in ({"heuristic": lambda state: 0.0}, {"warm_start_plan": CPORImpl().solve(rooms()).plan}):
+        with pytest.warns(UserWarning, match=f"ignores {next(iter(argument))}"):
+            assert CPORImpl().solve(rooms(), **argument).status == Status.SOLVED_SATISFICING
+
+
+# The factory of unified-planning
+
+
+@pytest.fixture
+def factory():
+    environment = Environment()
+    environment.credits_stream = None
+    environment.factory.add_engine("CPORPlanning", "up_cpor.engine", "CPORImpl")
+    environment.factory.add_engine("SDRPlanning", "up_cpor.engine", "SDRImpl")
+    return environment.factory
+
+
+def test_the_engines_are_called_by_name_or_chosen_by_kind(factory):
+    problem = rooms()
+    by_kind = {"problem_kind": problem.kind, "optimality_guarantee": "SATISFICING"}
+    for choice in ({"name": "CPORPlanning", "params": {"random_seed": 1}}, by_kind):
+        with factory.OneshotPlanner(**choice) as planner:
+            assert planner.name == "CPORPlanning"
+            assert planner.solve(problem).status == Status.SOLVED_SATISFICING
+    for choice in ({"name": "SDRPlanning", "params": {"random_seed": 1}}, {}):
+        with factory.ActionSelector(problem, **choice) as planner:
+            assert planner.name == "SDRPlanning"
+            assert executed(planner, {OPEN(A): TRUE(), OPEN(B): TRUE()})[-1] == "finish"
+
+
+def test_the_method_that_older_versions_call():
+    result = CPORImpl()._solve(rooms(), timeout=60)
+    assert result.status == Status.SOLVED_SATISFICING
+
+
+def test_the_credits(factory):
+    stream = io.StringIO()
+    factory.environment.credits_stream = stream
+    factory.OneshotPlanner(name="CPORPlanning")
+    factory.ActionSelector(rooms(), name="SDRPlanning")
+    for name in ("Brafman", "Shani", "Maliah", "Komarnitski", "Horen", "Socher", "Bebin", "Adi", "Azran"):
+        assert stream.getvalue().count(name) >= 2
+    assert up_cpor.CREDITS.license == "GPL-3.0-or-later"
+
+
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded")
+def test_a_solve_in_parallel_processes(factory):
+    problem = six_rooms()
+    with factory.OneshotPlanner(names=["CPORPlanning"] * 2, params=[{"random_seed": s} for s in (0, 1)]) as planner:
+        result = planner.solve(problem)
+    assert validate(problem, result.plan).result == "valid"
+    for observation, _ in result.plan.root_node.children:
+        assert observation.keys() <= {OPEN(room) for room in problem.all_objects}
+
+
+# Online
+
+
+def test_an_execution():
+    problem = rooms(conditions=lambda: [OPEN(A), OPEN(B)])
+    with SDRImpl(problem) as planner:
+        assert set(executed(planner, {OPEN(A): FALSE(), OPEN(B): TRUE()})[:-1]) == {"look(a)", "look(b)", "unlock(a)"}
+        assert planner.get_action() is None
+        assert int(planner.metrics["classical_planner_calls"]) > 0
+
+
+def test_an_action_is_given_until_its_report():
+    problem = rooms()
+    planner = SDRImpl(problem)
+    action = planner.get_action()
+    assert action.action is problem.action("look")
+    assert planner.get_action() is action
+
+
+def test_reports_that_do_not_fit_change_nothing():
+    planner = SDRImpl(rooms())
+    with pytest.raises(UPUsageError):
+        planner.update({})  # no action was given yet
+    look = planner.get_action()
+    fluent = OPEN(look.actual_parameters[0])
+    other = OPEN(B if fluent == OPEN(A) else A)
+    for report in (
+        {},
+        None,
+        {other: TRUE()},
+        {fluent: TRUE(), other: TRUE()},
+        {fluent: True},
+        {fluent: fluent},
+        {Not(fluent): FALSE()},
+        {str(fluent): TRUE()},
+    ):
+        with pytest.raises(UPUsageError):
+            planner.update(report)
+    assert planner.get_action() is look
+    planner.update({fluent: TRUE()})
+    with pytest.raises(UPUsageError):
+        planner.update({fluent: FALSE()})  # a second report on the same action
+    finish = planner.get_action()
+    assert finish.action.name == "finish"
+    for report in (None, {fluent: TRUE()}):
+        with pytest.raises(UPUsageError):
+            planner.update(report)
+    planner.update({})
+    assert planner.get_action() is None
+
+
+def test_a_call_that_failed_can_be_repeated():
+    planner = SDRImpl(rooms(), _components=scripted(answer(Outcome.INTERRUPTED), MemoryError()))
+    for status in (Status.TIMEOUT, Status.MEMOUT):
+        with pytest.raises(ActionSelectionError) as error:
+            planner.get_action()
+        assert error.value.status == status
+    assert executed(planner, {OPEN(A): FALSE(), OPEN(B): FALSE()})[-1] == "finish"
+
+
+def test_the_time_limit_holds_for_every_call():
+    with pytest.raises(ActionSelectionError) as error:
+        SDRImpl(rooms(), timeout=0)
+    assert (error.value.status, error.value.stage) == (Status.TIMEOUT, "grounding")
+    planner = SDRImpl(endless(), timeout=0.3)
+    for _ in range(2):
+        start = time.monotonic()
+        with pytest.raises(ActionSelectionError) as error:
+            planner.get_action()
+        assert 0.3 <= time.monotonic() - start < 2
+        assert (error.value.status, error.value.stage) == (Status.TIMEOUT, "planning")
+
+
+def test_the_time_between_calls_does_not_count():
+    planner = SDRImpl(rooms(), timeout=60)
+    look = planner.get_action()
+    planner._work.run.deadline.start(0)
+    planner.update({OPEN(look.actual_parameters[0]): TRUE()})
+    planner._work.run.deadline.start(0)
+    assert planner.get_action() is not None
+
+
+def test_the_trace_file_online(tmp_path):
+    with SDRImpl(rooms(), trace_path=tmp_path / "trace", verbosity=2) as planner:
+        planner.update({OPEN(planner.get_action().actual_parameters[0]): TRUE()})
+    assert {"problem", "plan", "action", "observation"} >= {line["event"] for line in lines(tmp_path / "trace")}
+
+
+def test_engines_in_one_process_do_not_disturb_each_other():
+    reports = {OPEN(A): FALSE(), OPEN(B): FALSE()}
+    alone = executed(SDRImpl(rooms(), random_seed=1), reports)
+    first, second = SDRImpl(rooms(), random_seed=1), SDRImpl(endless(), random_seed=1, timeout=0.1)
+    actions = []
+    while (action := first.get_action()) is not None:
+        with pytest.raises(ActionSelectionError):
+            second.get_action()
+        CPORImpl().solve(six_rooms())
+        actions.append(str(action))
+        first.update({OPEN(action.actual_parameters[0]): FALSE()} if action.action.name == "look" else {})
+    assert actions == alone

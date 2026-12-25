@@ -1,236 +1,414 @@
-"""unified-planning engines backed by the native CPOR/SDR engine.
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The planners as engines of unified-planning: `CPORImpl` plans offline, `SDRImpl` online.
 
-* ``CPORImpl`` ("CPORPlanning"): offline -- returns a complete contingent plan tree.
-* ``SDRImpl`` ("SDRPlanning"): online -- one action at a time, then an observation.
-* ``CPORMetaEngineImpl`` ("MetaCPORPlanning[<planner>]"): the CPOR planner under
-  the meta-engine name pattern.
+Every way to fail has a status of unified-planning. `solve()` returns it, the online engine raises it in an
+`ActionSelectionError`:
+
+* UNSOLVABLE_INCOMPLETELY: the classical planner found no plan at some point;
+* TIMEOUT: the time limit was reached;
+* MEMOUT: the memory was exhausted, here or in the classical planner;
+* UNSUPPORTED_PROBLEM: the problem uses something that cannot be handled, or no initial state is possible;
+* INTERNAL_ERROR: anything else.
 """
-from typing import Callable, Dict, IO, Optional, Type
 
-import unified_planning as up
-import unified_planning.engines.mixins as mixins
-from unified_planning.engines import Credits, Engine, MetaEngine
+import json
+import logging
+import time
+from collections import defaultdict
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, fields
+from os import PathLike
+from pathlib import Path
+from typing import IO, Any, NamedTuple, Self
+from warnings import warn
+
+from unified_planning.engines import Credits, Engine, PlanGenerationResult
+from unified_planning.engines import PlanGenerationResultStatus as Status
 from unified_planning.engines.mixins.action_selector import ActionSelectorMixin
-from unified_planning.engines.mixins.compiler import CompilationKind
-from unified_planning.engines.results import PlanGenerationResult, PlanGenerationResultStatus
-from unified_planning.model import AbstractProblem, ProblemKind
-from unified_planning.model.contingent.contingent_problem import ContingentProblem
-from unified_planning.plans import ContingentPlan
+from unified_planning.engines.mixins.oneshot_planner import OneshotPlannerMixin, OptimalityGuarantee
+from unified_planning.engines.results import LogLevel, LogMessage
+from unified_planning.exceptions import UPException, UPUsageError
+from unified_planning.model import AbstractProblem, FNode, ProblemKind, State
+from unified_planning.plans import ActionInstance, ContingentPlan, Plan
 
-from up_cpor import native_api
+from up_cpor import CREDITS, _core, dump
+from up_cpor.grounding import SUPPORTED_KIND, GroundProblem, ground, observed_value
+from up_cpor.plan import contingent_plan
+
+logger = logging.getLogger(__name__)
+
+SAMPLERS: dict[str, Callable[[_core.Problem], _core.Sampler]] = {
+    "random": _core.RandomSampler,
+    "diverse": _core.DiverseSampler,
+}
 
 
-def _coerce_random_seed(random_seed: Optional[int]) -> Optional[int]:
-    return None if random_seed is None else int(random_seed)
+@dataclass(frozen=True, kw_only=True)
+class Parameters:
+    """The parameters of all engines."""
+
+    random_seed: int = 0
+    """Decides every random choice: the same seed gives the same plan."""
+    sample_size: int = 2
+    """For how many possible worlds a plan is made first. Worlds in which it then fails are added to them."""
+    sampler: str = "random"
+    """How these worlds are chosen: "random", or "diverse" for worlds that differ from each other."""
+    verbosity: int = 0
+    """What is reported to the logger `up_cpor` and to the output stream while planning: 1 the classical plans and why
+    they are replaced, 2 also the branches and the parts of the plan that are reused, 3 also all questions about what
+    is known."""
+    trace_path: str | PathLike[str] | None = None
+    """A file for the same reports, the ground problem and the plan graph, with one JSON object per line."""
+
+    def __post_init__(self) -> None:
+        self._require("random_seed", _is_integer(self.random_seed, 0, 2**64 - 1), "an integer from 0 to 2**64 - 1")
+        self._require("sample_size", _is_integer(self.sample_size, 1, 2**31 - 1), "a positive integer")
+        self._require("sampler", self.sampler in SAMPLERS, f"one of {', '.join(SAMPLERS)}")
+        self._require("verbosity", _is_integer(self.verbosity, 0, 3), "0, 1, 2 or 3")
+        self._require("trace_path", isinstance(self.trace_path, str | PathLike | None), "a path")
+
+    def _require(self, name: str, is_valid: bool, expected: str) -> None:
+        if not is_valid:
+            raise UPUsageError(f"{name} must be {expected}, not {getattr(self, name)!r}")
+
+    @classmethod
+    def of(cls, given: Mapping[str, Any]) -> Self:
+        known = [f.name for f in fields(cls)]
+        if unknown := given.keys() - known:
+            raise UPUsageError(f"unknown parameters: {', '.join(sorted(unknown))}; there are {', '.join(known)}")
+        return cls(**given)
 
 
-CPORCredits = None
+@dataclass(frozen=True, kw_only=True)
+class OfflineParameters(Parameters):
+    """The parameters of the engines that plan offline."""
 
-SDRCredits = Credits(
-    'SDR',
-    'Guy Shani',
-    'shanigu@bgu.ac.il',
-    'https://github.com/shanigu',
-    '',
-    'SDR is an online contingent replanner.\n'
-    'It provides one action at a time, and then awaits to receive an observation from the environment.',
-    'SDR operates by compiling a contingent problem into a classical problem, representing only some of the partial knowledge that the agent has.\n'
-    'The classical problem is then solved. If an action is not applicable, due to the partial information, SDR modifies the classical problem and replans.\n'
-    'Complete information can be found at the following paper: Replanning in Domains with Partial Information and Sensing Actions, Brafman and Shani, JAIR, 2012.'
+    reuse: bool = True
+    """Whether a branch may go on with a part of the plan that was made for another branch."""
+    continue_plan: bool = False
+    """Whether a classical plan is kept after a sensing action, in the branch for which it was made."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        for name in ("reuse", "continue_plan"):
+            self._require(name, isinstance(getattr(self, name), bool), "True or False")
+
+
+@dataclass(frozen=True, kw_only=True)
+class OnlineParameters(Parameters):
+    """The parameters of the engines that plan online."""
+
+    timeout: float | None = None
+    """The time limit in seconds of every call, also of the one that creates the engine."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        is_number = isinstance(self.timeout, int | float) and not isinstance(self.timeout, bool)
+        self._require("timeout", self.timeout is None or (is_number and self.timeout >= 0), "a number of seconds")
+
+
+def _is_integer(value: object, least: int, greatest: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and least <= value <= greatest
+
+
+class Components(NamedTuple):
+    """The replaceable parts of the planners."""
+
+    classical_planner: _core.ClassicalPlanner
+    initial_belief: Callable[[_core.Problem, _core.Run], _core.Belief]
+
+
+DEFAULT_COMPONENTS = Components(
+    _core.FfProcessPlanner(str(Path(_core.__file__).with_name("up-cpor-ff"))), _core.RegressionBelief
 )
 
-MetaCPORCredits = Credits(
-    'Contingent Planning Algorithms',
-    'Guy Shani',
-    'shanigu@bgu.ac.il',
-    'https://github.com/shanigu',
-    '',
-    'Algorithms for offline and online decision making under partial observability and sensing actions',
-    'This package provides a Python API to the algorithms developed by the group of Guy Shani and Ronen Brafman at the Ben Gurion university.\n'
-    'Contingent planning under partial observation and sensing actions models domains where a single agent must make decisions, while some information is unknown, and sensing actions can provide useful information for deciding which actions to execute.\n'
-    'The package contains CPOR, an offline planner that computes complete plan trees, and SDR, an online planner that interleaves planning and execution.'
-)
+
+class _Reporter:
+    """Passes on what happens in a solve: to the log, to a stream of the caller and to the trace file."""
+
+    def __init__(self, stream: IO[str] | None):
+        self._stream = stream
+        self._file: IO[str] | None = None
+
+    def open(self, trace_path: str | PathLike[str]) -> None:
+        self._file = open(trace_path, "w", buffering=1)  # noqa: SIM115
+
+    def close(self) -> None:
+        if self._file:
+            self._file.close()
+
+    def __call__(self, event: _core.TraceEvent) -> None:
+        is_plan = event.level == _core.TraceLevel.PLANS
+        self.say(f"{event.name} {event.values}", logging.INFO if is_plan else logging.DEBUG)
+        self.record(event.name, lambda: event.values)
+
+    def say(self, text: str, level: int = logging.INFO) -> None:
+        logger.log(level, "%s", text)
+        if self._stream:
+            self._stream.write(f"{text}\n")
+
+    def record(self, event: str, values: Callable[[], dict[str, Any]]) -> None:
+        """Writes to the trace file only. The values are not computed if there is none."""
+        if self._file:
+            self._file.write(json.dumps({"event": event} | values()) + "\n")
 
 
-def _cpor_supported_kind() -> ProblemKind:
-    kind = ProblemKind()
-    kind.set_problem_class('CONTINGENT')
-    kind.set_problem_class("ACTION_BASED")
-    kind.set_conditions_kind("NEGATIVE_CONDITIONS")
-    kind.set_conditions_kind("DISJUNCTIVE_CONDITIONS")
-    kind.set_conditions_kind("EQUALITIES")
-    kind.set_conditions_kind("UNIVERSAL_CONDITIONS")
-    kind.set_effects_kind("CONDITIONAL_EFFECTS")
-    kind.set_effects_kind("FORALL_EFFECTS")
-    kind.set_typing('FLAT_TYPING')
-    kind.set_typing('HIERARCHICAL_TYPING')
-    return kind
+class _Work:
+    """One solve or one online session: its components, the stage it is in and what the stages took."""
+
+    problem: GroundProblem
+
+    def __init__(self, parameters: Parameters, components: Components, stream: IO[str] | None = None):
+        self._parameters = parameters
+        self._components = components
+        self.reporter = _Reporter(stream)
+        self.run = _core.Run(parameters.random_seed, _core.TraceLevel(parameters.verbosity), self.reporter)
+        self.counts: dict[str, int] = {}
+        self.stage = ""
+        self._seconds: defaultdict[str, float] = defaultdict(float)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exception: object) -> None:
+        self.reporter.close()
+
+    @contextmanager
+    def during(self, stage: str) -> Iterator[None]:
+        self.stage = stage
+        start = time.perf_counter()
+        try:
+            yield
+        finally:
+            self._seconds[stage] += time.perf_counter() - start
+
+    def prepare(self, problem: AbstractProblem) -> tuple[_core.OnlinePlanner, _core.Belief]:
+        """Grounds the problem. Returns the planner for it and what is known at the start."""
+        with self.during("grounding"):
+            if self._parameters.trace_path is not None:
+                self.reporter.open(self._parameters.trace_path)
+            self.problem = ground(problem, self.run.deadline)
+            core = self.problem.core
+            self.counts |= {"facts": len(self.problem.fluents), "actions": len(self.problem.actions)}
+            self.reporter.record("problem", lambda: dump.problem(core))
+        with self.during("planning"):
+            sampler = SAMPLERS[self._parameters.sampler](core)
+            planner = _core.OnlinePlanner(
+                core, self._components.classical_planner, sampler, self._parameters.sample_size, self.run
+            )
+            return planner, self._components.initial_belief(core, self.run)
+
+    def metrics(self) -> dict[str, str]:
+        seconds = dict(self._seconds) | self.run.seconds
+        calls = {f"{name}_calls" if name in seconds else name: count for name, count in self.run.counts.items()}
+        numbers = {name: str(count) for name, count in (self.counts | calls).items()}
+        return numbers | {f"{name}_seconds": f"{duration:.6f}" for name, duration in seconds.items()}
 
 
-def _solve_offline(problem: ContingentProblem, engine_name: str, use_cpor_loop: bool = True) -> PlanGenerationResult:
-    from up_cpor.problem_grounder import EMPTY_PLAN, run_my_grounder_and_solve
+def _explain(error: Exception) -> tuple[Status, str]:
+    """The status and the reason that an exception stands for."""
+    if isinstance(error, MemoryError):  # its traceback holds what the failed stage has built, maybe all the memory
+        error.__traceback__ = error.__context__ = None
+    match error:
+        case _core.Interrupted():
+            return Status.TIMEOUT, "the time limit was reached"
+        case MemoryError():
+            return Status.MEMOUT, "the memory is exhausted"
+        case _core.UnsupportedProblem():
+            return Status.UNSUPPORTED_PROBLEM, str(error)
+        case _core.PlanningFailure(outcome=_core.ClassicalResult.Outcome.EXHAUSTED):
+            meaning = "the problem has no solution, or the plan led into a dead end; the planner cannot tell which"
+            return Status.UNSOLVABLE_INCOMPLETELY, f"{error}: {meaning}"
+        case _core.PlanningFailure(outcome=_core.ClassicalResult.Outcome.INTERNAL_ERROR):
+            return Status.INTERNAL_ERROR, str(error)
+        case _core.PlanningFailure():
+            return Status.UNSOLVABLE_INCOMPLETELY, str(error)
+        case _:
+            return Status.INTERNAL_ERROR, f"{type(error).__name__}: {error}"
 
-    root_node = run_my_grounder_and_solve(problem, use_cpor_loop=use_cpor_loop)
-    if root_node is EMPTY_PLAN:
-        return PlanGenerationResult(PlanGenerationResultStatus.SOLVED_SATISFICING, ContingentPlan(None, problem.environment), engine_name)
-    if not root_node:
-        # The search is incomplete, so failing to find a plan doesn't prove there is none.
-        return PlanGenerationResult(PlanGenerationResultStatus.UNSOLVABLE_INCOMPLETELY, None, engine_name)
-    return PlanGenerationResult(PlanGenerationResultStatus.SOLVED_SATISFICING, ContingentPlan(root_node), engine_name)
+
+class _ContingentPlanner:
+    """What the engines say about themselves."""
+
+    name: str
+
+    @staticmethod
+    def supported_kind() -> ProblemKind:
+        return SUPPORTED_KIND.clone()
+
+    @staticmethod
+    def supports(problem_kind: ProblemKind) -> bool:
+        return bool(problem_kind <= SUPPORTED_KIND)
+
+    @staticmethod
+    def get_credits(**kwargs: Any) -> Credits:
+        return CREDITS
 
 
-class CPORImpl(Engine, mixins.OneshotPlannerMixin):
-    """Offline contingent planner: builds a plan tree that reaches the goal in every possible world.
+class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
+    """The planner CPOR, with any classical planner, as a oneshot planner."""
 
-    ``use_cpor_loop`` selects the algorithm: the CPOR loop (default) or the
-    exhaustive AND/OR search alone.
+    _parameters: OfflineParameters
+    _components: Components
+
+    @staticmethod
+    def satisfies(optimality_guarantee: OptimalityGuarantee) -> bool:
+        return optimality_guarantee == OptimalityGuarantee.SATISFICING
+
+    def _solve(
+        self,
+        problem: AbstractProblem,
+        heuristic: Callable[[State], float | None] | None = None,
+        timeout: float | None = None,
+        output_stream: IO[str] | None = None,
+    ) -> PlanGenerationResult:
+        return self._solve_with_params(problem, heuristic, timeout, output_stream)
+
+    def _solve_with_params(
+        self,
+        problem: AbstractProblem,
+        heuristic: Callable[[State], float | None] | None = None,
+        timeout: float | None = None,
+        output_stream: IO[str] | None = None,
+        warm_start_plan: Plan | None = None,
+        **kwargs: Any,
+    ) -> PlanGenerationResult:
+        if kwargs:
+            raise UPUsageError(f"solve() has no parameters {', '.join(kwargs)}")
+        for name, value in (("heuristic", heuristic), ("warm_start_plan", warm_start_plan)):
+            if value is not None:
+                warn(f"{self.name} ignores {name}", stacklevel=3)
+        plan = None
+        with _Work(self._parameters, self._components, output_stream) as work:
+            work.run.deadline.start(timeout)
+            try:
+                plan = self._plan(problem, work)
+            except Exception as error:
+                status, reason = _explain(error)
+                if status == Status.INTERNAL_ERROR:
+                    logger.error("%s", reason, exc_info=error)
+            metrics = work.metrics()
+            if plan is not None:
+                status = Status.SOLVED_SATISFICING
+                message = (
+                    f"a plan with {metrics['nodes']} nodes, after {metrics.get('classical_planner_calls', 0)} classical"
+                    f" plans; {metrics.get('reuse', 0)} branches go on with a part that was made for another one"
+                )
+            else:
+                metrics |= {"stage": work.stage, "reason": reason}
+                message = f"{work.stage} ended after {work.run.deadline.elapsed():.1f} s: {reason}"
+            work.reporter.say(f"{status.name}: {message}")
+        level = LogLevel.ERROR if plan is None else LogLevel.INFO
+        return PlanGenerationResult(status, plan, self.name, metrics, [LogMessage(level, message)])
+
+    def _plan(self, problem: AbstractProblem, work: _Work) -> ContingentPlan:
+        planner, belief = work.prepare(problem)
+        with work.during("planning"):
+            options = self._parameters
+            cpor = _core.CporPlanner(planner, belief, continue_plan=options.continue_plan, reuse=options.reuse)
+            try:
+                cpor.solve()
+            finally:
+                work.counts["nodes"] = len(cpor.graph)
+                work.reporter.record("plan_graph", lambda: dump.plan_graph(work.problem.core, cpor))
+        with work.during("export"):
+            return contingent_plan(cpor.graph, work.problem, work.run.deadline)
+
+
+class ActionSelectionError(UPException):
+    """An online engine could not do what it was asked. It is as it was before the call, which can be repeated."""
+
+    def __init__(self, status: Status, stage: str, reason: str):
+        super().__init__(f"{status.name}: {stage} ended: {reason}")
+        self.status = status
+        self.stage = stage
+        self.reason = reason
+
+
+class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
+    """The planner SDR, with any classical planner, as an action selector.
+
+    `get_action()` returns None once the goal is known to hold. Its answer stays the same until `update()` was told what
+    the action reported: the observed fluent with its value after a sensing action, `{}` after any other one. Both raise
+    an ActionSelectionError if they fail, and `update()` a UPUsageError for a report that does not fit the action.
     """
 
-    def __init__(self, bOnline=False, random_seed: Optional[int] = None, use_cpor_loop: bool = True, **options):
-        up.engines.Engine.__init__(self)
-        mixins.OneshotPlannerMixin.__init__(self)
-        self.bOnline = bOnline
-        self._skip_checks = False
-        self.random_seed = _coerce_random_seed(random_seed)
-        self.use_cpor_loop = use_cpor_loop
+    _work: _Work
+    _given: ActionInstance | None = None
+
+    def _start(self, problem: AbstractProblem, parameters: OnlineParameters, components: Components) -> None:
+        self._timeout = parameters.timeout
+        self._work = _Work(parameters, components)
+        try:
+            with self._call():
+                planner, belief = self._work.prepare(problem)
+                with self._work.during("planning"):
+                    self._session = _core.SdrSession(planner, belief)
+        except BaseException:
+            self.destroy()
+            raise
 
     @property
-    def name(self) -> str:
-        return "CPORPlanning"
+    def metrics(self) -> dict[str, str]:
+        """Counters and timers of all calls so far."""
+        return self._work.metrics()
 
-    @staticmethod
-    def supports_compilation(compilation_kind: CompilationKind) -> bool:
-        return compilation_kind == CompilationKind.GROUNDING
+    def _get_action(self) -> ActionInstance | None:  # type: ignore[override]
+        with self._call(), self._work.during("planning"):
+            action = self._session.next_action()
+        self._given = None if action is None else self._work.problem.actions[action]
+        return self._given
 
-    @staticmethod
-    def supported_kind():
-        return _cpor_supported_kind()
+    def _update(self, observation: Mapping[FNode, FNode]) -> None:
+        if self._given is None:
+            raise UPUsageError("update() reports on the action that get_action() has given, but there is none")
+        value = observed_value(self._given, observation)
+        with self._call(), self._work.during("planning"):
+            self._session.update(value)
+        self._given = None
 
-    @staticmethod
-    def supports(problem_kind):
-        return problem_kind <= CPORImpl.supported_kind()
+    @contextmanager
+    def _call(self) -> Iterator[None]:
+        """Limits the time of a call and says in the words of unified-planning why it failed."""
+        self._work.run.deadline.start(self._timeout)
+        try:
+            yield
+        except Exception as error:
+            status, reason = _explain(error)
+            raise ActionSelectionError(status, self._work.stage, reason) from error
 
-    @staticmethod
-    def get_credits(**kwargs) -> Optional["Credits"]:
-        return CPORCredits
-
-    def _solve(self,
-               problem: AbstractProblem,
-               heuristic: Optional[Callable[["up.model.state.State"], Optional[float]]] = None,
-               timeout: Optional[float] = None,
-               output_stream: Optional[IO[str]] = None,
-               ) -> PlanGenerationResult:
-        assert isinstance(problem, ContingentProblem)
-        return _solve_offline(problem, self.name, self.use_cpor_loop)
-
-    def destroy(self):
-        pass
+    def destroy(self) -> None:
+        self._work.reporter.close()
 
 
-class SDRImpl(Engine, ActionSelectorMixin):
-    """Online SDR planner (UP ``ActionSelector``): ``get_action()`` then ``update(observation)``."""
+class CPORImpl(_OfflinePlanner, Engine):
+    """The offline planner CPOR over the classical planner FF. Its parameters are those of OfflineParameters."""
 
-    def __init__(self, problem: AbstractProblem, random_seed: Optional[int] = None, **options):
-        up.engines.Engine.__init__(self)
-        self._skip_checks = False
-        self.random_seed = _coerce_random_seed(random_seed)
+    name = "CPORPlanning"
+
+    def __init__(self, *, _components: Components = DEFAULT_COMPONENTS, **parameters: Any):
+        Engine.__init__(self)  # type: ignore[no-untyped-call]
+        OneshotPlannerMixin.__init__(self)  # type: ignore[no-untyped-call]
+        self.error_on_failed_checks = False  # solve() has a status for a problem that is not supported
+        self._parameters = OfflineParameters.of(parameters)
+        self._components = _components
+
+
+class SDRImpl(_OnlinePlanner, Engine):
+    """The online planner SDR over the classical planner FF. Its parameters are those of OnlineParameters."""
+
+    name = "SDRPlanning"
+
+    def __init__(
+        self,
+        problem: AbstractProblem,
+        error_on_failed_checks: bool = False,
+        *,
+        _components: Components = DEFAULT_COMPONENTS,
+        **parameters: Any,
+    ):
+        Engine.__init__(self)  # type: ignore[no-untyped-call]
+        self.error_on_failed_checks = error_on_failed_checks
         ActionSelectorMixin.__init__(self, problem)
-        assert isinstance(problem, ContingentProblem)
-
-        from up_cpor.problem_grounder import UpCporConverter
-
-        self._converter = UpCporConverter()
-        self._converter.generate_native_problem(problem)
-        native_api.sdr_session_init()
-
-    @property
-    def name(self) -> str:
-        return "SDRPlanning"
-
-    @staticmethod
-    def supports_compilation(compilation_kind: CompilationKind) -> bool:
-        return compilation_kind == CompilationKind.GROUNDING
-
-    @staticmethod
-    def supported_kind():
-        return _cpor_supported_kind()
-
-    @staticmethod
-    def supports(problem_kind):
-        return problem_kind <= SDRImpl.supported_kind()
-
-    @staticmethod
-    def get_credits(**kwargs) -> Optional["Credits"]:
-        return SDRCredits
-
-    def _get_action(self) -> Optional["up.plans.ActionInstance"]:
-        """The next action, or None when there is nothing left to do (goal reached or failure)."""
-        action_id = native_api.sdr_get_next_action()
-        if action_id < 0:
-            return None
-        return self._converter.action_id_to_up_action[action_id]
-
-    def _update(self, observation: Dict["up.model.FNode", "up.model.FNode"]):
-        """Feed back the observation of the action just executed.
-
-        A classical action yields an empty observation (the engine already
-        applied its effects when it chose the action); a sensing action
-        observes exactly one fluent.
-        """
-        if not observation:
-            return
-        observed_value = next(iter(observation.values()))
-        native_api.sdr_apply_observation(observed_value.is_true())
-
-    def destroy(self):
-        native_api.sdr_session_destroy()
-
-
-class CPORMetaEngineImpl(MetaEngine, mixins.OneshotPlannerMixin):
-    """The CPOR planner under the ``MetaCPORPlanning[<classical planner>]`` name.
-
-    The wrapped classical planner is checked for compatibility, but planning
-    uses the engine's built-in classical planner (FF), so the choice of
-    ``<classical planner>`` does not change the result.
-    """
-
-    def __init__(self, *args, random_seed: Optional[int] = None, **kwargs):
-        self.random_seed = _coerce_random_seed(random_seed)
-        kwargs.pop("random_seed", None)
-        MetaEngine.__init__(self, *args, **kwargs)
-        mixins.OneshotPlannerMixin.__init__(self)
-
-    @property
-    def name(self) -> str:
-        return f"CPORPlanning[{self.engine.name}]"
-
-    @staticmethod
-    def is_compatible_engine(engine: Type[Engine]) -> bool:
-        return engine.is_oneshot_planner() and engine.supports(ProblemKind({"ACTION_BASED"}))  # type: ignore
-
-    @staticmethod
-    def _supported_kind(engine: Type[Engine]) -> ProblemKind:
-        return CPORImpl.supported_kind().union(engine.supported_kind())
-
-    @staticmethod
-    def _supports(problem_kind: ProblemKind, engine: Type[Engine]) -> bool:
-        return problem_kind <= CPORMetaEngineImpl._supported_kind(engine)
-
-    @staticmethod
-    def get_credits(**kwargs) -> Optional["Credits"]:
-        return MetaCPORCredits
-
-    def _solve(self,
-               problem: AbstractProblem,
-               heuristic: Optional[Callable[["up.model.state.State"], Optional[float]]] = None,
-               timeout: Optional[float] = None,
-               output_stream: Optional[IO[str]] = None,
-               ) -> PlanGenerationResult:
-        assert isinstance(problem, ContingentProblem)
-        assert isinstance(self.engine, mixins.OneshotPlannerMixin)
-        if not self._supports(problem.kind, self.engine):
-            return PlanGenerationResult(PlanGenerationResultStatus.UNSUPPORTED_PROBLEM, None, self.name)
-        return _solve_offline(problem, self.name)
-
-    def destroy(self):
-        pass
+        self._start(problem, OnlineParameters.of(parameters), _components)

@@ -51,19 +51,6 @@ def solve(problem, helper=HELPER, seconds=None):
     return FfProcessPlanner(str(helper)).solve(task(*problem), run.deadline)
 
 
-def count_children() -> int:
-    """Zombies and the process that lists them included. That one hangs if a sanitizer is preloaded into it."""
-    ps = subprocess.run(["ps", "-A", "-o", "ppid="], env={}, capture_output=True, text=True, check=True)
-    return ps.stdout.split().count(str(os.getpid()))
-
-
-@pytest.fixture
-def leaves_no_child():
-    before = count_children()
-    yield
-    assert count_children() == before
-
-
 @pytest.fixture
 def script(tmp_path):
     """Makes a helper out of the lines of a shell script. Descriptor 0 is the connection to the caller."""
