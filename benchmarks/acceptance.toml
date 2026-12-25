@@ -149,12 +149,12 @@ measure = "failure_evidence"
 
 [[item]]
 id = "4c"
-title = "A documented verbosity switch shows the online plans, the sensing branches, replans with their reason and reuse of closed nodes; the plan graph and the belief at a node can be dumped"
+title = "A documented verbosity switch shows the online plans, the sensing branches, replans with their reason and reuse of closed nodes; the plan graph and the belief at a node can be dumped; 1 point if only a part of this holds"
 points = 2
 
 [[item]]
 id = "4d"
-title = "Diagnosis: in a build where a closed sensing node takes the observation sets of its second child instead of the union of both, a reviewer who is new to the code finds the cause of an invalid plan within an hour; 1 point if only the module is found"
+title = "Diagnosis: in a build with a planted defect that makes a plan invalid, a reviewer who is new to the code finds the function that causes it and shows the evidence within an hour; 1 point if only the module is found"
 points = 2
 
 # 5. Faithfulness to the papers: 15 points
