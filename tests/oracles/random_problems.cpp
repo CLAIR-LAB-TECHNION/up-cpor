@@ -117,13 +117,15 @@ std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng) {
 
   RandomProblemOptions options;
   options.hidden = hidden;
-  options.disjunctions = 2;
+  options.disjunctions = hidden;
   add_initial_condition(*problem, all_facts(hidden), options, rng);
   problem->initial.known.insert(at(0));
   for (int stage = 1; stage <= stages; ++stage) problem->initial.known.insert(~at(stage));
 
   const auto somewhere = [&] { return rng.coin() ? Formula(true) : Formula(at(static_cast<int>(rng.below(stages)))); };
-  for (int fact = 0; fact < hidden; ++fact) problem->add_sensing_action("sense", somewhere(), fact);
+  for (int fact = 0; fact < hidden; ++fact) {
+    if (rng.below(3) > 0) problem->add_sensing_action("sense", somewhere(), fact);
+  }
   for (int stage = 0; stage < stages; ++stage) {
     for (std::uint64_t way = 0, ways = 2 + rng.below(4); way < ways; ++way) {
       std::vector<Formula> required{at(stage)};

@@ -121,7 +121,7 @@ TEST_CASE("random problems: the plan is valid, and there is one where there are 
 TEST_CASE("random corridors: plans that branch and reuse their parts are valid") {
   Rng rng(17);
   int solved = 0, reused = 0;
-  for (int round = 0; round < 500; ++round) {
+  for (int round = 0; round < 1000; ++round) {
     const auto pr = random_corridor(1 + round % 3, 3 + round % 3, rng);
     const BeliefSpace space = explore_beliefs(*pr);
     for (bool continue_plan : {false, true}) {
