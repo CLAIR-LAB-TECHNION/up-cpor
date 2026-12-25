@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
 (define (domain hz)
  (:requirements :strips :conditional-effects :negative-preconditions :disjunctive-preconditions :contingent)
  (:predicates (z) (x) (y) (p) (q) (g))

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
 (define (domain prov)
  (:requirements :strips :conditional-effects :negative-preconditions :contingent)
  (:predicates (c) (e) (g))
