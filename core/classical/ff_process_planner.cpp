@@ -37,6 +37,7 @@ using Outcome = ClassicalResult::Outcome;
 
 /// The task as a message to the helper.
 std::vector<std::int32_t> encode(const ClassicalTask& task) {
+  if (task.facts < 0) throw ClassicalResult{Outcome::InternalError, {}, "the task has a negative number of facts"};
   constexpr std::size_t kHeaderSize = sizeof(FfTaskHeader) / sizeof(std::int32_t);
   std::vector<std::int32_t> message(kHeaderSize);
   std::vector<bool> listed(static_cast<std::size_t>(task.facts));

@@ -123,9 +123,16 @@ def test_output_of_the_helper_reaches_nobody(script, capfd):
     assert capfd.readouterr() == ("", "")
 
 
-def test_unknown_facts_are_an_error():
-    result = solve((2, [2], [1], []))
-    assert (result.outcome, result.reason) == (Outcome.INTERNAL_ERROR, "the task has no fact 2")
+@pytest.mark.parametrize(
+    "problem, reason",
+    [
+        ((2, [2], [1], []), "the task has no fact 2"),
+        ((-64, [], [], []), "the task has a negative number of facts"),
+    ],
+)
+def test_an_invalid_task_is_an_error(problem, reason):
+    result = solve(problem)
+    assert (result.outcome, result.reason) == (Outcome.INTERNAL_ERROR, reason)
 
 
 @pytest.mark.skipif(
