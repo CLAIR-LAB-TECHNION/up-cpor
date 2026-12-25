@@ -9,4 +9,7 @@ PYBIND11_MODULE(_core, m) {
   bind_belief(m);
   bind_classical(m);
   bind_sdr(m);
+#ifdef UP_CPOR_TEST_COMPONENTS
+  bind_testing(m);
+#endif
 }
