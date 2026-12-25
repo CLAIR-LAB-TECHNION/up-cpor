@@ -31,6 +31,8 @@ class State {
 struct World {
   State initial;
   State current;
+
+  friend bool operator==(const World& a, const World& b) { return a.initial == b.initial && a.current == b.current; }
 };
 
 }  // namespace cpor

@@ -89,7 +89,8 @@ void bind_model(py::module_& m) {
   py::class_<World>(m, "World")
       .def(py::init<State, State>(), py::arg("initial"), py::arg("current"))
       .def_readonly("initial", &World::initial)
-      .def_readonly("current", &World::current);
+      .def_readonly("current", &World::current)
+      .def("__eq__", [](const World& a, const World& b) { return a == b; }, py::is_operator());
 
   py::class_<Formula>(m, "Formula")
       .def(py::init<Literal>(), py::arg("literal"))
@@ -142,6 +143,7 @@ void bind_model(py::module_& m) {
       .def_readonly("fact_names", &Problem::fact_names)
       .def_readonly("actions", &Problem::actions)
       .def_readonly("goal", &Problem::goal)
+      .def_property_readonly("known", [](const Problem& p) { return p.initial.known; })
       .def_property_readonly("constraints", [](const Problem& p) { return p.initial.constraints; })
       .def_property_readonly("oneofs", [](const Problem& p) { return p.initial.oneofs; });
 }
