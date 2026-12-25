@@ -6,8 +6,10 @@ import sys
 from typing import Any
 
 import pytest
+from unified_planning.engines import PlanGenerationResult, PlanGenerationResultStatus
 
 from harness import driver
+from harness.adapters import CSharpAdapter
 
 PLANNER = '''
 import os
@@ -182,3 +184,8 @@ def test_failures(results: dict[str, dict[str, Any]]) -> None:
 def test_earlier_planners(results: dict[str, dict[str, Any]]) -> None:
     assert (results["baseline"]["status"], results["baseline"]["verdict"]) == ("SOLVED_SATISFICING", "valid")
     assert (results["csharp"]["status"], results["csharp"]["set_by"]) == ("UNSUPPORTED_PROBLEM", "planner")
+
+
+def test_original_planner_may_call_a_supported_problem_unsolvable() -> None:
+    answer = PlanGenerationResult(PlanGenerationResultStatus.UNSOLVABLE_PROVEN, None, "planner")
+    assert CSharpAdapter(None, None).status(answer, declared_supported=True) == "UNSOLVABLE_PROVEN"
