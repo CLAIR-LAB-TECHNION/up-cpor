@@ -16,6 +16,8 @@
 #   initial_worlds   the number of possible initial states
 #   expected         the acceptable statuses of the planner
 #   parses           false if unified-planning cannot read the files
+#   small            true if it has at most 256 initial worlds and the planner needs less than 10 s: the end-to-end
+#                    tests run these unless they are told to run all
 
 [domains.blocks]
 dead_ends = false
@@ -177,6 +179,7 @@ problem = "problems/blocks2/problem.pddl"
 family = "blocks"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -187,6 +190,7 @@ problem = "problems/blocks3/problem.pddl"
 family = "blocks"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -197,6 +201,7 @@ problem = "problems/blocks7/problem.pddl"
 family = "blocks-onto-itself"
 solvable = true
 initial_worlds = 8
+small = true
 expected = ["SOLVED_SATISFICING", "UNSOLVABLE_INCOMPLETELY"]
 
 [[problem]]
@@ -207,6 +212,7 @@ problem = "problems/colorballs2-2/problem.pddl"
 family = "colorballs"
 solvable = true
 initial_worlds = 256
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -217,6 +223,7 @@ problem = "problems/doors5/problem.pddl"
 family = "doors"
 solvable = true
 initial_worlds = 25
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -277,6 +284,7 @@ problem = "problems/localize5/problem.pddl"
 family = "localize"
 solvable = true
 initial_worlds = 19
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -287,6 +295,7 @@ problem = "problems/medpks010/problem.pddl"
 family = "medical-stains"
 solvable = true
 initial_worlds = 11
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -297,6 +306,7 @@ problem = "problems/unix1/problem.pddl"
 family = "unix"
 solvable = true
 initial_worlds = 4
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -307,6 +317,7 @@ problem = "problems/unsolvable-doors5-blocked/problem.pddl"
 family = "doors-blocked"
 solvable = false
 initial_worlds = 25
+small = true
 expected = ["UNSOLVABLE_INCOMPLETELY"]
 
 [[problem]]
@@ -317,6 +328,7 @@ problem = "problems/unsolvable-doors5-goal/problem.pddl"
 family = "doors-impossible-goal"
 solvable = false
 initial_worlds = 25
+small = true
 expected = ["UNSOLVABLE_INCOMPLETELY"]
 
 [[problem]]
@@ -327,6 +339,7 @@ problem = "problems/viplan-cleaning-out-drawers/problem.pddl"
 family = "viplan"
 solvable = true
 initial_worlds = 16
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -347,6 +360,7 @@ problem = "problems/viplan-putting-away-toys/problem.pddl"
 family = "viplan"
 solvable = true
 initial_worlds = 64
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -357,6 +371,7 @@ problem = "problems/viplan-sorting-books/problem.pddl"
 family = "viplan"
 solvable = true
 initial_worlds = 8
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -367,6 +382,7 @@ problem = "problems/wumpus05/problem.pddl"
 family = "wumpus"
 solvable = true
 initial_worlds = 216
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -387,6 +403,7 @@ problem = "extra/bomb/problem.pddl"
 family = "bomb"
 solvable = true
 initial_worlds = 4
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -397,6 +414,7 @@ problem = "extra/bomb8/problem.pddl"
 family = "bomb"
 solvable = true
 initial_worlds = 8
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -407,6 +425,7 @@ problem = "extra/elog/problem.pddl"
 family = "elog"
 solvable = true
 initial_worlds = 9
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -417,6 +436,7 @@ problem = "extra/elog3/problem.pddl"
 family = "elog"
 solvable = true
 initial_worlds = 36
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -427,6 +447,7 @@ problem = "extra/grid/problem.pddl"
 family = "grid"
 solvable = true
 initial_worlds = 5
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -437,6 +458,7 @@ problem = "extra/keys/problem.pddl"
 family = "keys"
 solvable = true
 initial_worlds = 6
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -447,6 +469,7 @@ problem = "extra/lights/problem.pddl"
 family = "lights"
 solvable = true
 initial_worlds = 6
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -457,6 +480,7 @@ problem = "extra/medpks/problem.pddl"
 family = "medpks"
 solvable = true
 initial_worlds = 3
+small = true
 expected = ["SOLVED_SATISFICING", "UNSOLVABLE_INCOMPLETELY"]
 
 [[problem]]
@@ -467,6 +491,7 @@ problem = "extra/medpks6/problem.pddl"
 family = "medpks"
 solvable = true
 initial_worlds = 6
+small = true
 expected = ["SOLVED_SATISFICING", "UNSOLVABLE_INCOMPLETELY"]
 
 [[problem]]
@@ -477,6 +502,7 @@ problem = "extra/rocks/problem.pddl"
 family = "rocks"
 solvable = true
 initial_worlds = 7
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -487,6 +513,7 @@ problem = "extra/rocks6/problem.pddl"
 family = "rocks"
 solvable = true
 initial_worlds = 9
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -497,6 +524,7 @@ problem = "extra/scan/problem.pddl"
 family = "scan"
 solvable = true
 initial_worlds = 3
+small = true
 expected = ["UNSUPPORTED_PROBLEM"]
 
 [[problem]]
@@ -507,6 +535,7 @@ problem = "extra/unix9/problem.pddl"
 family = "unix"
 solvable = true
 initial_worlds = 9
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -517,6 +546,7 @@ problem = "conformant/bomb-in-toilet4/problem.pddl"
 family = "bomb-in-toilet"
 solvable = true
 initial_worlds = 4
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -527,6 +557,7 @@ problem = "conformant/bomb-in-toilet32/problem.pddl"
 family = "bomb-in-toilet"
 solvable = true
 initial_worlds = 32
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -537,6 +568,7 @@ problem = "conformant/safe40/problem.pddl"
 family = "safe"
 solvable = true
 initial_worlds = 40
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -547,6 +579,7 @@ problem = "conformant/ring3/problem.pddl"
 family = "ring"
 solvable = true
 initial_worlds = 24
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -567,6 +600,7 @@ problem = "conformant/cube3/problem.pddl"
 family = "cube"
 solvable = true
 initial_worlds = 27
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -587,6 +621,7 @@ problem = "conformant/dispose3/problem.pddl"
 family = "dispose"
 solvable = true
 initial_worlds = 9
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -607,6 +642,7 @@ problem = "conformant/uts10/problem.pddl"
 family = "uts"
 solvable = true
 initial_worlds = 10
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -617,6 +653,7 @@ problem = "conformant/viplan-cleaning-out-drawers-conformant/problem.pddl"
 family = "viplan"
 solvable = true
 initial_worlds = 17
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -637,6 +674,7 @@ problem = "conformant/viplan-putting-away-toys-conformant/problem.pddl"
 family = "viplan"
 solvable = true
 initial_worlds = 64
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -647,6 +685,7 @@ problem = "conformant/viplan-sorting-books-conformant/problem.pddl"
 family = "viplan"
 solvable = true
 initial_worlds = 8
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -657,6 +696,7 @@ problem = "probes/p01_base/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -667,6 +707,7 @@ problem = "probes/p02_untyped/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -677,6 +718,7 @@ problem = "probes/p03_hier_types/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -687,6 +729,7 @@ problem = "probes/p04_deep_types/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -697,6 +740,7 @@ problem = "probes/p05_constants/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -707,6 +751,7 @@ problem = "probes/p06_neg_pre_known/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -717,6 +762,7 @@ problem = "probes/p07_neg_pre_hidden/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -727,6 +773,7 @@ problem = "probes/p08_disj_pre/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -737,6 +784,7 @@ problem = "probes/p09_equality_neg/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -747,6 +795,7 @@ problem = "probes/p10_equality_pos/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -757,6 +806,7 @@ problem = "probes/p11_forall_pre/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -767,6 +817,7 @@ problem = "probes/p12_exists_pre/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -777,6 +828,7 @@ problem = "probes/p13_imply_pre/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -787,6 +839,7 @@ problem = "probes/p14_nested_quant_pre/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -797,6 +850,7 @@ problem = "probes/p15_cond_eff_conformant/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -807,6 +861,7 @@ problem = "probes/p16_cond_eff_sensing/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -817,6 +872,7 @@ problem = "probes/p17_cond_eff_neg_cond/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -827,6 +883,7 @@ problem = "probes/p18_cond_eff_disj_cond/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -837,6 +894,7 @@ problem = "probes/p19_forall_eff/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -847,6 +905,7 @@ problem = "probes/p20_forall_when_eff/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -857,6 +916,7 @@ problem = "probes/p21_forall_eq_eff/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -867,6 +927,7 @@ problem = "probes/p22_add_del_same/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -877,6 +938,7 @@ problem = "probes/p23_neg_goal/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -887,6 +949,7 @@ problem = "probes/p24_disj_goal/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -897,6 +960,7 @@ problem = "probes/p25_forall_goal/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -907,6 +971,7 @@ problem = "probes/p26_exists_goal/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -917,6 +982,7 @@ problem = "probes/p27_goal_true_init/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -927,6 +993,7 @@ problem = "probes/p28_or_init/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 3
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -937,6 +1004,7 @@ problem = "probes/p29_unknown_only/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -947,6 +1015,7 @@ problem = "probes/p30_two_hidden_vars/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 4
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -957,6 +1026,7 @@ problem = "probes/p31_three_way_oneof/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 4
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -978,6 +1048,7 @@ problem = "probes/p33_name_collision/problem.pddl"
 family = "one-way-path"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -988,6 +1059,7 @@ problem = "probes/p34_name_case/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -998,6 +1070,7 @@ problem = "probes/p35_unsolvable/problem.pddl"
 family = "treasure-unreachable"
 solvable = false
 initial_worlds = 2
+small = true
 expected = ["UNSOLVABLE_INCOMPLETELY"]
 
 [[problem]]
@@ -1008,6 +1081,7 @@ problem = "probes/p36_numeric/problem.pddl"
 family = "treasure-fuel"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["UNSUPPORTED_PROBLEM"]
 
 [[problem]]
@@ -1018,6 +1092,7 @@ problem = "probes/p37_action_costs/problem.pddl"
 family = "treasure"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["UNSUPPORTED_PROBLEM"]
 
 [[problem]]
@@ -1028,6 +1103,7 @@ problem = "reliability/rel-s-medical/problem.pddl"
 family = "medical-test"
 solvable = true
 initial_worlds = 4
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -1038,6 +1114,7 @@ problem = "reliability/rel-s-sense-bomb/problem.pddl"
 family = "bomb-inspected"
 solvable = true
 initial_worlds = 6
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -1078,6 +1155,7 @@ problem = "reliability/rel-u-medical-nocure/problem.pddl"
 family = "medical-incurable"
 solvable = false
 initial_worlds = 4
+small = true
 expected = ["UNSOLVABLE_INCOMPLETELY"]
 
 [[problem]]
@@ -1088,6 +1166,7 @@ problem = "reliability/rel-u-nosense-bomb/problem.pddl"
 family = "bomb-hidden"
 solvable = false
 initial_worlds = 6
+small = true
 expected = ["UNSOLVABLE_INCOMPLETELY"]
 
 [[problem]]
@@ -1098,6 +1177,7 @@ problem = "reliability/rel-u-useless-sensor/problem.pddl"
 family = "bomb-hidden"
 solvable = false
 initial_worlds = 6
+small = true
 expected = ["UNSOLVABLE_INCOMPLETELY"]
 
 [[problem]]
@@ -1108,6 +1188,7 @@ problem = "regressions/add_beats_delete/problem.pddl"
 family = "observable"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -1118,6 +1199,7 @@ problem = "regressions/compound_observation/problem.pddl"
 family = "observable"
 solvable = true
 initial_worlds = 4
+small = true
 expected = ["UNSUPPORTED_PROBLEM"]
 
 [[problem]]
@@ -1128,6 +1210,7 @@ problem = "regressions/disjunctive_effect_condition/problem.pddl"
 family = "single-action"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -1138,6 +1221,7 @@ problem = "regressions/history_dependent_reuse/problem.pddl"
 family = "history"
 solvable = true
 initial_worlds = 8
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -1148,6 +1232,7 @@ problem = "regressions/member_only_negated/problem.pddl"
 family = "observable"
 solvable = true
 initial_worlds = 3
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -1158,6 +1243,7 @@ problem = "regressions/observed_negation/problem.pddl"
 family = "observable"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -1168,6 +1254,7 @@ problem = "regressions/oneof_member_with_value/problem.pddl"
 family = "observable"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -1178,6 +1265,7 @@ problem = "regressions/oneof_negated_member/problem.pddl"
 family = "observable"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["SOLVED_SATISFICING"]
 
 [[problem]]
@@ -1188,6 +1276,7 @@ problem = "regressions/several_observed_fluents/problem.pddl"
 family = "observable"
 solvable = true
 initial_worlds = 2
+small = true
 expected = ["UNSUPPORTED_PROBLEM"]
 
 [[problem]]
@@ -1198,4 +1287,5 @@ problem = "regressions/unchanged_effect_is_no_evidence/problem.pddl"
 family = "no-evidence"
 solvable = false
 initial_worlds = 2
+small = true
 expected = ["UNSOLVABLE_INCOMPLETELY"]

@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The benchmark problems through unified-planning, offline and online, against what the manifest expects."""
+
+import subprocess
+import sys
+from typing import Any
+
+import pytest
+from unified_planning.engines import PlanGenerationResultStatus as Status
+from unified_planning.model.contingent import SimulatedExecutionEnvironment
+
+from end_to_end.executions import execute, initial_worlds, load
+from harness.manifest import load_manifest
+from harness.validator import validate
+from up_cpor.engine import ActionSelectionError, CPORImpl, SDRImpl
+from up_cpor.simulator import SDRSimulator
+
+pytestmark = pytest.mark.filterwarnings("ignore:We cannot establish")
+MANIFEST = load_manifest()
+
+
+def test_offline(problem_name, components):
+    problem = load(problem_name)
+    result: Any = CPORImpl(_components=components).solve(problem)
+    assert result.status.name in MANIFEST[problem_name].expected, result.log_messages
+    if result.plan is not None:
+        verdict = validate(problem, result.plan)
+        assert verdict.result == "valid", verdict
+        assert str(result.plan).startswith("ContingentPlan")
+
+
+def test_online(problem_name, components):
+    """In every initial world, or in five of them if there are many: only applicable actions, and the goal is reached,
+    except where there are dead ends; there the planner may also stop and say so."""
+    entry = MANIFEST[problem_name]
+    problem = load(problem_name)
+    if entry.expected == ("UNSUPPORTED_PROBLEM",):
+        with pytest.raises(ActionSelectionError) as error:
+            SDRImpl(problem)
+        assert error.value.status == Status.UNSUPPORTED_PROBLEM
+        return
+    if entry.small:
+        environments = (SDRSimulator(problem, world=world) for world in initial_worlds(problem))
+    else:
+        environments = (SDRSimulator(problem, seed) for seed in range(5))
+    for environment in environments:
+        with SDRImpl(problem, _components=components) as planner:
+            try:
+                execute(planner, environment)
+            except ActionSelectionError as error:
+                assert error.status == Status.UNSOLVABLE_INCOMPLETELY, error
+                assert not entry.guaranteed, error
+
+
+@pytest.mark.parametrize(
+    "name", ["unix1", "blocks2", "doors5", "colorballs2-2", "localize5", "wumpus05", "elog", "keys", "rocks"]
+)
+def test_online_in_the_environment_of_unified_planning(name):
+    problem = load(name)
+    for _ in range(3):
+        execute(SDRImpl(problem), SimulatedExecutionEnvironment(problem))
+
+
+def test_a_plan_starts_with_an_observation_where_nothing_else_is_possible():
+    """In blocks3 no move is known to be possible at the start."""
+    result: Any = CPORImpl().solve(load("blocks3"))
+    root = result.plan.root_node
+    assert root.action_instance.action.name.startswith("sense")
+    assert len(root.children) == 2
+
+
+def test_a_time_limit_below_the_time_for_grounding():
+    result = CPORImpl().solve(load("blocks7"), timeout=0.001)
+    assert (result.status, result.plan) == (Status.TIMEOUT, None)
+
+
+def test_earlier_solves_in_the_same_process_do_not_change_a_plan():
+    script = "from end_to_end.executions import *; from up_cpor.engine import *; "
+    script += "print(CPORImpl().solve(load('doors5')).plan)"
+    command = [sys.executable, "-c", f"import sys; sys.path[:] = {sys.path!r}; {script}"]
+    alone = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    for name in ("blocks2", "blocks3", "blocks7", "colorballs2-2", "doors5"):
+        plan = CPORImpl().solve(load(name)).plan
+    assert f"{plan}\n" == alone

@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The simulated environment on benchmark problems whose initial state is given."""
+
+import pytest
+from unified_planning.plans import ActionInstance
+
+from end_to_end.executions import load
+from up_cpor.grounding import ground
+from up_cpor.simulator import SDRSimulator
+
+EXECUTIONS = [
+    (
+        "localize5",
+        ["at(p1-5)"],
+        "checking; sense-up F; sense-down T; sense-left F; sense-right T; move-right; checking",
+    ),
+    *[
+        (
+            "wumpus05",
+            [f"wumpus-at({wumpus})"],
+            "smell_wumpus p1-1 F; feel-breeze p1-1 F; move p1-1 p1-2; feel-breeze p1-2 F; move p1-2 p2-2;"
+            "smell_wumpus p2-2 T",
+        )
+        for wumpus in ("p2-3", "p3-2")
+    ],
+    ("unix1", ["file-in-dir(my-file, sub11)"], "cd-down root sub1; cd-down sub1 sub11; ls sub11 my-file T"),
+    ("blocks2", ["on(b2, b1)"], "senseclear b1 F; senseon b2 b1 T; senseontable b2 F"),
+    ("blocks3", ["on(b2, b3)"], "senseclear b3 F; senseclear b2 T; senseon b3 b2 F"),
+    ("blocks7", ["on(b7, b4)", "on(b6, b1)", "on(b2, b5)"], "senseon b7 b4 T; senseon b6 b1 T; senseclear b5 F"),
+    (
+        "colorballs2-2",
+        ["obj-at(o1, p1-1)", "obj-at(o2, p2-2)"],
+        "observe-ball p1-1 o1 T; move p1-1 p1-2; observe-ball p1-2 o2 F",
+    ),
+    ("doors5", ["opened(p2-5)"], "sense-door p1-3 p1-2 T; sense-door p1-3 p2-3 F"),
+    ("doors15", ["opened(p2-14)"], "sense-door p1-8 p1-7 T; sense-door p1-8 p2-8 F"),
+]
+
+
+@pytest.mark.parametrize(("name", "holding", "script"), EXECUTIONS)
+def test_executions(name, holding, script):
+    """An action is given with its arguments and, if it observes something, with the value."""
+    problem = load(name)
+    fluents = {str(fluent): fluent for fluent in ground(problem).fluents}
+    simulator = SDRSimulator(problem, world={fluents[fluent]: True for fluent in holding})
+    assert simulator.is_goal_reached() is False
+    for step in script.split(";"):
+        action, *words = step.split()
+        value = words.pop() if words and words[-1] in ("T", "F") else None
+        instance = ActionInstance(problem.action(action), [problem.object(word) for word in words])
+        observed = [str(value) for value in simulator.apply(instance).values()]
+        assert observed == ([] if value is None else [{"T": "true", "F": "false"}[value]])
+
+
+def test_a_goal_that_holds_initially():
+    problem = load("localize5")
+    at = {str(fluent): fluent for fluent in ground(problem).fluents}["at(p5-5)"]
+    assert SDRSimulator(problem, world={at: True}).is_goal_reached() is True

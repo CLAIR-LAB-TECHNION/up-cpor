@@ -28,6 +28,7 @@ class Problem:
     dead_ends: bool
     expected: tuple[str, ...]
     parses: bool
+    small: bool = False
 
     @property
     def guaranteed(self) -> bool:
@@ -54,6 +55,7 @@ def load_manifest(benchmarks: Path = BENCHMARKS) -> dict[str, Problem]:
             dead_ends=data["domains"][entry["family"]]["dead_ends"],
             expected=tuple(entry["expected"]),
             parses=entry.get("parses", True),
+            small=entry.get("small", False),
         )
     return problems
 
