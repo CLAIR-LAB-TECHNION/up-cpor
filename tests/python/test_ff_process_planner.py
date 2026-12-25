@@ -3,6 +3,7 @@
 
 import json
 import os
+import resource
 import select
 import signal
 import socket
@@ -20,6 +21,10 @@ from up_cpor._core import ClassicalResult, ClassicalTask, FfProcessPlanner
 
 Outcome = ClassicalResult.Outcome
 HELPER = Path(_core.__file__).with_name("up-cpor-ff")
+LIMITS_MEMORY = pytest.mark.skipif(
+    sys.platform == "darwin" or "libasan" in os.environ.get("LD_PRELOAD", ""),
+    reason="macOS does not limit the address space, and the address sanitizer needs more than the limit",
+)
 
 
 def task(facts: int, initial: list[int], goal: list[int], operators) -> ClassicalTask:
@@ -113,6 +118,7 @@ def test_output_of_the_helper_reaches_nobody(script, capfd):
     "problem, reason",
     [
         ((2, [2], [1], []), "the task has no fact 2"),
+        ((2, [0], [-1], []), "the task has no fact -1"),
         ((-64, [], [], []), "the task has a negative number of facts"),
     ],
 )
@@ -121,10 +127,7 @@ def test_an_invalid_task_is_an_error(problem, reason):
     assert (result.outcome, result.reason) == (Outcome.INTERNAL_ERROR, reason)
 
 
-@pytest.mark.skipif(
-    sys.platform == "darwin" or "libasan" in os.environ.get("LD_PRELOAD", ""),
-    reason="macOS does not limit the address space, and the address sanitizer needs more than the limit",
-)
+@LIMITS_MEMORY
 def test_a_search_that_runs_out_of_memory(script):
     result = solve(endless(facts=100_000), script(f"ulimit -v 50000; exec '{HELPER}'"))
     assert (result.outcome, result.reason) == (Outcome.OUT_OF_MEMORY, "the FF helper ran out of memory")
@@ -191,6 +194,30 @@ def test_a_caller_without_standard_input():
         os.close(stdin)
 
 
+def first_free_descriptor() -> int:
+    descriptor = os.dup(0)
+    os.close(descriptor)
+    return descriptor
+
+
+@pytest.mark.parametrize(
+    "limited, limit, outcome, reason",
+    [
+        (resource.RLIMIT_NOFILE, first_free_descriptor, Outcome.INTERNAL_ERROR, "Too many open files"),
+        pytest.param(resource.RLIMIT_AS, int, Outcome.OUT_OF_MEMORY, "Cannot allocate memory", marks=LIMITS_MEMORY),
+    ],
+)
+def test_a_caller_at_its_limits(limited, limit, outcome, reason):
+    limits = resource.getrlimit(limited)
+    resource.setrlimit(limited, (limit(), limits[1]))
+    try:
+        result = solve(ONE_STEP)
+    finally:
+        resource.setrlimit(limited, limits)
+    assert result.outcome == outcome
+    assert reason in result.reason
+
+
 def test_a_caller_that_ignores_its_children(script):
     previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
     try:
@@ -242,6 +269,7 @@ def start_helper(connection: socket.socket) -> subprocess.Popen:
     [
         pytest.param(message(ONE_STEP)[:-1], 10, id="the task is not complete"),
         pytest.param(struct.pack("=qq3i", 3, 0, 1, 5, 0), 11, id="a list is longer than the task"),
+        pytest.param(struct.pack("=qq3i", 3, 0, 1, -1, 0), 11, id="a list has a negative length"),
         pytest.param(struct.pack("=qq3i", 3, 0, 1, 0, 0), 11, id="the number of operators is missing"),
         pytest.param(message(endless()), 12, id="the caller leaves during the search"),
         pytest.param(message(ONE_STEP), 13, id="nobody reads the answer"),

@@ -35,6 +35,7 @@ def test_problem_round_trip():
     assert pr.postfix(pr.goal) == [P.code, (~Q).code, AND2]
     assert [pr.postfix(f) for f in pr.constraints] == [[P.code, Q.code, OR2]]
     assert pr.oneofs == [[Q, ~P]]
+    assert repr(pr.oneofs) == "[[Literal(1, True), Literal(0, False)]]"
     assert (pr.is_hidden(0), pr.is_hidden(1)) == (False, True)
     assert pr.progress(0, State([True, True])) == State([False, True])
     assert pr.holds(pr.goal, State([True, False]))

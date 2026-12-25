@@ -207,32 +207,41 @@ TEST_CASE("both outcomes of a sensing action count if they lead to the same node
 }
 
 TEST_CASE("only the smallest observation sets are kept, and observations about other things stay out") {
-  // a implies p; b has nothing to do with them.
-  const Literal a(0, true), b(1, true), p(2, true);
-  Fixture x({"a", "b", "p"});
-  x.problem->initial.constraints = {x.problem->formulas.disjunction({~a, p})};
-  x.problem->goal = p;
-  const int sense_a = x.sense(a), sense_b = x.sense(b), sense_p = x.sense(p), make = x.act(always, {p});
-  ClosedNodes closed(*x.problem);
-  const Situation s0 = x.situation();
-  // b, then in one branch a and in the other branch p and, uselessly, a.
-  const int root = x.node(closed, -1, sense_b, s0);
-  const int by_a = x.node(closed, root, sense_a, s0.after(~b));
-  const int not_a = x.node(closed, by_a, make, s0.after(~b).after(~a));
-  const int by_p = x.node(closed, root, sense_p, s0.after(b));
-  const int not_p = x.node(closed, by_p, make, s0.after(b).after(~p));
-  x.graph.nodes[root].next = {by_a, by_p};
-  x.graph.nodes[by_a].next = {not_a, kGoal};
-  x.graph.nodes[by_p].next = {not_p, kGoal};
-  for (int n : {not_a, not_p}) {
-    x.graph.nodes[n].next[0] = kGoal;
-    closed.successor_closed(x.graph, n);
+  // a implies p. A constraint also has c in it, which proves nothing; b has nothing to do with the others.
+  const Literal a(0, true), b(1, true), c(2, true), p(3, true);
+  // The plan senses b. After `direct` it senses a, and otherwise first c and then a.
+  for (Literal direct : {b, ~b}) {
+    Fixture x({"a", "b", "c", "p"});
+    x.problem->initial.constraints = {x.problem->formulas.disjunction({~a, p}),
+                                      x.problem->formulas.disjunction({~a, c, p})};
+    x.problem->goal = p;
+    const int sense_a = x.sense(a), sense_b = x.sense(b), sense_c = x.sense(c), make = x.act(always, {p});
+    ClosedNodes closed(*x.problem);
+    std::vector<int> last;
+    const auto by_a = [&](int parent, const Situation& at) {
+      const int look = x.node(closed, parent, sense_a, at);
+      last.push_back(x.node(closed, look, make, at.after(~a)));
+      x.graph.nodes[look].next = {last.back(), kGoal};
+      return look;
+    };
+    const Situation s0 = x.situation(), other = s0.after(~direct);
+    const int root = x.node(closed, -1, sense_b, s0);
+    x.graph.nodes[root].next[direct.value()] = by_a(root, s0.after(direct));
+    const int by_c = x.node(closed, root, sense_c, other);
+    x.graph.nodes[root].next[!direct.value()] = by_c;
+    const int without_c = by_a(by_c, other.after(~c)), with_c = by_a(by_c, other.after(c));
+    x.graph.nodes[by_c].next = {without_c, with_c};
+    for (int n : last) {
+      x.graph.nodes[n].next[0] = kGoal;
+      closed.successor_closed(x.graph, n);
+    }
+    CHECK(closed.requirements(by_c)->observations.at(p) == Sets{{a, ~c}, {a, c}});
+    const auto& needs = *closed.requirements(root);
+    CHECK(needs.known.literals().empty());
+    CHECK(needs.hidden == std::vector<int>{0, 1, 2, 3});
+    CHECK(needs.observations.at(p) == Sets{{a}});
+    CHECK(closed.find(s0.after(b)) == last.front());  // its plan needs nothing
   }
-  const auto& needs = *closed.requirements(root);
-  CHECK(needs.known.literals().empty());
-  CHECK(needs.hidden == std::vector<int>{0, 1, 2});
-  CHECK(needs.observations.at(p) == Sets{{a}});
-  CHECK(closed.find(s0.after(b)) == not_a);  // its plan needs nothing
 }
 
 TEST_CASE("a hidden fact that an action has set is no longer hidden") {

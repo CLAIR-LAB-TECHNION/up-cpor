@@ -103,6 +103,9 @@ def test_a_plan_graph():
     proofs = {proof["of"]: proof["from"] for proof in needs["proofs"]}
     assert proofs == {"p": [["not q"]], "not p": [["q"]]}
     assert dump.requirements(core, planner.requirements(finish["node"]))["known"] == ["p"]
+    without_reuse = _core.CporPlanner(online, _core.RegressionBelief(core, run), reuse=False)
+    without_reuse.solve()
+    assert without_reuse.requirements(0) is None
     run.deadline.start(0)
     for call in (lambda: dump.plan_graph(core, planner.graph, run.deadline), lambda: dump.problem(core, run.deadline)):
         with pytest.raises(_core.Interrupted):

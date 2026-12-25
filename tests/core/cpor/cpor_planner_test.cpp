@@ -87,7 +87,22 @@ TEST_CASE("a plan restores what an observation has used up before the next one")
   }
 }
 
-TEST_CASE("a sensing action branches, and one whose outcome is known does not appear") {
+TEST_CASE("a sensing action whose outcome is known is left out") {
+  auto pr = std::make_shared<Problem>(std::vector<std::string>{"open", "through"});
+  pr->initial.known.insert(Literal(1, false));
+  pr->goal = Literal(1, true);
+  pr->add_sensing_action("try", always, 0);
+  pr->add_action("jump", always, {{always, Literal(1, true)}});
+  using Outcome = ClassicalResult::Outcome;
+  const Setup setup(pr, 0, 2,
+                    std::make_shared<ScriptedPlanner>(
+                        std::vector<ClassicalResult>{{Outcome::Plan, {0, 0, 1}, ""}, {Outcome::Plan, {0, 1}, ""}}));
+  const PlanGraph graph = solve(setup, {true, false});
+  CHECK(first_flaw(*pr, graph) == "");
+  CHECK(graph.nodes.size() == 3);  // "try" once, and "jump" after each of its outcomes
+}
+
+TEST_CASE("a sensing action branches") {
   for (bool continue_plan : {false, true}) {
     for (std::uint64_t seed = 0; seed < 10; ++seed) {
       const Setup setup(doors(), seed);

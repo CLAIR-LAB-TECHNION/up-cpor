@@ -51,6 +51,8 @@ TEST_CASE("a witness is a new possible world in which the formula fails") {
   CHECK_FALSE(s.add_witness(~done));
   CHECK(s.witnesses.size() == 1);
   CHECK_THROWS_AS(s.add_witness(p), std::logic_error);  // the same world again
+  s.sample.swap(s.witnesses);
+  CHECK_THROWS_AS(s.add_witness(p), std::logic_error);
 }
 
 TEST_CASE("an action takes sample and witnesses along") {
@@ -89,7 +91,8 @@ TEST_CASE("knowing a formula, a value, and a formula under assumptions") {
   const Situation after = s.after(*pr, 0).after(~q);
   CHECK(after.belief->world({p})->initial[0] == false);
   Situation with_sample = s.after(*pr, 0);
-  with_sample.sample = {world(with_sample, p, q)};
+  with_sample.sample = {world(with_sample, p, q), world(with_sample, ~p, ~q)};
   CHECK(with_sample.knows(*pr, ~p, {q}));
+  CHECK(with_sample.knows(*pr, q, {q}));  // also if q is false in one of the worlds
   CHECK_FALSE(with_sample.knows(*pr, ~q, {q}));
 }

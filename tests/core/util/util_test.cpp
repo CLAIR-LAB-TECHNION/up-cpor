@@ -42,6 +42,13 @@ TEST_CASE("bounded numbers and shuffling") {
   std::vector<int> seen(3);
   for (int i = 0; i < 300; ++i) ++seen.at(rng.below(3));
   CHECK(*std::min_element(seen.begin(), seen.end()) > 60);
+  // 2^64 is no multiple of this bound: the lowest third would come up as often as the rest together if that did not
+  // matter.
+  constexpr std::uint64_t kThird = std::uint64_t{1} << 62;
+  int low = 0;
+  for (int i = 0; i < 3000; ++i) low += rng.below(3 * kThird) < kThird ? 1 : 0;
+  CHECK(low > 900);
+  CHECK(low < 1100);
   std::vector<int> items{1, 2, 3, 4, 5};
   rng.shuffle(items);
   std::sort(items.begin(), items.end());
