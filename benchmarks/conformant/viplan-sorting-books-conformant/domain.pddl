@@ -1,5 +1,5 @@
 (define (domain igibson)
-    (:requirements :strips :typing :negative-preconditions :conditional-effects :equality)
+    (:requirements :strips :typing :negative-preconditions :conditional-effects :equality :contingent)
 
     (:types
         container movable - object

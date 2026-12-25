@@ -10,6 +10,16 @@
     )
 
     (:init
+        (unknown (inside document_2 cabinet_1))
+        (unknown (inside folder_1 cabinet_1))
+        (unknown (inside folder_2 cabinet_1))
+        (unknown (open cabinet_1))
+        (unknown (reachable cabinet_1))
+        (unknown (reachable document_1))
+        (unknown (reachable document_2))
+        (unknown (reachable document_3))
+        (unknown (reachable marker_1))
+        (unknown (reachable table_1))
     )
 
     (:goal
