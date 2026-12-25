@@ -36,5 +36,29 @@ version = { attr = "up_cpor.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = ["tests", "benchmarks"]
 addopts = ["--import-mode=importlib"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["benchmarks"]
+include = ["benchmarks/**/*.py", "tests/core/**/*.py", "tests/python/**/*.py", "tests/end_to_end/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]
+
+[tool.mypy]
+strict = true
+files = ["benchmarks", "tests/python"]
+mypy_path = "benchmarks:tests"
+python_version = "3.11"
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = "unified_planning.*"
+implicit_reexport = true
+
+[[tool.mypy.overrides]]
+module = "z3.*"
+ignore_missing_imports = true
