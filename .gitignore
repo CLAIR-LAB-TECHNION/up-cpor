@@ -1,6 +1,7 @@
 ﻿# Repo-specific
 /cpp/build/
 /libcpor_core.so
+/src/up_cpor/up-cpor-ff
 
 # Repo-specific: keep only the required CPORLib obj DLL tracked.
 /CPORLib/bin/**

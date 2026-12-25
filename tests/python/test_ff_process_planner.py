@@ -1,0 +1,283 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""FfProcessPlanner and its helper program: every way in which a call can end. Whether FF's answers are right is tested in
+C++."""
+
+import json
+import os
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from up_cpor import _core
+from up_cpor._core import ClassicalResult, ClassicalTask, FfProcessPlanner
+
+Outcome = ClassicalResult.Outcome
+HELPER = Path(_core.__file__).with_name("up-cpor-ff")
+
+
+def task(facts: int, initial: list[int], goal: list[int], operators) -> ClassicalTask:
+    """Operators are given as the facts that they need, add and delete."""
+    return ClassicalTask(
+        facts,
+        initial,
+        goal,
+        [ClassicalTask.Operator(pre, [ClassicalTask.Effect([], add, delete)]) for pre, add, delete in operators],
+    )
+
+
+ONE_STEP = (2, [0], [1], [([1], [0], []), ([0], [1], [0])])
+
+
+def endless(facts: int = 82):
+    """A goal of two facts that exclude each other, and 40 switches: a complete search looks at 3 * 2**40 states."""
+    a, b = 80, 81
+    operators = [([], [a], [b]), ([], [b], [a])]
+    for on in range(0, 80, 2):
+        operators += [([on], [on + 1], [on]), ([on + 1], [on], [on + 1])]
+    return facts, list(range(0, 80, 2)), [a, b], operators
+
+
+def solve(problem, helper=HELPER, seconds=None):
+    run = _core.Run()
+    run.deadline.start(seconds)
+    return FfProcessPlanner(str(helper)).solve(task(*problem), run.deadline)
+
+
+def count_children() -> int:
+    """Zombies and the process that lists them included. That one hangs if a sanitizer is preloaded into it."""
+    ps = subprocess.run(["ps", "-A", "-o", "ppid="], env={}, capture_output=True, text=True, check=True)
+    return ps.stdout.split().count(str(os.getpid()))
+
+
+@pytest.fixture
+def leaves_no_child():
+    before = count_children()
+    yield
+    assert count_children() == before
+
+
+@pytest.fixture
+def script(tmp_path):
+    """Makes a helper out of the lines of a shell script. Descriptor 0 is the connection to the caller."""
+
+    def make(lines: str) -> Path:
+        path = tmp_path / "helper"
+        path.write_text(f"#!/bin/sh\n{lines}\n")
+        path.chmod(0o755)
+        return path
+
+    return make
+
+
+# ------------------------------------------------------------------------------------------------------ the planner
+
+
+def test_a_plan():
+    result = solve(ONE_STEP)
+    assert (result.outcome, result.plan) == (Outcome.PLAN, [1])
+
+
+ANSWER = r"printf '\0\0\0\0\1\0\0\0\1\0\0\0' >&0"  # the plan of ONE_STEP
+
+
+@pytest.mark.parametrize(
+    "lines, outcome, reason",
+    [
+        (r"printf '\2\0\0\0\0\0\0\0' >&0", Outcome.CUT_OFF, "more effects"),
+        ("exit 10", Outcome.OUT_OF_MEMORY, "ran out of memory"),
+        ("kill -KILL $$", Outcome.OUT_OF_MEMORY, "was killed"),
+        ("kill -TERM $$", Outcome.INTERNAL_ERROR, "signal 15"),
+        ("exit 12", Outcome.INTERNAL_ERROR, "status 12"),
+        (f"{ANSWER}; exit 12", Outcome.INTERNAL_ERROR, "status 12"),
+        ("exit 0", Outcome.INTERNAL_ERROR, "no valid answer"),
+        (r"printf '\0\0\0\0\2\0\0\0\1\0\0\0' >&0", Outcome.INTERNAL_ERROR, "no valid answer"),
+        (r"printf '\7\0\0\0\0\0\0\0' >&0", Outcome.INTERNAL_ERROR, "no valid answer"),
+        ("exec 3<&0; sleep 5 & exit 12", Outcome.INTERNAL_ERROR, "status 12"),
+    ],
+)
+def test_every_end_of_the_helper_is_an_outcome(leaves_no_child, script, lines, outcome, reason):
+    start = time.monotonic()
+    result = solve(ONE_STEP, script(lines))
+    assert (result.outcome, result.plan) == (outcome, [])
+    assert reason in result.reason
+    assert time.monotonic() - start < 4  # the last helper leaves a process behind that has the connection open
+
+
+def test_a_helper_that_cannot_be_started(tmp_path):
+    result = solve(ONE_STEP, tmp_path / "missing")
+    assert result.outcome == Outcome.INTERNAL_ERROR
+    assert "No such file" in result.reason
+
+
+def test_output_of_the_helper_reaches_nobody(script, capfd):
+    result = solve(ONE_STEP, script(f"echo noise; {ANSWER}; echo noise"))
+    assert (result.outcome, result.plan) == (Outcome.PLAN, [1])
+    assert capfd.readouterr() == ("", "")
+
+
+def test_unknown_facts_are_an_error():
+    result = solve((2, [2], [1], []))
+    assert (result.outcome, result.reason) == (Outcome.INTERNAL_ERROR, "the task has no fact 2")
+
+
+@pytest.mark.skipif(
+    sys.platform == "darwin" or "libasan" in os.environ.get("LD_PRELOAD", ""),
+    reason="macOS does not limit the address space, and the address sanitizer needs more than the limit",
+)
+def test_a_search_that_runs_out_of_memory(script):
+    result = solve(endless(facts=100_000), script(f"ulimit -v 50000; exec '{HELPER}'"))
+    assert (result.outcome, result.reason) == (Outcome.OUT_OF_MEMORY, "the FF helper ran out of memory")
+
+
+def test_the_deadline_ends_a_search(leaves_no_child):
+    result = solve(endless(), seconds=0.2)
+    assert (result.outcome, result.reason) == (Outcome.INTERRUPTED, "the time limit was reached")
+
+
+def test_an_exception_of_a_signal_handler_ends_a_search(leaves_no_child):
+    class Stop(Exception):
+        pass
+
+    def stop(*_):
+        raise Stop
+
+    previous = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, 0.1)
+    try:
+        with pytest.raises(Stop):
+            solve(endless())
+    finally:
+        signal.signal(signal.SIGALRM, previous)
+
+
+def test_ctrl_c_is_for_the_caller_alone():
+    """The terminal sends it to the process group; a caller whose handler goes on must find its helper alive."""
+    child = os.fork()
+    if child == 0:
+        status = 1
+        try:
+            os.setsid()
+            signal.signal(signal.SIGINT, lambda *_: None)
+            signal.signal(signal.SIGALRM, lambda *_: os.killpg(0, signal.SIGINT))
+            signal.setitimer(signal.ITIMER_REAL, 0.1)
+            status = 0 if solve(endless(), seconds=0.4).outcome == Outcome.INTERRUPTED else 1
+        finally:
+            os._exit(status)
+    assert os.waitpid(child, 0)[1] == 0
+
+
+def test_helpers_do_not_inherit_the_connections_of_others(script):
+    count_descriptors = script("exit $(ls /dev/fd | wc -l)")
+    alone = solve(ONE_STEP, count_descriptors).reason
+    with ThreadPoolExecutor() as pool:
+        others = [pool.submit(solve, endless(), seconds=0.5) for _ in range(3)]
+        time.sleep(0.2)
+        assert solve(ONE_STEP, count_descriptors).reason == alone
+        assert [other.result().outcome for other in others] == [Outcome.INTERRUPTED] * 3
+
+
+def test_a_caller_without_standard_input():
+    stdin = os.dup(0)
+    os.close(0)
+    try:
+        assert solve(ONE_STEP).plan == [1]
+    finally:
+        os.dup2(stdin, 0)
+        os.close(stdin)
+
+
+def test_a_caller_that_ignores_its_children():
+    previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    try:
+        assert solve(ONE_STEP).plan == [1]
+    finally:
+        signal.signal(signal.SIGCHLD, previous)
+
+
+def test_consecutive_searches_do_not_influence_each_other():
+    """These searches got plans that miss the goal when FF ran them one after the other in one process."""
+    data = json.loads(Path(__file__).with_name("data").joinpath("consecutive_searches.json").read_text())
+    for search in data["searches"]:
+        problem = data["tasks"][search["task"]]
+        result = solve((problem["facts"], search["initial"], problem["goal"], problem["operators"]))
+        state = set(search["initial"])
+        for number in result.plan:
+            precondition, add, delete = problem["operators"][number]
+            assert set(precondition) <= state
+            state = (state - set(delete)) | set(add)
+        assert set(problem["goal"]) <= state
+
+
+# ------------------------------------------------------------------------- the helper alone, see ff_helper/protocol.h
+
+
+def message(problem, padding: int = 0) -> bytes:
+    facts, initial, goal, operators = problem
+    numbers = [facts, len(initial), *initial, len(goal), *goal, len(operators)]
+    for precondition, add, delete in operators:
+        numbers += [len(precondition), *precondition, 1, 0, len(add), *add, len(delete), *delete]
+    numbers += [0] * padding
+    return struct.pack(f"=qq{len(numbers)}i", len(numbers), len(operators), *numbers)
+
+
+def start_helper(connection: socket.socket) -> subprocess.Popen:
+    """The helper inherits a signal mask and dispositions that must not matter."""
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])
+    try:
+        return subprocess.Popen([HELPER], stdin=connection, restore_signals=False)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+@pytest.mark.parametrize(
+    "sent, status",
+    [
+        pytest.param(message(ONE_STEP)[:-1], 11, id="the task is not complete"),
+        pytest.param(struct.pack("=qq3i", 3, 0, 1, 5, 0), 12, id="a list is longer than the task"),
+        pytest.param(struct.pack("=qq3i", 3, 0, 1, 0, 0), 12, id="the number of operators is missing"),
+        pytest.param(message(endless()), 13, id="the caller leaves during the search"),
+    ],
+)
+def test_the_exit_status_tells_what_went_wrong(sent, status):
+    ours, theirs = socket.socketpair()
+    with theirs, start_helper(theirs) as helper:
+        with ours:
+            ours.sendall(sent)
+        assert helper.wait(10) == status
+
+
+def test_an_answer_that_nobody_reads():
+    ours, theirs = socket.socketpair()
+    with ours, theirs, start_helper(theirs) as helper:
+        ours.shutdown(socket.SHUT_RD)
+        ours.sendall(message(ONE_STEP))
+        assert helper.wait(10) == 14
+
+
+def test_the_number_of_effects_has_a_limit():
+    ours, theirs = socket.socketpair()
+    with ours, theirs, start_helper(theirs) as helper:
+        ours.sendall(struct.pack("=qq", 0, 1 << 31))
+        assert ours.recv(100) == struct.pack("=ii", 2, 0)
+        assert helper.wait(10) == 0
+
+
+def test_the_helper_does_not_outlive_its_caller():
+    """Also not if some other process, here this one, still has the caller's end of the connection."""
+    ours, theirs = socket.socketpair()
+    call = "import subprocess, sys; subprocess.run([sys.argv[1]])"
+    with ours, theirs, subprocess.Popen([sys.executable, "-c", call, HELPER], stdin=theirs) as caller:
+        theirs.close()
+        ours.sendall(message(endless(), padding=1 << 18))  # does not fit in the connection, so the helper has started
+        assert select.select([ours], [], [], 0.5) == ([], [], [])
+        caller.kill()
+        ours.settimeout(10)
+        assert ours.recv(1) == b""

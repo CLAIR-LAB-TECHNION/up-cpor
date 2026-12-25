@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "bindings/bindings.hpp"
 #include "classical/classical_planner.hpp"
+#include "classical/ff_process_planner.hpp"
 
 namespace py = pybind11;
 
@@ -58,6 +59,8 @@ void bind_classical(py::module_& m) {
       .def(py::init<>())
       .def("solve", &ClassicalPlanner::solve, py::arg("task"), py::arg("deadline"),
            py::call_guard<py::gil_scoped_release>());
+  py::classh<FfProcessPlanner, ClassicalPlanner>(m, "FfProcessPlanner")
+      .def(py::init<std::string>(), py::arg("helper_path"));
 }
 
 }  // namespace cpor::bindings
