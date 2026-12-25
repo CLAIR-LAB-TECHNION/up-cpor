@@ -13,7 +13,6 @@ from typing import NamedTuple
 from unified_planning.model import Fluent, FNode, InstantaneousAction, OperatorKind, Problem, ProblemKind, Type
 from unified_planning.model.contingent import ContingentProblem, SensingAction
 from unified_planning.model.problem_kind_versioning import LATEST_PROBLEM_KIND_VERSION
-from unified_planning.model.walkers import ExpressionQuantifiersRemover
 from unified_planning.plans import ActionInstance
 
 from up_cpor import _core
@@ -207,13 +206,12 @@ class _Grounder:
 
     def _hidden_atoms(self) -> dict[Fluent, set[Row]]:
         """The atoms that occur in a constraint on the initial state."""
-        remover = ExpressionQuantifiersRemover(self._problem.environment)
-        extractor = self._problem.environment.free_vars_extractor
+        occurring = self._problem.environment.free_vars_extractor.get
         hidden: dict[Fluent, set[Row]] = {fluent: set() for fluent in self._problem.fluents}
-        for members in chain(self._ors, self._oneofs):
-            for member in members:
-                for atom in extractor.get(remover.remove_quantifiers(member, self._problem)):
-                    hidden[atom.fluent()].add(self._row(atom, {}))
+        for member in chain(*self._ors, *self._oneofs):
+            for atom in occurring(member):
+                variables = list({term for term in atom.args if term.is_variable_exp()})
+                hidden[atom.fluent()].update(self._row(atom, b) for b in self._bindings(variables, [], {}))
         return hidden
 
     def _true_atoms(self) -> dict[Fluent, set[Row]]:
@@ -229,7 +227,7 @@ class _Grounder:
                 if row in self._hidden[fluent]:
                     continue
                 if initial is None or not initial.is_bool_constant():
-                    raise UnsupportedProblem(f"{self._expression(fluent, row)} has no initial value")
+                    raise UnsupportedProblem(f"{self._expression(fluent, row)} has no constant initial value")
                 if initial.is_true():
                     true[fluent].add(row)
         return true

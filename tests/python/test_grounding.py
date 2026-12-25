@@ -62,6 +62,18 @@ def ground(problem: Problem) -> GroundProblem:
     return grounding.ground(problem, _core.Run().deadline)
 
 
+class Countdown:
+    """A deadline that has passed after a number of checks."""
+
+    def __init__(self, checks: int):
+        self.checks = checks
+
+    def check(self) -> None:
+        self.checks -= 1
+        if self.checks < 0:
+            raise _core.Interrupted
+
+
 def small(problem: ProblemT, p_default: bool = False) -> ProblemT:
     """An action `reset` changes the fluents p, q and r. The static atoms link(a, b), link(b, b) and mark(a) hold."""
     problem.add_objects([A, B])
@@ -315,7 +327,8 @@ UNSUPPORTED = {
     "comparison of numbers": (lambda pr: pr.add_goal(LE(Int(1), Int(2))), "operator LE"),
     "equality of numbers": (lambda pr: pr.add_goal(Equals(Int(1), Int(2))), "1 is used as an object|2 is used as"),
     "foreign object": (lambda pr: pr.add_goal(P(Object("c", THING))), "c is used as an object"),
-    "missing initial value": (lambda pr: pr.add_fluent(Fluent("s", x=THING)), r"s\(a\) has no initial value"),
+    "missing initial value": (lambda pr: pr.add_fluent(Fluent("s", x=THING)), r"s\(a\) has no constant initial value"),
+    "initial value that is an expression": (lambda pr: pr.set_initial_value(P(A), R()), r"p\(a\) has no constant"),
     "oneof over formulas": (lambda pr: pr.add_oneof_initial_constraint([R(), And(P(A), Q(A))]), "oneof constraint"),
     "no observation": (lambda pr: add_sensing_action(pr), "look observes 0 fluents"),
     "two observations": (lambda pr: add_sensing_action(pr, P(A), R()), "look observes 2 fluents"),
@@ -461,13 +474,23 @@ def chain(length: int) -> Problem:
 
 def test_instantiation_follows_static_atoms():
     problem = chain(300)
-    jump = InstantaneousAction("jump", x=THING, z=THING, y=THING)  # 27 million combinations of objects
+    # Each condition is over 27 million combinations of objects.
+    jump = InstantaneousAction("jump", x=THING, z=THING, y=THING)
     jump.add_precondition(And(LINK(jump.x, jump.y), LINK(jump.y, jump.z)))
     jump.add_effect(P(jump.z), True)
-    problem.add_action(jump)
-    names = [str(action) for action in ground(problem).actions]
+    spread = InstantaneousAction("spread", x=THING)
+    two_links = And(LINK(spread.x, Y), LINK(Y, Z))
+    spread.add_precondition(Exists(And(two_links, Not(P(Z))), Y, Z))
+    spread.add_effect(P(Z), True, two_links, [Y, Z])
+    problem.add_actions([jump, spread])
+    result = grounding.ground(problem, Countdown(50_000))
+    names = [str(action) for action in result.actions]
     assert names[:2] == ["jump(o0, o2, o1)", "jump(o1, o3, o2)"]
-    assert names[298:] == ["jump(o298, o299, o299)", "jump(o299, o299, o299)"]
+    assert names[298:301] == ["jump(o298, o299, o299)", "jump(o299, o299, o299)", "spread(o0)"]
+    assert [[result.core.fact_names[w.fact] for w in a.writes] for a in result.core.actions[300:302]] == [
+        ["p(o2)"],
+        ["p(o3)"],
+    ]
 
 
 def test_a_static_atom_may_repeat_a_parameter():
@@ -479,8 +502,46 @@ def test_a_static_atom_may_repeat_a_parameter():
     assert [str(action) for action in ground(problem).actions] == ["loop(o1)"]
 
 
-def test_the_deadline_stops_grounding():
-    run = _core.Run()
-    run.deadline.start(0.0)
+def many_default_values(problem: Problem) -> None:
+    problem.add_fluent(Fluent("near", x=THING, y=THING, z=THING), default_initial_value=True)
+
+
+def long_join(problem: Problem) -> None:
+    """The links have many paths of length two, but no triangle."""
+    objects = problem.all_objects
+    for number, x in enumerate(objects):
+        for y in objects[1 - number % 2 :: 2]:
+            problem.set_initial_value(LINK(x, y), True)
+    turn = InstantaneousAction("turn", x=THING, y=THING, z=THING)
+    turn.add_precondition(And(LINK(turn.x, turn.y), LINK(turn.y, turn.z), LINK(turn.z, turn.x)))
+    problem.add_action(turn)
+
+
+def long_formula(problem: Problem) -> None:
+    formula = P(A)
+    for _ in range(1_000):
+        formula = Not(And(formula, P(B)))
+    problem.add_goal(formula)
+
+
+def constraint_over_many_objects(problem: ContingentProblem) -> None:
+    variables = [Variable(f"v{number}", THING) for number in range(6)]  # 729 million combinations of objects
+    problem.add_or_initial_constraint([Exists(And(map(P, variables)), *variables)])
+
+
+@pytest.mark.parametrize(
+    "extend",
+    [
+        many_default_values,
+        long_join,
+        long_formula,
+        constraint_over_many_objects,
+    ],
+)
+def test_the_deadline_stops_grounding(extend):
+    problem = ContingentProblem(initial_defaults={BoolType(): False})
+    problem.add_objects([A, B, *(Object(f"o{number}", THING) for number in range(28))])
+    problem.add_fluents([P, LINK])
+    extend(problem)
     with pytest.raises(_core.Interrupted):
-        grounding.ground(small(ContingentProblem()), run.deadline)
+        grounding.ground(problem, Countdown(1_000))
