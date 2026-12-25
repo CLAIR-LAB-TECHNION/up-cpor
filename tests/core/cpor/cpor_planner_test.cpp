@@ -30,6 +30,22 @@ std::shared_ptr<Problem> doors() {
   return pr;
 }
 
+/// Plans offline and checks the result against the exact belief space. False if there is no plan.
+bool check(const std::shared_ptr<Problem>& problem, const BeliefSpace& space, const Setup& setup,
+           CporPlanner::Options options) {
+  CporPlanner planner(setup.planner, setup.belief, options);
+  try {
+    planner.solve();
+  } catch (const PlanningFailure& failure) {
+    REQUIRE(failure.outcome == ClassicalResult::Outcome::Exhausted);
+    REQUIRE_FALSE(space.dead_end_free);
+    return false;
+  }
+  REQUIRE(first_flaw(*problem, planner.graph()) == "");
+  REQUIRE(space.solvable);
+  return true;
+}
+
 PlanGraph solve(const Setup& setup, CporPlanner::Options options = {}) {
   CporPlanner planner(setup.planner, setup.belief, options);
   planner.solve();
@@ -84,36 +100,40 @@ TEST_CASE("the deadline stops the construction") {
 
 TEST_CASE("random problems: the plan is valid, and there is one where there are no dead ends") {
   Rng rng(11);
-  int solved = 0, conformant = 0, reused = 0;
-  for (int round = 0; round < 1200; ++round) {
+  int solved = 0, conformant = 0;
+  for (int round = 0; round < 800; ++round) {
     RandomProblemOptions options;
-    const bool simple = round % 2 == 0;
-    options.conditional_effects = !simple;
-    options.formula_depth = simple ? 0 : round % 3;
+    options.formula_depth = round % 3;
     options.sensing_actions = round / 2 % 5;
     options.facts = 5 + round % 2;
     options.hidden = 2 + round % 3;
     const auto pr = random_problem(options, rng);
     const BeliefSpace space = explore_beliefs(*pr);
+    if (check(pr, space, Setup(pr, round, 1 + round % 3), {round % 2 == 0, true})) {
+      ++solved;
+      conformant += options.sensing_actions == 0;
+    }
+  }
+  CHECK(solved > 200);
+  CHECK(conformant > 20);
+}
+
+TEST_CASE("random corridors: plans that branch and reuse their parts are valid") {
+  Rng rng(17);
+  int solved = 0, reused = 0;
+  for (int round = 0; round < 500; ++round) {
+    const auto pr = random_corridor(1 + round % 3, 3 + round % 3, rng);
+    const BeliefSpace space = explore_beliefs(*pr);
     for (bool continue_plan : {false, true}) {
-      const Setup setup(pr, round, 1 + round % 3);
-      CporPlanner planner(setup.planner, setup.belief, {continue_plan, true});
-      try {
-        planner.solve();
-        REQUIRE(first_flaw(*pr, planner.graph()) == "");
-        REQUIRE(space.solvable);
-        ++solved;
-        conformant += options.sensing_actions == 0;
+      for (bool reuse : {false, true}) {
+        const Setup setup(pr, round, 1 + round % 3);
+        solved += check(pr, space, setup, {continue_plan, reuse});
         reused += setup.run->metrics.counts.count("reuse") > 0;
-      } catch (const PlanningFailure& failure) {
-        REQUIRE(failure.outcome == ClassicalResult::Outcome::Exhausted);
-        REQUIRE_FALSE(space.dead_end_free);
       }
     }
   }
-  CHECK(solved > 300);
-  CHECK(conformant > 30);
-  CHECK(reused > 10);
+  CHECK(solved > 500);
+  CHECK(reused > 100);
 }
 
 TEST_CASE("without an informative observation, a branch replans at most once for every initial world") {

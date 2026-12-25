@@ -6,10 +6,10 @@
 #include <memory>
 #include <stdexcept>
 
+#include "core/planning.hpp"
 #include "model/transition.hpp"
 #include "oracles/belief_space.hpp"
 #include "oracles/random_problems.hpp"
-#include "core/planning.hpp"
 #include "sdr/planning_failure.hpp"
 #include "util/errors.hpp"
 
@@ -90,11 +90,9 @@ TEST_CASE("a sensing action whose outcome is known is skipped") {
   Setup setup(pr, 0, 1, script);
   SdrSession session(setup.planner, setup.belief);
   REQUIRE(session.next_action() == 0);
-  const bool predicted = setup.belief->observe(p)->entails(p);  // the first plan is for a world with p
-  REQUIRE(predicted);
+  // Whatever p is, q is known now, so the plan goes on (or a new one starts) without looking at q.
   session.update(session.situation().sample.front().current[0]);
-  const std::optional<int> next = session.next_action();
-  CHECK(next != 1);
+  CHECK(session.next_action() != 1);
 }
 
 TEST_CASE("an observation settles what was true before it was overwritten") {
@@ -148,11 +146,11 @@ TEST_CASE("a call that throws leaves the session as it was") {
 TEST_CASE("random problems: every action is safe, and the goal is reached where there are no dead ends") {
   Rng rng(7);
   int reached = 0;
-  for (int round = 0; round < 400; ++round) {
+  for (int round = 0; round < 500; ++round) {
     RandomProblemOptions options;
     options.formula_depth = round % 3;
     options.sensing_actions = round % 4;
-    const auto pr = random_problem(options, rng);
+    const auto pr = round % 2 == 0 ? random_problem(options, rng) : random_corridor(1 + round % 3, 4, rng);
     const BeliefSpace space = explore_beliefs(*pr);
     const Setup worlds(pr);
     for (const World& world : worlds.belief->worlds()) {
@@ -168,5 +166,5 @@ TEST_CASE("random problems: every action is safe, and the goal is reached where 
       }
     }
   }
-  CHECK(reached > 100);
+  CHECK(reached > 300);
 }
