@@ -23,7 +23,10 @@ OnlinePlanner::OnlinePlanner(std::shared_ptr<const Problem> problem, std::shared
 std::vector<int> OnlinePlanner::plan(Situation& situation) const {
   if (situation.sample.empty()) {
     const ScopedTimer timer(run_->metrics, "sampling");
-    situation.sample = sampler_->sample(*situation.belief, sample_size_, run_->rng);
+    // Deviation: SDR §5.3.2 makes new random choices for every sample. Here every sample starts from a copy of the same
+    // generator, so it prefers the same values. Similar branches then get similar plans, and more of them are reused.
+    Rng rng = run_->rng;
+    situation.sample = sampler_->sample(*situation.belief, sample_size_, rng);
   }
   const std::vector<World> worlds = situation.worlds();
   const KnowledgeTranslation translation = [&] {

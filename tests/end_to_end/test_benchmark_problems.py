@@ -81,6 +81,12 @@ def test_reuse_makes_plans_smaller(name):
     assert with_reuse < without or (with_reuse == without and name in ("blocks2", "blocks3"))
 
 
+def test_a_large_plan_stays_compact():
+    """doors15 has 15**7 initial states."""
+    result: Any = CPORImpl(random_seed=1).solve(load("doors15"))
+    assert len(PlanGraph.from_plan(result.plan).nodes) < 1200
+
+
 def test_a_time_limit_below_the_time_for_grounding():
     problem = load("blocks7")
     start = time.monotonic()

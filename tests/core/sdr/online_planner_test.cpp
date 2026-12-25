@@ -39,6 +39,15 @@ TEST_CASE("a plan is made for a fresh sample and the witnesses, and the sample i
   CHECK(setup.run->metrics.counts.at("classical_planner") == 2);
 }
 
+TEST_CASE("every sample prefers the same values") {
+  const auto pr = std::make_shared<Problem>(std::vector<std::string>{"p", "q", "r", "s", "t", "u"});
+  Setup setup(pr, 3, 1);
+  Situation first = start(setup.belief), second = start(setup.belief);
+  setup.planner.plan(first);
+  setup.planner.plan(second);
+  CHECK(first.sample == second.sample);
+}
+
 TEST_CASE("a check that fails adds the world in which it fails and teaches nothing") {
   const Literal flag(0, true), done(1, true);
   const auto pr = std::make_shared<Problem>(std::vector<std::string>{"flag", "done"});

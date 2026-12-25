@@ -215,7 +215,7 @@ unknown there, and O(n, l) the sets of observations each of which must prove l t
 | `csharp/test_cpor_closed_state_regressions.py` | `test_is_closed_state_rejects_inconsistent_required_observations_when_unknowns_are_empty` | Same problem and node, closed node with O(b) = {{a}} and empty H: a does not prove b, so it is not reused. | | |
 | `csharp/test_cpor_closed_state_regressions.py` | `test_is_closed_state_reuses_when_extra_observations_are_irrelevant_to_dependencies` | Same problem, closed node with K = {a}, node after a and also b were observed: knowing more than K does no harm, it is reused. | | |
 | `tests/test_grounding.py` | `test_conditional_effects_make_the_problem_not_simple` | Reuse applies to unix1. It does not apply to localize5, whose actions have conditional effects. | | |
-| `up-cpor-cpp-rewrite/tests/python/test_contingent_plan.py` | `test_doors15_graph_stays_compact` | doors15 (15^7 initial worlds): the plan has fewer than 1,200 distinct nodes. | | |
+| `up-cpor-cpp-rewrite/tests/python/test_contingent_plan.py` | `test_doors15_graph_stays_compact` | doors15 (15^7 initial worlds): the plan has fewer than 1,200 distinct nodes. | `tests/end_to_end/test_benchmark_problems.py`: `test_a_large_plan_stays_compact` | yes |
 | `up-cpor-cpp-rewrite/tests/python/test_contingent_plan.py` | `test_compaction_shrinks_or_matches_baseline`, `test_compaction_finds_real_non_exact_equivalences` | With reuse on, the plan has no more distinct nodes than with reuse off on blocks2 and blocks3, and fewer on blocks7, doors5, colorballs2-2 and wumpus05; both plans are valid. | `tests/end_to_end/test_benchmark_problems.py`: `test_reuse_makes_plans_smaller` | yes |
 
 ## Meta-engines
