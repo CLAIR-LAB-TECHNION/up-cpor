@@ -1,5 +1,30 @@
 Parts of this repository that come from elsewhere
 
+The original up-cpor
+====================
+
+This repository continues up-cpor (https://github.com/aiplan4eu/up-cpor), whose authors declared it to be licensed under
+the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). A file that descends from it says so and
+says that it was changed.
+
+FF v2.3
+=======
+
+third_party/ff is FF v2.3 by Joerg Hoffmann (https://fai.cs.uni-saarland.de/hoffmann/ff.html), changed. It is licensed
+under the GNU General Public License, version 2 or later; the text is third_party/ff/LICENSE.
+
+MiniSat
+=======
+
+third_party/minisat is the solver of MiniSat by Niklas Een and Niklas Sorensson (https://github.com/niklasso/minisat),
+changed. Its licence is third_party/minisat/LICENSE.
+
+doctest
+=======
+
+third_party/doctest is doctest 2.5.3 by Viktor Kirilov (https://github.com/doctest/doctest), used only to build the
+tests. Its licence is third_party/doctest/LICENSE.txt.
+
 Benchmark problems
 ==================
 
