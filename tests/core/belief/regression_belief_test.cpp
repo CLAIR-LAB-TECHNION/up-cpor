@@ -211,10 +211,9 @@ TEST_CASE("queries are counted, timed and traced") {
   CHECK(run->metrics.counts.at("sat") == 1);
   REQUIRE(events.size() == 1);
   CHECK(events[0].name == "entails");
-  using Codes = std::vector<std::int64_t>;
-  CHECK(std::get<Codes>(events[0].values[0].second) == Codes{rooms.at1.code()});
-  CHECK(std::get<Codes>(events[0].values[1].second) == Codes{rooms.at2.code()});
-  CHECK(std::get<std::int64_t>(events[0].values[2].second) == 0);
+  CHECK(std::get<std::string>(events[0].values[0].second) == "at-1");
+  CHECK(std::get<std::vector<std::string>>(events[0].values[1].second) == std::vector<std::string>{"at-2"});
+  CHECK_FALSE(std::get<bool>(events[0].values[2].second));
 }
 
 namespace {

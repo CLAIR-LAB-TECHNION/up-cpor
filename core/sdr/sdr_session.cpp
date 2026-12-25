@@ -17,7 +17,8 @@ std::optional<int> SdrSession::next_action() {
 
   Situation situation = situation_;
   std::optional<std::deque<int>> plan = plan_;
-  while (!given_) {
+  std::optional<int> given;
+  while (!given) {
     planner_.run().deadline.check();
     if (!plan) {
       const std::vector<int> actions = planner_.plan(situation);
@@ -34,10 +35,12 @@ std::optional<int> SdrSession::next_action() {
     } else if (!planner_.is_safe(situation, plan->front())) {
       plan.reset();
     } else {
-      given_ = plan->front();
+      given = plan->front();
       plan->pop_front();
     }
   }
+  planner_.run().trace.emit(TraceLevel::Branches, "action", {{"action", problem.actions[*given].name}});
+  given_ = given;
   situation_ = std::move(situation);
   plan_ = std::move(plan);
   return given_;
@@ -51,8 +54,15 @@ void SdrSession::update(std::optional<bool> observed) {
     throw std::invalid_argument(sensed ? "the outcome of a sensing action is missing"
                                        : "an action that senses nothing has no outcome");
   }
-  situation_ = sensed ? situation_.after(Literal(*sensed, *observed)) : situation_.after(problem, *given_);
-  if (situation_.sample.empty()) plan_.reset();
+  Situation next = sensed ? situation_.after(Literal(*sensed, *observed)) : situation_.after(problem, *given_);
+  const bool is_surprise = next.sample.empty();
+  if (sensed) {
+    planner_.run().trace.emit(
+        is_surprise ? TraceLevel::Plans : TraceLevel::Branches, "observation",
+        {{"literal", text(problem, problem.formulas, Literal(*sensed, *observed))}, {"as_planned", !is_surprise}});
+  }
+  situation_ = std::move(next);
+  if (is_surprise) plan_.reset();
   given_.reset();
 }
 

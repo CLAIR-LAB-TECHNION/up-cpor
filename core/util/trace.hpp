@@ -15,7 +15,7 @@ enum class TraceLevel { Off = 0, Plans = 1, Branches = 2, Queries = 3 };
 
 /// One step of a decision trace: a name and named values.
 struct TraceEvent {
-  using Value = std::variant<std::int64_t, double, std::string, std::vector<std::int64_t>>;
+  using Value = std::variant<bool, std::int64_t, std::string, std::vector<std::string>>;
 
   TraceLevel level;
   std::string name;

@@ -93,7 +93,7 @@ void CporPlanner::expand(OpenNode open) {
       open = {after, open.situation.after(problem, action)};
     } else {
       planner_.run().trace.emit(TraceLevel::Branches, "branch",
-                                {{"node", std::int64_t{after.node}}, {"action", std::int64_t{action}}});
+                                {{"node", std::int64_t{after.node}}, {"action", problem.actions[action].name}});
       std::array<OpenNode, 2> children{OpenNode{{after.node, 0}, open.situation.after(Literal(*observed, false))},
                                        OpenNode{{after.node, 1}, open.situation.after(Literal(*observed, true))}};
       if (!options_.continue_plan) {

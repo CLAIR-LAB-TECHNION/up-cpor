@@ -24,4 +24,27 @@ void Problem::add_sensing_action(std::string name, Formula precondition, int obs
   actions.push_back({std::move(name), precondition, {}, observed});
 }
 
+std::string text(const Problem& problem, const FormulaPool& formulas, Formula f) {
+  std::vector<std::string> operands;
+  for (int token : formulas.to_postfix(f)) {
+    if (token >= 0) {
+      const Literal l = Literal::from_code(token);
+      operands.push_back((l.value() ? "" : "not ") + problem.fact_names[l.fact()]);
+      continue;
+    }
+    const bool conjunction = token % 2 == 0;
+    const auto count = static_cast<std::ptrdiff_t>(-2 - token) / 2;
+    const auto first = operands.end() - count;
+    std::string joined = "(";
+    for (auto operand = first; operand != operands.end(); ++operand) {
+      if (operand != first) joined += conjunction ? " and " : " or ";
+      joined += *operand;
+    }
+    joined += ")";
+    operands.erase(first, operands.end());
+    operands.push_back(count > 0 ? joined : conjunction ? "true" : "false");
+  }
+  return operands.front();
+}
+
 }  // namespace cpor

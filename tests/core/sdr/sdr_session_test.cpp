@@ -5,6 +5,9 @@
 
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <variant>
+#include <vector>
 
 #include "core/planning.hpp"
 #include "model/transition.hpp"
@@ -130,6 +133,34 @@ TEST_CASE("a conformant problem accumulates a witness for every way to fail") {
   const Execution execution = execute(*pr, session, initial);
   CHECK(execution.final[3]);
   CHECK(setup.run->metrics.counts.at("goal_witness") == 2);  // s' and two witnesses are all worlds
+}
+
+TEST_CASE("a session reports what it does and why it plans again") {
+  const auto pr = empty_problem();
+  pr->initial.known.insert(~r);
+  pr->add_sensing_action("look", always, 0);
+  pr->add_action("finish", p, {{always, done}});
+  pr->add_action("fix", ~p, {{always, p}});
+  // The first plan fails where p is false. The second one looks, and sees what it does not expect.
+  using Outcome = ClassicalResult::Outcome;
+  const auto script = std::make_shared<ScriptedPlanner>(
+      std::vector<ClassicalResult>{{Outcome::Plan, {1}, ""}, {Outcome::Plan, {0, 1}, ""}, {Outcome::Plan, {2, 1}, ""}});
+  Setup setup(pr, 1, 1, script);  // with this seed, p is true in s'
+  std::vector<std::string> reports;
+  setup.run->trace = Trace(TraceLevel::Branches, [&](const TraceEvent& event) {
+    std::string report = event.name;
+    for (const auto& [name, value] : event.values) {
+      if (const auto* words = std::get_if<std::string>(&value)) report += " " + *words;
+      if (const auto* flag = std::get_if<bool>(&value)) report += *flag ? " yes" : " no";
+    }
+    reports.push_back(report);
+  });
+  SdrSession session(setup.planner, setup.belief);
+  session.next_action();
+  session.update(false);
+  session.next_action();
+  CHECK(reports == std::vector<std::string>{"plan", "precondition_witness finish", "plan", "action look",
+                                            "observation not p no", "plan", "action fix"});
 }
 
 TEST_CASE("a call that throws leaves the session as it was") {

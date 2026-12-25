@@ -2,6 +2,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "classical/classical_planner.hpp"
@@ -36,7 +37,7 @@ class OnlinePlanner {
   bool reaches_goal(Situation& situation) const;
 
  private:
-  bool holds_or_add_witness(Situation& situation, Formula f, const char* reason) const;
+  bool holds_or_add_witness(Situation& situation, Formula f, const std::string& reason, const std::string& of) const;
 
   std::shared_ptr<const Problem> problem_;
   std::shared_ptr<ClassicalPlanner> classical_;

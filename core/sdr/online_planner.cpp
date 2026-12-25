@@ -45,26 +45,34 @@ std::vector<int> OnlinePlanner::plan(Situation& situation) const {
       throw PlanningFailure(result.outcome, result.reason);
   }
   std::vector<int> actions = translation.actions_of(result.plan);
-  run_->trace.emit(TraceLevel::Plans, "plan",
-                   {{"worlds", static_cast<std::int64_t>(worlds.size())},
-                    {"witnesses", static_cast<std::int64_t>(situation.witnesses.size())},
-                    {"actions", std::vector<std::int64_t>(actions.begin(), actions.end())}});
+  if (run_->trace.shows(TraceLevel::Plans)) {
+    std::vector<std::string> names;
+    names.reserve(actions.size());
+    for (int action : actions) names.push_back(problem_->actions[action].name);
+    run_->trace.emit(TraceLevel::Plans, "plan",
+                     {{"worlds", static_cast<std::int64_t>(worlds.size())},
+                      {"witnesses", static_cast<std::int64_t>(situation.witnesses.size())},
+                      {"actions", std::move(names)}});
+  }
   return actions;
 }
 
-bool OnlinePlanner::holds_or_add_witness(Situation& situation, Formula f, const char* reason) const {
+bool OnlinePlanner::holds_or_add_witness(Situation& situation, Formula f, const std::string& reason,
+                                         const std::string& of) const {
   if (!situation.add_witness(f)) return true;
   ++run_->metrics.counts[reason];
-  run_->trace.emit(TraceLevel::Plans, reason, {{"witnesses", static_cast<std::int64_t>(situation.witnesses.size())}});
+  run_->trace.emit(TraceLevel::Plans, reason,
+                   {{"of", of}, {"witnesses", static_cast<std::int64_t>(situation.witnesses.size())}});
   return false;
 }
 
 bool OnlinePlanner::is_safe(Situation& situation, int action) const {
-  return holds_or_add_witness(situation, problem_->actions[action].precondition, "precondition_witness");
+  const Action& a = problem_->actions[action];
+  return holds_or_add_witness(situation, a.precondition, "precondition_witness", a.name);
 }
 
 bool OnlinePlanner::reaches_goal(Situation& situation) const {
-  return holds_or_add_witness(situation, problem_->goal, "goal_witness");
+  return holds_or_add_witness(situation, problem_->goal, "goal_witness", "the goal");
 }
 
 Situation start(Belief::Ptr initial) {

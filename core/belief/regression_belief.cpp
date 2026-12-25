@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "belief/regression_belief.hpp"
 
-#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -97,14 +96,11 @@ void RegressionBelief::trace(const std::string& query, Formula f, const std::vec
                              bool answer) const {
   const Trace& trace = shared_->run->trace;
   if (!trace.shows(TraceLevel::Queries)) return;
-  const std::vector<int> tokens = shared_->formulas.to_postfix(f);
-  std::vector<std::int64_t> codes;
-  codes.reserve(literals.size());
-  for (Literal l : literals) codes.push_back(l.code());
-  trace.emit(TraceLevel::Queries, query,
-             {{"formula", std::vector<std::int64_t>(tokens.begin(), tokens.end())},
-              {"literals", std::move(codes)},
-              {"answer", std::int64_t{answer}}});
+  const auto written = [&](Formula g) { return text(*shared_->problem, shared_->formulas, g); };
+  std::vector<std::string> given;
+  given.reserve(literals.size());
+  for (Literal l : literals) given.push_back(written(l));
+  trace.emit(TraceLevel::Queries, query, {{"formula", written(f)}, {"literals", std::move(given)}, {"answer", answer}});
 }
 
 bool RegressionBelief::consistent() const {

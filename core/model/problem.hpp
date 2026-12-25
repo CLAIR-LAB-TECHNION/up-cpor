@@ -58,4 +58,7 @@ struct Problem {
   Formula goal{true};
 };
 
+/// `f` with the names of the facts, for people. `formulas` is any pool over the facts of the problem.
+std::string text(const Problem& problem, const FormulaPool& formulas, Formula f);
+
 }  // namespace cpor
