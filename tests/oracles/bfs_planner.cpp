@@ -2,6 +2,7 @@
 #include "oracles/bfs_planner.hpp"
 
 #include <algorithm>
+#include <new>
 #include <queue>
 #include <string>
 #include <unordered_map>
@@ -72,6 +73,8 @@ ClassicalResult BfsPlanner::solve(const ClassicalTask& task, Deadline& deadline)
     return search(task, max_states_, deadline);
   } catch (const Interrupted& interruption) {
     return {Outcome::Interrupted, {}, interruption.what()};
+  } catch (const std::bad_alloc&) {
+    return {Outcome::OutOfMemory, {}, "the reached states do not fit into memory"};
   }
 }
 

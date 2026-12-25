@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <new>
 #include <numeric>
 #include <vector>
 
@@ -60,4 +61,9 @@ TEST_CASE("the deadline interrupts breadth-first search") {
   Deadline deadline;
   deadline.start(0.0);
   CHECK(BfsPlanner(1000).solve(counter(3, {2}), deadline).outcome == Outcome::Interrupted);
+}
+
+TEST_CASE("running out of memory is an outcome of breadth-first search") {
+  Deadline deadline([] { throw std::bad_alloc(); });  // stands for an allocation that fails during the search
+  CHECK(BfsPlanner(1000).solve(counter(3, {2}), deadline).outcome == Outcome::OutOfMemory);
 }
