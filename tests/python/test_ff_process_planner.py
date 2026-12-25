@@ -287,7 +287,8 @@ def test_the_number_of_effects_has_a_limit():
     ours, theirs = socket.socketpair()
     with ours, theirs, start_helper(theirs) as helper:
         ours.sendall(struct.pack("=qq", 0, 1 << 31))
-        assert ours.recv(100) == struct.pack("=ii", 2, 0)
+        theirs.close()
+        assert ours.makefile("rb").read() == struct.pack("=ii", 2, 0)
         assert helper.wait(10) == 0
 
 
@@ -318,5 +319,5 @@ def test_a_helper_that_is_slow_to_read_the_task():
         ours.sendall(task_message[-4:])
         time.sleep(0.3)
         helper.send_signal(signal.SIGCONT)
-        assert ours.recv(100) == struct.pack("=iii", 0, 1, 1)
+        assert ours.makefile("rb").read() == struct.pack("=iii", 0, 1, 1)
         assert helper.wait(10) == 0
