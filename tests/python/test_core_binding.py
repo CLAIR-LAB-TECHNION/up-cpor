@@ -95,3 +95,24 @@ def test_a_run_reports_its_deadline():
     with pytest.raises(_core.Interrupted):
         run.deadline.check()
     assert run.counts == {} and run.seconds == {}
+
+
+def test_translation_to_a_classical_task():
+    pr = Problem(["p", "goal"])
+    pr.add_sensing_action("look", TRUE, 0)
+    pr.add_action("a", [P.code], [(TRUE, Q)])
+    pr.set_goal([Q.code])
+    deadline = _core.Run().deadline
+    form = _core.ConjunctiveForm(pr, deadline)
+    worlds = [_core.World(state, state) for state in (State([True, False]), State([False, False]))]
+    translation = _core.KnowledgeTranslation(form, worlds, deadline)
+    task = translation.task
+    look, act = task.operators
+    assert (task.initial, look.precondition) == ([], [])
+    assert act.precondition == [look.effects[0].add[0]]
+    assert task.goal == act.effects[0].add
+    assert translation.actions_of([0, 1]) == [0, 1]
+    with pytest.raises(IndexError):
+        translation.actions_of([2])
+    with pytest.raises(ValueError, match="world"):
+        _core.KnowledgeTranslation(form, [], deadline)
