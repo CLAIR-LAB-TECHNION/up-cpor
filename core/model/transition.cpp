@@ -30,11 +30,7 @@ State progress(const FormulaPool& formulas, const Action& action, const State& s
 }
 
 LiteralSet progress(const FormulaPool& formulas, const Action& action, const LiteralSet& known) {
-  const auto value_of = [&](int fact) -> std::optional<bool> {
-    if (known.contains({fact, true})) return true;
-    if (known.contains({fact, false})) return false;
-    return std::nullopt;
-  };
+  const auto value_of = [&](int fact) { return known.value(fact); };
   LiteralSet next = known;
   for (const Write& write : action.writes) {
     const std::optional<bool> before = value_of(write.fact);

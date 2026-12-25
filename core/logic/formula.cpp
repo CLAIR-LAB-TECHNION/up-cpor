@@ -100,15 +100,12 @@ Formula FormulaPool::substitute(Formula f, const std::function<Formula(int)>& re
   return image(f);
 }
 
-Formula FormulaPool::simplify(Formula f, const LiteralSet& known) {
-  Memo memo;
+Formula FormulaPool::simplify(Formula f, const LiteralSet& known, Memo& memo) {
   return substitute(
       f,
       [&](int fact) {
-        const Literal positive(fact, true);
-        if (known.contains(positive)) return Formula(true);
-        if (known.contains(~positive)) return Formula(false);
-        return Formula(positive);
+        const std::optional<bool> value = known.value(fact);
+        return value ? Formula(*value) : Formula(Literal(fact, true));
       },
       memo);
 }

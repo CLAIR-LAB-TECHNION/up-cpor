@@ -66,7 +66,11 @@ class FormulaPool {
   /// Replaces every fact p by replacement(p).
   Formula substitute(Formula f, const std::function<Formula(int)>& replacement, Memo& memo);
   /// Replaces the facts whose value is in `known` by that value.
-  Formula simplify(Formula f, const LiteralSet& known);
+  Formula simplify(Formula f, const LiteralSet& known, Memo& memo);
+  Formula simplify(Formula f, const LiteralSet& known) {
+    Memo memo;
+    return simplify(f, known, memo);
+  }
 
   /// The value of `f` where value(p) is the value of fact p, if it has one; three-valued.
   std::optional<bool> evaluate(Formula f, const std::function<std::optional<bool>(int)>& value) const;

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <vector>
+#include <optional>
 
 #include "util/bitset.hpp"
 
@@ -34,6 +35,12 @@ class LiteralSet {
 
   int facts() const { return static_cast<int>(codes_.size() / 2); }
   bool contains(Literal l) const { return codes_.test(l.code()); }
+  /// The value of a fact, if one of its literals is in the set.
+  std::optional<bool> value(int fact) const {
+    if (contains({fact, true})) return true;
+    if (contains({fact, false})) return false;
+    return std::nullopt;
+  }
   void insert(Literal l) { codes_.set(l.code(), true); }
   void erase(Literal l) { codes_.set(l.code(), false); }
   /// The members in ascending order.
