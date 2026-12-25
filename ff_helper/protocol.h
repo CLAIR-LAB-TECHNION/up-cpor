@@ -24,13 +24,12 @@ typedef struct {
   int32_t numbers;
 } FfResultHeader;
 
-enum FfOutcome { FF_PLAN, FF_EXHAUSTED, FF_TOO_MANY_EFFECTS };
+enum FfOutcome { FF_PLAN, FF_EXHAUSTED, FF_TOO_MANY_EFFECTS, FF_OUT_OF_MEMORY };
 
 /// The exit status of the helper when it has not answered. Each belongs to one place in the helper, and none is a
 /// status that a shell or a sanitizer uses.
 enum FfHelperFailure {
-  FF_HELPER_NO_MEMORY = 10,
-  FF_HELPER_NO_TASK,         // the socket was closed before the task was complete
+  FF_HELPER_NO_TASK = 10,    // the socket was closed before the task was complete
   FF_HELPER_MALFORMED_TASK,  // the numbers end inside a task
   FF_HELPER_NO_CALLER,       // the caller died, or closed the socket during the search
   FF_HELPER_NO_READER,       // the result could not be written

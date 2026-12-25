@@ -19,8 +19,6 @@ _Static_assert(sizeof(int) == sizeof(int32_t), "FF's numbers are the numbers of 
 static const int caller_socket = STDIN_FILENO;
 static pid_t caller;
 
-void out_of_memory(void) { exit(FF_HELPER_NO_MEMORY); }
-
 /// Fills `to` with the next `size` bytes from the caller.
 static void receive(void* to, size_t size) {
   char* next = to;
@@ -50,6 +48,8 @@ static _Noreturn void answer(enum FfOutcome outcome, const int* numbers, int cou
   send_bytes(numbers, (size_t)count * sizeof *numbers);
   exit(0);
 }
+
+void out_of_memory(void) { answer(FF_OUT_OF_MEMORY, NULL, 0); }
 
 /// The part of the task that has not been read yet.
 static int *numbers, *numbers_end;

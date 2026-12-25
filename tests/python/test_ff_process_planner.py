@@ -92,7 +92,6 @@ ANSWER = r"printf '\0\0\0\0\1\0\0\0\1\0\0\0' >&0"  # the plan of ONE_STEP
     "lines, outcome, reason",
     [
         (r"printf '\2\0\0\0\0\0\0\0' >&0", Outcome.CUT_OFF, "more effects"),
-        ("exit 10", Outcome.OUT_OF_MEMORY, "ran out of memory"),
         ("kill -KILL $$", Outcome.OUT_OF_MEMORY, "was killed"),
         ("kill -TERM $$", Outcome.INTERNAL_ERROR, "signal 15"),
         ("exit 12", Outcome.INTERNAL_ERROR, "status 12"),
@@ -206,10 +205,13 @@ def test_a_caller_without_standard_input():
         os.close(stdin)
 
 
-def test_a_caller_that_ignores_its_children():
+def test_a_caller_that_ignores_its_children(script):
     previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
     try:
         assert solve(ONE_STEP).plan == [1]
+        result = solve(ONE_STEP, script("exit 12"))
+        assert result.outcome == Outcome.INTERNAL_ERROR
+        assert "no exit status" in result.reason
     finally:
         signal.signal(signal.SIGCHLD, previous)
 
@@ -252,10 +254,10 @@ def start_helper(connection: socket.socket) -> subprocess.Popen:
 @pytest.mark.parametrize(
     "sent, status",
     [
-        pytest.param(message(ONE_STEP)[:-1], 11, id="the task is not complete"),
-        pytest.param(struct.pack("=qq3i", 3, 0, 1, 5, 0), 12, id="a list is longer than the task"),
-        pytest.param(struct.pack("=qq3i", 3, 0, 1, 0, 0), 12, id="the number of operators is missing"),
-        pytest.param(message(endless()), 13, id="the caller leaves during the search"),
+        pytest.param(message(ONE_STEP)[:-1], 10, id="the task is not complete"),
+        pytest.param(struct.pack("=qq3i", 3, 0, 1, 5, 0), 11, id="a list is longer than the task"),
+        pytest.param(struct.pack("=qq3i", 3, 0, 1, 0, 0), 11, id="the number of operators is missing"),
+        pytest.param(message(endless()), 12, id="the caller leaves during the search"),
     ],
 )
 def test_the_exit_status_tells_what_went_wrong(sent, status):
@@ -271,7 +273,7 @@ def test_an_answer_that_nobody_reads():
     with ours, theirs, start_helper(theirs) as helper:
         ours.shutdown(socket.SHUT_RD)
         ours.sendall(message(ONE_STEP))
-        assert helper.wait(10) == 14
+        assert helper.wait(10) == 13
 
 
 def test_the_number_of_effects_has_a_limit():

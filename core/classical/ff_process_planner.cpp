@@ -16,6 +16,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -149,8 +150,8 @@ class Helper {
   }
 
   /// Waits until the process has ended by itself, normally right after it has closed its end, and returns its status as
-  /// waitpid gives it.
-  int wait(Deadline& deadline) {
+  /// waitpid gives it. There is none if this process ignores its children or waits for them elsewhere too.
+  std::optional<int> wait(Deadline& deadline) {
     while (running()) {
       deadline.check();
       std::this_thread::sleep_for(std::chrono::microseconds(10));
@@ -187,26 +188,29 @@ class Helper {
   }
 
   bool running() {
-    if (running_) running_ = ::waitpid(pid_, &status_, WNOHANG) == 0;
+    if (!running_) return false;
+    int status = 0;
+    const pid_t ended = ::waitpid(pid_, &status, WNOHANG);
+    if (ended == pid_) status_ = status;
+    running_ = ended == 0;
     return running_;
   }
 
   Descriptor socket_;
   pid_t pid_ = 0;
   bool running_ = false;
-  int status_ = 0;
+  std::optional<int> status_;
 };
 
-ClassicalResult decode(const std::vector<char>& reply, int status) {
-  if (WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) {
+ClassicalResult decode(const std::vector<char>& reply, std::optional<int> status) {
+  if (status && WIFSIGNALED(*status) && WTERMSIG(*status) == SIGKILL) {
     return {Outcome::OutOfMemory, {}, "the FF helper was killed, as the system does when memory runs out"};
   }
-  if (WIFSIGNALED(status)) {
-    return {Outcome::InternalError, {}, "signal " + std::to_string(WTERMSIG(status)) + " ended the FF helper"};
+  if (status && WIFSIGNALED(*status)) {
+    return {Outcome::InternalError, {}, "signal " + std::to_string(WTERMSIG(*status)) + " ended the FF helper"};
   }
-  if (WEXITSTATUS(status) == FF_HELPER_NO_MEMORY) return {Outcome::OutOfMemory, {}, "the FF helper ran out of memory"};
-  if (WEXITSTATUS(status) != 0) {
-    return {Outcome::InternalError, {}, "the FF helper exited with status " + std::to_string(WEXITSTATUS(status))};
+  if (status && WEXITSTATUS(*status) != 0) {
+    return {Outcome::InternalError, {}, "the FF helper exited with status " + std::to_string(WEXITSTATUS(*status))};
   }
 
   FfResultHeader header{};
@@ -220,11 +224,14 @@ ClassicalResult decode(const std::vector<char>& reply, int status) {
     if (header.outcome == FF_EXHAUSTED) {
       return {Outcome::Exhausted, {}, "the search space of the classical task is exhausted"};
     }
+    if (header.outcome == FF_OUT_OF_MEMORY) return {Outcome::OutOfMemory, {}, "the FF helper ran out of memory"};
     if (header.outcome == FF_TOO_MANY_EFFECTS) {
       return {Outcome::CutOff, {}, "the classical task has more effects than FF can number"};
     }
   }
-  return {Outcome::InternalError, {}, "the FF helper gave no valid answer"};
+  return {Outcome::InternalError,
+          {},
+          status ? "the FF helper gave no valid answer" : "the FF helper gave no valid answer and left no exit status"};
 }
 
 }  // namespace
