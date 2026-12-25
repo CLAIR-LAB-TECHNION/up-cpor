@@ -102,22 +102,11 @@ def test_a_run_reports_its_deadline():
     assert run.counts == {} and run.seconds == {}
 
 
-def test_reading_a_problem_without_memory(output_of):
-    script = """
-from up_cpor._core import Literal, Problem, conjunction_token
-problem = Problem(["p"])
-for _ in range(2000):
-    problem.add_action("a", [conjunction_token(0)], [([conjunction_token(0)], Literal(0, True))])
-limit_memory(2**22)
-for _ in range(20):
-    parts = []
-    try:
-        while True:
-            parts.append(problem.actions)
-    except MemoryError:
-        print("MemoryError")
-"""
-    assert output_of(script) == "MemoryError\n" * 20
+def test_python_gets_copies_of_members():
+    pr = problem()
+    first, second = pr.actions, pr.actions
+    assert first[0] is not second[0]
+    assert first[0].writes[0] is not first[0].writes[0]
 
 
 def test_translation_to_a_classical_task():

@@ -1070,26 +1070,8 @@ wheels = [
 
 [[package]]
 name = "pybind11"
-version = "3.1.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/76/f3/95b0f40b31df41dbfe6bb0857419c9442c15839cbac4796f1c26ae0b6081/pybind11-3.1.0.tar.gz", hash = "sha256:a1cc06b524ab3edca51f8ad3895f9c4fa20b8b19283173dff4ae781449dc9639", size = 603746, upload-time = "2026-08-06T23:33:00.675Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/33/fd/8762f7ee3e4e4be6d1d846cffb4916dd9bb02b2f800d3603718a0efe494c/pybind11-3.1.0-py3-none-any.whl", hash = "sha256:b8488090f8acffbcb6b5d6a85571a6827a0a2981ffb75e5a0b27b87c4a6b7dd0", size = 319402, upload-time = "2026-08-06T23:32:59.047Z" },
-]
-
-[package.optional-dependencies]
-global = [
-    { name = "pybind11-global" },
-]
-
-[[package]]
-name = "pybind11-global"
-version = "3.1.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/fb/28/fa97e0c3eb41db6ca8f1df15cb7bcb6bcfa87bb17f7cd757fb4651136b9d/pybind11_global-3.1.0.tar.gz", hash = "sha256:ba63ced81e1ae5c7b4f704d6adedec6ce1d80fbf9a2ab557a2ca380f29eb3320", size = 603590, upload-time = "2026-08-06T23:33:09.499Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/6c/092eb2f7f85f39fe8b89ff79dd145ee08dc12680dceb1d5dbe07c335b330/pybind11_global-3.1.0-py3-none-any.whl", hash = "sha256:ae4ce119e9f0d7a2ef2372a6bd70d7906073a67a7d7c759023601a629c4bbd36", size = 588537, upload-time = "2026-08-06T23:33:08.082Z" },
-]
+version = "3.2.0a0"
+source = { git = "https://github.com/pybind/pybind11?rev=42fe7c069ef0a05fd4ca9780d58eb9bebc8030d0#42fe7c069ef0a05fd4ca9780d58eb9bebc8030d0" }
 
 [[package]]
 name = "pygments"
@@ -1480,7 +1462,7 @@ dev = [
     { name = "mypy" },
     { name = "ninja" },
     { name = "pre-commit" },
-    { name = "pybind11", extra = ["global"] },
+    { name = "pybind11" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-timeout" },
@@ -1506,7 +1488,7 @@ dev = [
     { name = "mypy" },
     { name = "ninja" },
     { name = "pre-commit" },
-    { name = "pybind11", extras = ["global"] },
+    { name = "pybind11", git = "https://github.com/pybind/pybind11?rev=42fe7c069ef0a05fd4ca9780d58eb9bebc8030d0" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-timeout" },

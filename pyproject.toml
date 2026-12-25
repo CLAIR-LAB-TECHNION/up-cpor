@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [build-system]
-requires = ["scikit-build-core==1.2.1", "pybind11==3.1.0"]
+requires = [
+    "scikit-build-core==1.2.1",
+    # 3.1 crashes if there is no memory for a Python object: https://github.com/pybind/pybind11/pull/6244
+    "pybind11 @ git+https://github.com/pybind/pybind11@42fe7c069ef0a05fd4ca9780d58eb9bebc8030d0",
+]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -25,7 +29,7 @@ dev = [
     "mypy",
     "ninja",
     "pre-commit",
-    "pybind11[global]",
+    "pybind11 @ git+https://github.com/pybind/pybind11@42fe7c069ef0a05fd4ca9780d58eb9bebc8030d0",
     "pytest",
     "pytest-cov",
     "pytest-timeout",
