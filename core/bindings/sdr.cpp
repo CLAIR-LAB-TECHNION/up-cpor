@@ -34,7 +34,13 @@ void register_planning_failure(py::module_& m) {
 
 void bind_sdr(py::module_& m) {
   register_planning_failure(m);
-  py::classh<Sampler>(m, "Sampler");
+  py::classh<Sampler>(m, "Sampler")
+      .def(
+          "sample",
+          [](const Sampler& sampler, const Belief& belief, int size, Run& run) {
+            return sampler.sample(belief, size, run.rng);
+          },
+          py::arg("belief"), py::arg("size"), py::arg("run"), py::call_guard<py::gil_scoped_release>());
   py::classh<RandomSampler, Sampler>(m, "RandomSampler").def(py::init<const Problem&>(), py::arg("problem"));
   py::classh<DiverseSampler, Sampler>(m, "DiverseSampler").def(py::init<const Problem&>(), py::arg("problem"));
 

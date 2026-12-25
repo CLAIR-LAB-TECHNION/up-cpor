@@ -29,6 +29,11 @@ class CporPlanner {
 
   const PlanGraph& graph() const { return graph_; }
 
+  /// What the plan from a node on needs to be reused, or nothing if the node is not finished or reuse is off.
+  const ClosedNodes::Requirements* requirements(int node) const {
+    return closed_ && closed_->requirements(node) ? &*closed_->requirements(node) : nullptr;
+  }
+
  private:
   /// The place in the graph where a node is to be attached: next[value] of a node, or the root.
   struct Edge {

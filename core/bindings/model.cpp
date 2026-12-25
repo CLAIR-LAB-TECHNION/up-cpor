@@ -70,6 +70,7 @@ void bind_model(py::module_& m) {
              return set;
            }),
            py::arg("facts"), py::arg("literals"))
+      .def("literals", &LiteralSet::literals)
       .def("__contains__", [](const LiteralSet& set, Literal l) {
         check_fact(l.fact(), set.facts());
         return set.contains(l);
@@ -139,6 +140,9 @@ void bind_model(py::module_& m) {
       .def(
           "postfix", [](const Problem& p, Formula f) { return p.formulas.to_postfix(f); }, py::arg("formula"))
       .def(
+          "text", [](const Problem& p, Formula f) { return text(p, p.formulas, f); }, py::arg("formula"),
+          "The formula with the names of the facts.")
+      .def(
           "is_hidden",
           [](const Problem& p, int fact) {
             check_fact(fact, p.facts());
@@ -148,6 +152,9 @@ void bind_model(py::module_& m) {
       .def(
           "holds", [](const Problem& p, Formula f, const State& s) { return holds(p.formulas, f, s); },
           py::arg("formula"), py::arg("state"))
+      .def(
+          "action", [](const Problem& p, int action) -> const Action& { return p.actions.at(action); },
+          py::arg("action"), py::return_value_policy::reference_internal)
       .def(
           "progress",
           [](const Problem& p, int action, const State& s) { return progress(p.formulas, p.actions.at(action), s); },
