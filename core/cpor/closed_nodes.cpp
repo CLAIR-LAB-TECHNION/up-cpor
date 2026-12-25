@@ -108,17 +108,18 @@ ClosedNodes::Requirements ClosedNodes::after_sensing(const Node& node, const Act
                                                      const Requirements& if_false, const Requirements& if_true) const {
   Requirements result{LiteralSet(problem_.facts()), {}, {}};
   std::set<int> hidden{*action.observed};
-  for (const Requirements* next : {&if_false, &if_true}) {
-    const Literal observed(*action.observed, next == &if_true);
+  for (bool value : {false, true}) {
+    const Requirements& next = value ? if_true : if_false;
+    const Literal observed(*action.observed, value);
     const auto relevant = [&](Literal l) { return component_[l.fact()] == component_[observed.fact()]; };
-    hidden.insert(next->hidden.begin(), next->hidden.end());
-    for (const auto& [literal, sets] : next->observations) {
+    hidden.insert(next.hidden.begin(), next.hidden.end());
+    for (const auto& [literal, sets] : next.observations) {
       for (Observations set : sets) {
         if (relevant(literal)) set.insert(std::upper_bound(set.begin(), set.end(), observed), observed);
         add_minimal(result.observations[literal], std::move(set));
       }
     }
-    for (Literal l : next->known.literals()) {
+    for (Literal l : next.known.literals()) {
       if (l.fact() == observed.fact()) continue;
       if (node.known.contains(l)) {
         result.known.insert(l);

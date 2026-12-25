@@ -170,6 +170,33 @@ TEST_CASE("a plan is reused only where its observations prove the same") {
   CHECK_FALSE(closed.find(x.situation()));
 }
 
+TEST_CASE("both outcomes of a sensing action count if they lead to the same node") {
+  // The plan senses q, whatever that shows goes on with sensing r, and then needs p. It was made where c holds; where
+  // c is false, r proves p only together with q.
+  const Literal c(0, true), q(1, true), r(2, true), p(3, true), done(4, true);
+  Fixture x({"c", "q", "r", "p", "done"});
+  FormulaPool& pool = x.problem->formulas;
+  x.problem->initial.known.insert(~done);
+  x.problem->initial.constraints = {pool.disjunction({~c, ~r, p}), pool.disjunction({~q, ~r, p})};
+  x.problem->goal = done;
+  const int sense_q = x.sense(q), sense_r = x.sense(r), finish = x.act(p, {done}), without_r = x.act(~r, {done});
+  ClosedNodes closed(*x.problem);
+  const Situation with_c = x.situation().after(c), with_q = with_c.after(q);
+  const int root = x.node(closed, -1, sense_q, with_c);
+  const int shared = x.node(closed, root, sense_r, with_q);
+  const int if_r = x.node(closed, shared, finish, with_q.after(r));
+  const int if_not_r = x.node(closed, shared, without_r, with_q.after(~r));
+  x.graph.nodes[root].next = {shared, shared};
+  x.graph.nodes[shared].next = {if_not_r, if_r};
+  for (int leaf : {if_r, if_not_r}) {
+    x.graph.nodes[leaf].next[0] = kGoal;
+    closed.successor_closed(x.graph, leaf);
+  }
+  CHECK(closed.requirements(root)->observations.at(p) == Sets{{~q, r}, {q, r}});
+  CHECK(closed.find(with_c) == shared);
+  CHECK_FALSE(closed.find(x.situation().after(~c)));
+}
+
 TEST_CASE("only the smallest observation sets are kept, and observations about other things stay out") {
   // a implies p; b has nothing to do with them.
   const Literal a(0, true), b(1, true), p(2, true);
