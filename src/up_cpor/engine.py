@@ -17,7 +17,7 @@ import logging
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import copy
 from dataclasses import dataclass, fields
 from os import PathLike
@@ -63,7 +63,8 @@ class Parameters:
     they are replaced, 2 also the branches and the parts of the plan that are reused, 3 also all questions about what
     is known."""
     trace_path: str | PathLike[str] | None = None
-    """A file for the same reports, the ground problem and the plan graph, with one JSON object per line."""
+    """A file for the same reports, the ground problem and, unless time or memory ran out, the plan graph, with one
+    JSON object per line."""
 
     def __post_init__(self) -> None:
         self._require("random_seed", _is_integer(self.random_seed, 0, 2**64 - 1), "an integer from 0 to 2**64 - 1")
@@ -143,7 +144,10 @@ DEFAULT_COMPONENTS = Components(
 
 
 class _Reporter:
-    """Passes on what happens in a solve: to the log, to a stream of the caller and to the trace file."""
+    """Passes on what happens in a solve: to the log, to a stream of the caller and to the trace file.
+
+    A report that cannot be written raises an exception, which ends the solve.
+    """
 
     def __init__(self, stream: IO[str] | None):
         self._stream = stream
@@ -153,8 +157,12 @@ class _Reporter:
         self._file = open(trace_path, "w", buffering=1)  # noqa: SIM115
 
     def close(self) -> None:
+        """Never raises: it follows every solve, also one that ends because the file cannot be written."""
         if self._file:
-            self._file.close()
+            try:
+                self._file.close()
+            except OSError as error:
+                logger.error("the trace file is not complete: %s", error)
 
     def __call__(self, event: _core.TraceEvent) -> None:
         is_plan = event.level == _core.TraceLevel.PLANS
@@ -182,6 +190,7 @@ class _Work:
         self._components = components
         self.reporter = _Reporter(stream)
         self.run = _core.Run(parameters.random_seed, _core.TraceLevel(parameters.verbosity), self.reporter)
+        self.deadline = self.run.deadline
         self.counts: dict[str, int] = {}
         self.stage = ""
         self._seconds: defaultdict[str, float] = defaultdict(float)
@@ -206,16 +215,19 @@ class _Work:
         with self.during("grounding"):
             if self._parameters.trace_path is not None:
                 self.reporter.open(self._parameters.trace_path)
-            self.problem = ground(problem, self.run.deadline)
+            self.problem = ground(problem, self.deadline)
             core = self.problem.core
             self.counts |= {"facts": len(self.problem.fluents), "actions": len(self.problem.actions)}
-            self.reporter.record("problem", lambda: dump.problem(core))
+            self.reporter.record("problem", lambda: dump.problem(core, self.deadline))
         with self.during("planning"):
             sampler = SAMPLERS[self._parameters.sampler](core)
             planner = _core.OnlinePlanner(
                 core, self._components.classical_planner, sampler, self._parameters.sample_size, self.run
             )
             return planner, self._components.initial_belief(core, self.run)
+
+    def record_graph(self, graph: _core.PlanGraph) -> None:
+        self.reporter.record("plan_graph", lambda: dump.plan_graph(self.problem.core, graph, self.deadline))
 
     def metrics(self) -> dict[str, str]:
         seconds = dict(self._seconds) | self.run.seconds
@@ -302,41 +314,44 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
         for name, value in (("heuristic", heuristic), ("warm_start_plan", warm_start_plan)):
             if value is not None:
                 warn(f"{self.name} ignores {name}", stacklevel=3)
-        plan = None
         with _Work(self._parameters, self._components_for(problem.environment), output_stream) as work:
-            work.run.deadline.start(timeout)
             try:
+                work.deadline.start(timeout)
                 plan = self._plan(problem, work)
-            except Exception as error:
-                status, reason = _explain(error)
-                if status == Status.INTERNAL_ERROR:
-                    logger.error("%s", reason, exc_info=error)
-            metrics = work.metrics()
-            if plan is not None:
                 status = Status.SOLVED_SATISFICING
+                metrics = work.metrics()
                 message = (
                     f"a plan with {metrics['nodes']} nodes, after {metrics.get('classical_planner_calls', 0)} classical"
                     f" plans; {metrics.get('reuse', 0)} branches go on with a part that was made for another one"
                 )
-            else:
-                metrics |= {"stage": work.stage, "reason": reason}
-                message = f"{work.stage} ended after {work.run.deadline.elapsed():.1f} s: {reason}"
-            work.reporter.say(f"{status.name}: {message}")
-        level = LogLevel.ERROR if plan is None else LogLevel.INFO
-        return PlanGenerationResult(status, plan, self.name, metrics, [LogMessage(level, message)])
+                work.reporter.say(f"{status.name}: {message}")
+                return PlanGenerationResult(status, plan, self.name, metrics, [LogMessage(LogLevel.INFO, message)])
+            except Exception as error:
+                status, reason = _explain(error)
+                if status == Status.INTERNAL_ERROR:
+                    logger.error("%s", reason, exc_info=error)
+            metrics = work.metrics() | {"stage": work.stage, "reason": reason}
+            message = f"{work.stage} ended after {work.deadline.elapsed():.1f} s: {reason}"
+            with suppress(Exception):  # the output stream may be what failed
+                work.reporter.say(f"{status.name}: {message}")
+            return PlanGenerationResult(status, None, self.name, metrics, [LogMessage(LogLevel.ERROR, message)])
 
     def _plan(self, problem: AbstractProblem, work: _Work) -> ContingentPlan:
         planner, belief = work.prepare(problem)
         with work.during("planning"):
             options = self._parameters
             cpor = _core.CporPlanner(planner, belief, continue_plan=options.continue_plan, reuse=options.reuse)
+            graph = cpor.graph
             try:
                 cpor.solve()
+            except _core.PlanningFailure:
+                work.record_graph(graph)
+                raise
             finally:
-                work.counts["nodes"] = len(cpor.graph)
-                work.reporter.record("plan_graph", lambda: dump.plan_graph(work.problem.core, cpor))
+                work.counts["nodes"] = len(graph)
         with work.during("export"):
-            return contingent_plan(cpor.graph, work.problem, work.run.deadline)
+            work.record_graph(graph)
+            return contingent_plan(graph, work.problem, work.deadline)
 
 
 class ActionSelectionError(UPException):
@@ -395,7 +410,7 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
     @contextmanager
     def _call(self) -> Iterator[None]:
         """Limits the time of a call and says in the words of unified-planning why it failed."""
-        self._work.run.deadline.start(self._timeout)
+        self._work.deadline.start(self._timeout)
         try:
             yield
         except Exception as error:

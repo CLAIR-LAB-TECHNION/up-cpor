@@ -12,10 +12,15 @@ from up_cpor._core import Formula, Literal
 from up_cpor.grounding import GroundProblem, observed_value
 
 
-def problem(core: _core.Problem) -> dict[str, Any]:
-    """The facts, the initial condition, the actions and the goal of a problem."""
+def problem(core: _core.Problem, deadline: _core.Deadline | None = None) -> dict[str, Any]:
+    """The facts, the initial condition, the actions and the goal of a problem.
+
+    Raises Interrupted when the deadline has passed.
+    """
+    deadline = deadline or _core.Run().deadline
     actions = []
     for action in core.actions:
+        deadline.check()
         entry: dict[str, Any] = {"name": action.name, "precondition": core.text(action.precondition)}
         if action.observed is None:
             entry["effects"] = [
@@ -60,15 +65,17 @@ def belief(problem: GroundProblem, history: Iterable[tuple[ActionInstance, Mappi
     }
 
 
-def plan_graph(core: _core.Problem, planner: _core.CporPlanner) -> dict[str, Any]:
-    """The plan graph as far as it was built, and what each finished node needs to be reused.
+def plan_graph(core: _core.Problem, graph: _core.PlanGraph, deadline: _core.Deadline | None = None) -> dict[str, Any]:
+    """The plan graph as far as it was built.
 
     A successor is the number of a node, "goal" where the goal is known, or "open" where nothing was planned yet.
+    Raises Interrupted when the deadline has passed.
     """
-    graph = planner.graph
+    deadline = deadline or _core.Run().deadline
     special = {_core.PlanGraph.GOAL: "goal", _core.PlanGraph.OPEN: "open"}
     nodes = []
     for number, node in enumerate(graph.nodes):
+        deadline.check()
         action = core.action(node.action)
         after = [special.get(successor, successor) for successor in node.next]
         entry: dict[str, Any] = {"node": number, "action": action.name}
@@ -76,17 +83,20 @@ def plan_graph(core: _core.Problem, planner: _core.CporPlanner) -> dict[str, Any
             entry["next"] = after[0]
         else:
             entry["if_false"], entry["if_true"] = after
-        if requirements := planner.requirements(number):
-            entry["needs"] = {
-                "known": _texts(core, requirements.known.literals()),
-                "hidden": [core.fact_names[fact] for fact in requirements.hidden],
-                "proofs": [
-                    {"of": core.text(Formula(literal)), "from": [_texts(core, observed) for observed in sets]}
-                    for literal, sets in requirements.observations.items()
-                ],
-            }
         nodes.append(entry)
     return {"root": special.get(graph.root, graph.root), "nodes": nodes}
+
+
+def requirements(core: _core.Problem, needs: _core.Requirements) -> dict[str, Any]:
+    """What a finished node of a plan graph needs to be reused."""
+    return {
+        "known": _texts(core, needs.known.literals()),
+        "hidden": [core.fact_names[fact] for fact in needs.hidden],
+        "proofs": [
+            {"of": core.text(Formula(literal)), "from": [_texts(core, observed) for observed in sets]}
+            for literal, sets in needs.observations.items()
+        ],
+    }
 
 
 def _texts(core: _core.Problem, literals: Iterable[Literal]) -> list[str]:

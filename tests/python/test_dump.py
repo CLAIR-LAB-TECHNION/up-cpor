@@ -84,22 +84,26 @@ def test_a_belief():
 
 
 def test_a_plan_graph():
-    """A finished node says what a belief must satisfy for the plan from there on to be used."""
+    """The requirements of a finished node say what a belief must satisfy for the plan from there on to be used."""
     core = problem().core
     run = _core.Run()
     online = _core.OnlinePlanner(core, DEFAULT_COMPONENTS.classical_planner, _core.RandomSampler(core), 2, run)
     planner = _core.CporPlanner(online, _core.RegressionBelief(core, run))
-    assert dump.plan_graph(core, planner) == {"root": "open", "nodes": []}
+    assert dump.plan_graph(core, planner.graph) == {"root": "open", "nodes": []}
     planner.solve()
-    graph = json.loads(json.dumps(dump.plan_graph(core, planner)))
+    graph = json.loads(json.dumps(dump.plan_graph(core, planner.graph)))
     assert graph["root"] == 0
     look, *others = graph["nodes"]
     assert look["action"] == "look"
-    assert look["needs"]["known"] == []
-    assert look["needs"]["hidden"] == ["p", "q"]
-    proofs = {proof["of"]: proof["from"] for proof in look["needs"]["proofs"]}
-    assert proofs == {"p": [["not q"]], "not p": [["q"]]}
     finish, swap = (next(node for node in others if node["action"] == name) for name in ("finish", "swap"))
     assert (look["if_false"], look["if_true"]) == (finish["node"], swap["node"])
     assert (finish["next"], swap["next"]) == ("goal", finish["node"])
-    assert finish["needs"]["known"] == ["p"]
+    needs = json.loads(json.dumps(dump.requirements(core, planner.requirements(look["node"]))))
+    assert (needs["known"], needs["hidden"]) == ([], ["p", "q"])
+    proofs = {proof["of"]: proof["from"] for proof in needs["proofs"]}
+    assert proofs == {"p": [["not q"]], "not p": [["q"]]}
+    assert dump.requirements(core, planner.requirements(finish["node"]))["known"] == ["p"]
+    run.deadline.start(0)
+    for call in (lambda: dump.plan_graph(core, planner.graph, run.deadline), lambda: dump.problem(core, run.deadline)):
+        with pytest.raises(_core.Interrupted):
+            call()

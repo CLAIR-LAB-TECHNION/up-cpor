@@ -6,12 +6,14 @@ import io
 import json
 import logging
 import os
+import re
 import signal
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -121,18 +123,18 @@ def endless() -> Problem:
 class Scripted(_core.ClassicalPlanner):
     """Does what it is told in one call after another; plans with FF for None and after the last one."""
 
-    def __init__(self, *script: ClassicalResult | Exception | None):
+    def __init__(self, *script: ClassicalResult | BaseException | None):
         super().__init__()
         self.script = list(script)
 
     def solve(self, task, deadline):
         answer = self.script.pop(0) if self.script else None
-        if isinstance(answer, Exception):
+        if isinstance(answer, BaseException):
             raise answer
         return answer or DEFAULT_COMPONENTS.classical_planner.solve(task, deadline)
 
 
-def scripted(*script: ClassicalResult | Exception | None) -> Components:
+def scripted(*script: ClassicalResult | BaseException | None) -> Components:
     return DEFAULT_COMPONENTS._replace(classical_planner=Scripted(*script))
 
 
@@ -459,7 +461,7 @@ def test_verbosity_and_the_output_stream(caplog):
 
 
 def test_the_trace_file(tmp_path):
-    """It has the problem, the reports and the plan graph, also if this is not finished. A new solve starts it anew."""
+    """It has the problem, the reports and the plan graph, also where planning failed. A new solve starts it anew."""
     components = scripted()
     planner = CPORImpl(trace_path=tmp_path / "trace", verbosity=2, _components=components)
     for script, is_open in (([], False), ([None, answer(Outcome.CUT_OFF)], True)):
@@ -471,10 +473,46 @@ def test_the_trace_file(tmp_path):
         assert ("open" in (graph["nodes"][0]["if_false"], graph["nodes"][0]["if_true"])) == is_open
 
 
-def test_a_trace_file_that_cannot_be_written(tmp_path):
-    result = CPORImpl(trace_path=tmp_path / "missing" / "trace").solve(rooms())
-    assert result.status == Status.INTERNAL_ERROR
-    assert "FileNotFoundError" in result.metrics["reason"]
+@pytest.mark.parametrize(
+    "error",
+    [answer(Outcome.INTERRUPTED), MemoryError(), KeyboardInterrupt()],
+    ids=["time limit", "no memory", "Ctrl-C"],
+)
+def test_no_plan_graph_is_written_when_there_is_no_time_or_memory_for_it(tmp_path, error):
+    with suppress(KeyboardInterrupt):
+        result = CPORImpl(trace_path=tmp_path / "trace", _components=scripted(None, error)).solve(rooms())
+        assert result.status in (Status.TIMEOUT, Status.MEMOUT)
+        assert result.metrics["nodes"] == "1"
+    assert [line["event"] for line in lines(tmp_path / "trace")] == ["problem"]
+
+
+@pytest.fixture(params=["missing file", "full disk"])
+def unwritable(request, tmp_path):
+    path = tmp_path / "missing" / "trace" if request.param == "missing file" else Path("/dev/full")
+    if request.param == "full disk" and not path.exists():
+        pytest.skip("there is no device that is always full")
+    return path
+
+
+def test_a_trace_file_that_cannot_be_written(unwritable):
+    result = CPORImpl(trace_path=unwritable).solve(rooms())
+    assert (result.status, result.plan) == (Status.INTERNAL_ERROR, None)
+    assert re.match("FileNotFoundError|OSError", result.metrics["reason"])
+    with pytest.raises(ActionSelectionError) as error:
+        SDRImpl(rooms(), trace_path=unwritable)
+    assert error.value.status == Status.INTERNAL_ERROR
+
+
+@pytest.mark.parametrize("problem", [rooms(), without(rooms(), "finish")], ids=["plan", "no plan"])
+def test_an_output_stream_that_cannot_be_written(problem):
+    class Closed(io.StringIO):
+        def write(self, text):
+            raise BrokenPipeError
+
+    expected = CPORImpl().solve(problem).status
+    result = CPORImpl().solve(problem, output_stream=Closed())
+    assert result.plan is None
+    assert result.status == (Status.INTERNAL_ERROR if expected == Status.SOLVED_SATISFICING else expected)
 
 
 def test_the_package_logs_nothing_unless_asked_to():
