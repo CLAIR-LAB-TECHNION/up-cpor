@@ -5,17 +5,35 @@
 #include <new>
 
 int allocations_left = 0;
+std::size_t allocated_bytes = 0;
+
+namespace {
+
+constexpr std::size_t kHeader = alignof(std::max_align_t);  // before the memory, for its size
+
+}  // namespace
+
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+  void* const block = std::malloc(kHeader + size);
+  if (!block) return nullptr;
+  *static_cast<std::size_t*>(block) = size;
+  allocated_bytes += size;
+  return static_cast<char*>(block) + kHeader;
+}
 
 void* operator new(std::size_t size) {
   if (allocations_left > 0) {
     --allocations_left;
     if (allocations_left == 0) throw std::bad_alloc();
   }
-  if (void* memory = std::malloc(size)) return memory;
+  if (void* memory = operator new(size, std::nothrow)) return memory;
   throw std::bad_alloc();
 }
 
-void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return std::malloc(size); }
-
-void operator delete(void* memory) noexcept { std::free(memory); }
-void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+void operator delete(void* memory) noexcept {
+  if (!memory) return;
+  void* const block = static_cast<char*>(memory) - kHeader;
+  allocated_bytes -= *static_cast<std::size_t*>(block);
+  std::free(block);
+}
+void operator delete(void* memory, std::size_t) noexcept { operator delete(memory); }

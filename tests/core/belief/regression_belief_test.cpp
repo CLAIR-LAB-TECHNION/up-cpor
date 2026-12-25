@@ -349,18 +349,72 @@ TEST_CASE("a query that runs out of memory can be repeated") {
   CHECK(failures > 10000);
 }
 
+namespace {
+
+/// Three hidden facts. An action changes x if y holds, or y if x holds, and p becomes true if x was true. So the
+/// formula of p gets a new part with every step.
+struct Accumulation {
+  const Literal x{0, true}, y{1, true}, p{2, true};
+  static constexpr int kChangeX = 0, kChangeY = 1;
+
+  Accumulation() {
+    for (const auto& [changed, if_holds] : {std::pair(x, y), std::pair(y, x)}) {
+      problem->add_action("change", Formula(true),
+                          {{conjunction(*problem, {if_holds, ~changed}), changed},
+                           {conjunction(*problem, {if_holds, changed}), ~changed},
+                           {x, p}});
+    }
+  }
+
+  std::shared_ptr<Problem> problem = std::make_shared<Problem>(std::vector<std::string>{"x", "y", "p"});
+};
+
+}  // namespace
+
+TEST_CASE("a fact whose formula gets longer with every step") {
+  const Accumulation a;
+  Rng rng(4);
+  Belief::Ptr belief = checked_belief(a.problem);  // compares every answer
+  for (int step = 0; step < 100; ++step) {
+    belief = belief->apply(rng.coin() ? Accumulation::kChangeX : Accumulation::kChangeY);
+    CHECK_FALSE(belief->entails(a.p));
+    belief->entails(a.p, {a.x});
+    belief->entails(a.p, {a.y});
+    belief->world({a.y});
+    belief->observe(~a.p)->world({a.x, a.y});
+  }
+}
+
+TEST_CASE("memory is linear in the number of steps") {
+  const Accumulation a;
+  constexpr int kSteps = 4000;
+  const std::size_t before = allocated_bytes;
+  std::vector<Belief::Ptr> beliefs{regression_belief(a.problem)};
+  for (int step = 0; step < kSteps; ++step) beliefs.push_back(beliefs.back()->apply(Accumulation::kChangeX));
+  CHECK((allocated_bytes - before) / kSteps < 1000);
+}
+
+TEST_CASE("beliefs that were destroyed leave no formulas behind") {
+  const Accumulation a;
+  Rng rng(5);
+  const Belief::Ptr root = regression_belief(a.problem);
+  const std::size_t before = allocated_bytes;
+  for (int history = 0; history < 200; ++history) {
+    Belief::Ptr belief = root;
+    for (int step = 0; step < 100; ++step) belief = belief->apply(static_cast<int>(rng.below(2)));
+  }
+  CHECK(allocated_bytes - before < 100 * 1000);
+}
+
 TEST_CASE("a history of 20,000 steps on a small stack") {
-  // x' = x xor y, so x depends on both hidden facts after every step.
-  auto problem = std::make_shared<Problem>(std::vector<std::string>{"x", "y"});
-  const Literal x(0, true), y(1, true);
-  problem->add_action("flip", Formula(true),
-                      {{conjunction(*problem, {y, ~x}), x}, {conjunction(*problem, {y, x}), ~x}});
+  const Accumulation a;
   on_small_stack(256, [&] {
-    Belief::Ptr belief = regression_belief(problem);
-    for (int step = 0; step < 20000; ++step) belief = belief->apply(0);
-    CHECK_FALSE(belief->entails(x));
-    CHECK_FALSE(belief->entails(x, {~y}));
-    CHECK_FALSE(belief->witness(x)->current[0]);
-    CHECK(belief->observe(x)->world({y})->initial.satisfies(x));
+    Belief::Ptr belief = regression_belief(a.problem);
+    for (int step = 0; step < 20000; ++step) belief = belief->apply(Accumulation::kChangeX);
+    CHECK_FALSE(belief->entails(a.x));
+    CHECK_FALSE(belief->entails(a.x, {~a.y}));
+    CHECK(belief->entails(a.p, {a.x}));
+    CHECK_FALSE(belief->witness(a.x)->current[0]);
+    CHECK(belief->observe(a.x)->world({a.y})->initial.satisfies(a.x));
   });
 }

@@ -23,6 +23,7 @@ namespace cpor {
 ///
 /// A fact whose value is known is replaced by the value, so formulas remain only for what depends on hidden facts. They
 /// share their parts, also between beliefs: an action adds to them in proportion to its effects, a query adds nothing.
+/// Formulas that only destroyed beliefs used are dropped when they may have come to outnumber the others.
 class RegressionBelief : public Belief {
  public:
   RegressionBelief(const std::shared_ptr<const Problem>& problem, const std::shared_ptr<Run>& run);
@@ -37,12 +38,10 @@ class RegressionBelief : public Belief {
   std::optional<World> witness(Formula f) const override;
 
  private:
-  /// What all beliefs of one problem share.
-  struct Shared {
-    std::shared_ptr<const Problem> problem;
-    std::shared_ptr<Run> run;
-    FormulaPool formulas;
-  };
+  /// By fact: a formula that holds in a possible initial state if and only if the fact holds now. Only facts that are
+  /// not known have a meaningful one.
+  using Regressed = std::vector<Formula>;
+  struct Shared;
   class Operation;
 
   /// The regression of `f` through the history. `memo` may be reused.
@@ -63,9 +62,7 @@ class RegressionBelief : public Belief {
   std::shared_ptr<Shared> shared_;
   InitialBelief::Ptr initial_;
   mutable LiteralSet known_;
-  /// By fact: a formula that holds in a possible initial state if and only if the fact holds now. Only facts that are
-  /// not known have a meaningful one.
-  std::shared_ptr<const std::vector<Formula>> regressed_;
+  std::shared_ptr<const Regressed> regressed_;
 };
 
 }  // namespace cpor

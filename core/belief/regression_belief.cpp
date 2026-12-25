@@ -9,6 +9,32 @@
 
 namespace cpor {
 
+/// What all beliefs of one problem share.
+struct RegressionBelief::Shared {
+  std::shared_ptr<const Problem> problem;
+  std::shared_ptr<Run> run;
+  FormulaPool formulas;
+  std::vector<std::weak_ptr<Regressed>> regressed;  // what apply() built, also for beliefs that were destroyed since
+  std::size_t next_drop = 0;                        // the size at which drop_unused() acts again
+
+  std::size_t size() const { return formulas.size() + regressed.size(); }
+
+  /// Drops what only destroyed beliefs used if the size has doubled since the last time.
+  void drop_unused() {
+    if (size() < next_drop) return;
+    std::vector<Regressed*> used;
+    std::vector<std::weak_ptr<Regressed>> of_living;
+    for (const std::weak_ptr<Regressed>& entry : regressed) {
+      if (entry.expired()) continue;
+      used.push_back(entry.lock().get());
+      of_living.push_back(entry);
+    }
+    formulas.keep_only(problem->formulas.size(), used);
+    regressed = std::move(of_living);
+    next_drop = 2 * size();
+  }
+};
+
 /// One call of the interface: checks the deadline, takes the time, and forgets the formulas that the call added to the
 /// pool unless they are kept.
 class RegressionBelief::Operation {
@@ -35,13 +61,13 @@ class RegressionBelief::Operation {
 };
 
 RegressionBelief::RegressionBelief(const std::shared_ptr<const Problem>& problem, const std::shared_ptr<Run>& run)
-    : shared_(std::make_shared<Shared>(Shared{problem, run, problem->formulas})),
+    : shared_(std::make_shared<Shared>(Shared{problem, run, problem->formulas, {}})),
       initial_(std::make_shared<InitialBelief>(*problem, run)),
       known_(initial_->known()) {
-  std::vector<Formula> unchanged;
+  Regressed unchanged;
   unchanged.reserve(problem->facts());
   for (int p = 0; p < problem->facts(); ++p) unchanged.emplace_back(Literal(p, true));
-  regressed_ = std::make_shared<const std::vector<Formula>>(std::move(unchanged));
+  regressed_ = std::make_shared<const Regressed>(std::move(unchanged));
 }
 
 Formula RegressionBelief::through_history(Formula f, FormulaPool::Memo& memo) const {
@@ -105,7 +131,7 @@ Belief::Ptr RegressionBelief::apply(int action) const {
   const Action& a = shared_->problem->actions.at(action);
   auto next = std::make_shared<RegressionBelief>(*this);
   next->known_ = progress(formulas, a, known_);
-  std::shared_ptr<std::vector<Formula>> regressed;  // copied only if a fact comes to depend on hidden facts
+  std::shared_ptr<Regressed> regressed;  // copied only if a fact comes to depend on hidden facts
   FormulaPool::Memo action_memo;
   FormulaPool::Memo history_memo;
   for (const Write& write : a.writes) {
@@ -116,11 +142,16 @@ Belief::Ptr RegressionBelief::apply(int action) const {
       next->known_.insert({write.fact, start == Formula(true)});
       continue;
     }
-    if (!regressed) regressed = std::make_shared<std::vector<Formula>>(*regressed_);
-    (*regressed)[write.fact] = start;
+    if (!regressed) regressed = std::make_shared<Regressed>(*regressed_);
+    // The next actions put it into the formulas of the facts that depend on this one.
+    (*regressed)[write.fact] = formulas.as_one_part(start);
   }
-  if (regressed) next->regressed_ = std::move(regressed);
-  operation.keep_formulas();
+  if (regressed) {
+    shared_->regressed.push_back(regressed);
+    next->regressed_ = std::move(regressed);
+    operation.keep_formulas();
+    shared_->drop_unused();
+  }
   return next;
 }
 
