@@ -37,6 +37,7 @@ class Problem:
 
 def load_manifest(benchmarks: Path = BENCHMARKS) -> dict[str, Problem]:
     """The problems of `benchmarks/manifest.toml` by name."""
+    benchmarks = benchmarks.resolve()  # a run has a working directory of its own
     data = tomllib.loads((benchmarks / "manifest.toml").read_text())
     problems = {}
     for entry in data["problem"]:

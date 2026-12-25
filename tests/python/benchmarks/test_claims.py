@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import json
+import os
 import platform
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -49,6 +50,11 @@ def test_claim_of_a_process_that_ended_is_superseded(tmp_path: Path) -> None:
     ended = subprocess.Popen(["true"])
     ended.wait()
     leave_claim(tmp_path, host=platform.node(), pid=ended.pid)
+    assert can_claim(tmp_path)
+
+
+def test_later_process_with_the_number_of_the_owner_does_not_hold_its_claim(tmp_path: Path) -> None:
+    leave_claim(tmp_path, host=platform.node(), pid=os.getpid(), started="1")
     assert can_claim(tmp_path)
 
 

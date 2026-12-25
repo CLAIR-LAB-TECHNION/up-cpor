@@ -12,6 +12,7 @@ from harness import driver
 PLANNER = '''
 import os
 from unified_planning.engines import Engine, MetaEngine, PlanGenerationResult, PlanGenerationResultStatus as Status
+from unified_planning.engines.results import LogLevel, LogMessage
 from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.model import ProblemKind
 from unified_planning.plans import ActionInstance, ContingentPlan, ContingentPlanNode
@@ -43,8 +44,10 @@ class CPORImpl(Engine, OneshotPlannerMixin):
         if output_stream:
             output_stream.write("solving")
         metrics = {"seed": str(self.random_seed), "timeout": str(timeout), "checked": str(not self.skip_checks)}
+        metrics["engine"] = self.name
         root = ContingentPlanNode(ActionInstance(problem.action(self.plan)))
-        return PlanGenerationResult(Status.SOLVED_SATISFICING, ContingentPlan(root), self.name, metrics)
+        messages = [LogMessage(LogLevel.INFO, "found")]
+        return PlanGenerationResult(Status.SOLVED_SATISFICING, ContingentPlan(root), self.name, metrics, messages)
 
 
 class CPORMetaEngineImpl(MetaEngine, OneshotPlannerMixin):
@@ -72,6 +75,17 @@ class CPORMetaEngineImpl(MetaEngine, OneshotPlannerMixin):
         if not self._supports(problem.kind, self.engine):
             return PlanGenerationResult(Status.UNSOLVABLE_PROVEN, None, self.name)
         return CPORImpl()._solve(problem)
+
+
+class SDRImpl(CPORImpl):
+    name = "SDRPlanning"
+
+
+class SDRMetaEngineImpl(CPORMetaEngineImpl):
+    name = "MetaSDRPlanning"
+
+    def _solve(self, problem, *options):
+        return PlanGenerationResult(Status.TIMEOUT, None, self.name, {"wrapped": self.engine.name})
 '''
 
 DOMAIN = """(define (domain line) (:requirements :strips :contingent) (:predicates (far) (lit))
@@ -94,7 +108,7 @@ expected = ["SOLVED_SATISFICING"]
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]]:
-    """The result of each configuration, with the verdict on its plan."""
+    """The result of each configuration with its last seed, and the verdict on its plan."""
     folder = tmp_path_factory.mktemp("run")
     (folder / "planner" / "up_cpor").mkdir(parents=True)
     (folder / "planner" / "up_cpor" / "__init__.py").touch()
@@ -108,20 +122,24 @@ def results(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any
         "memory": ["--param", "fail=memory", "--address-space-gb", "4"],
         "baseline": ["--adapter", "baseline", "--no-support-check"],
         "csharp": ["--adapter", "csharp"],
+        "meta-sdr": ["--engine", "MetaSDRPlanning[pyperplan]"],
+        "sdr": ["--engine", "SDRPlanning"],
     }
     tables = [
         f"[{name}]\nproblems = ['line']\narguments = {[*options, '--package-dir', '$PLANNER_DIR']}"
         for name, options in arguments.items()
     ]
+    tables.append("seeds = 2")  # of the last configuration
     (folder / "configurations.toml").write_text("\n".join(tables))
-    command = [str(folder / "results"), *arguments, "--benchmarks", str(folder)]
+    command = ["results", *arguments, "--benchmarks", ".", "--configuration-file", "configurations.toml"]
     with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(folder)
         patch.setenv("PLANNER_DIR", str(folder / "planner"))
-        patch.setattr(sys, "argv", ["driver", *command, "--configuration-file", str(folder / "configurations.toml")])
+        patch.setattr(sys, "argv", ["driver", *command])
         driver.main()
     found = {}
     for name in arguments:
-        run = folder / "results" / name / "line" / "seed0"
+        run = folder / "results" / name / "line" / ("seed1" if name == "sdr" else "seed0")
         verdict = run / "verdict.json"
         found[name] = json.loads((run / "run.json").read_text())
         found[name]["verdict"] = json.loads(verdict.read_text())["result"] if verdict.exists() else None
@@ -137,7 +155,8 @@ def test_solved_run(results: dict[str, dict[str, Any]]) -> None:
         "valid",
     )
     assert run["plan"] == [{"action": "reach", "parameters": [], "edges": []}]
-    assert run["metrics"] == {"seed": "0", "timeout": "2.5", "checked": "True"}
+    assert run["metrics"] == {"seed": "0", "timeout": "2.5", "checked": "True", "engine": "CPORPlanning"}
+    assert run["log_messages"] == ["found"]
     assert run["declared_supported"] is False
     assert run["output_stream_chars"] == len("solving")
     assert {"import_planner", "parse", "engine_setup", "solve", "total"} <= run["phases"].keys()
@@ -148,8 +167,14 @@ def test_invalid_plan_without_the_support_check(results: dict[str, dict[str, Any
     assert (results["invalid"]["verdict"], results["invalid"]["metrics"]["checked"]) == ("invalid", "False")
 
 
+def test_seed_and_engine(results: dict[str, dict[str, Any]]) -> None:
+    assert (results["sdr"]["metrics"]["engine"], results["sdr"]["metrics"]["seed"]) == ("SDRPlanning", "1")
+    assert (results["meta-sdr"]["status"], results["meta-sdr"]["metrics"]) == ("TIMEOUT", {"wrapped": "Pyperplan"})
+
+
 def test_failures(results: dict[str, dict[str, Any]]) -> None:
     assert (results["signal"]["status"], results["signal"]["returncode"]) == ("CRASH", -6)
+    assert results["signal"]["declared_supported"] is False
     assert (results["memory"]["status"], results["memory"]["error"]) == ("EXCEPTION", "MemoryError: ")
     assert "in _solve" in results["memory"]["traceback"]
 
