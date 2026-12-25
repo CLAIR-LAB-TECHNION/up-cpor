@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Contingent plans made from plan graphs, and what unified-planning does with them."""
+
+import pickle
+from collections import OrderedDict
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from unified_planning.environment import Environment
+from unified_planning.exceptions import UPUsageError
+from unified_planning.model import Fluent, InstantaneousAction, Object
+from unified_planning.model.contingent import ContingentProblem, SensingAction
+from unified_planning.plans import ActionInstance, ContingentPlan, ContingentPlanNode
+from unified_planning.shortcuts import BoolType
+
+from up_cpor import _core
+from up_cpor.grounding import GroundProblem
+from up_cpor.plan import contingent_plan
+
+GOAL, OPEN = _core.PlanGraph.GOAL, _core.PlanGraph.OPEN
+
+
+def problem() -> ContingentProblem:
+    """`look` observes `not flag(x)`; `act1` to `act5` have as many parameters as their name says."""
+    result = ContingentProblem("p", Environment())
+    thing = result.environment.type_manager.UserType("thing")
+    flag = Fluent("flag", BoolType(), x=thing, environment=result.environment)
+    result.add_fluent(flag, default_initial_value=False)
+    result.add_objects([Object(f"o{i}", thing, result.environment) for i in range(1, 6)])
+    look = SensingAction("look", x=thing, _env=result.environment)
+    look.add_observed_fluent(result.environment.expression_manager.Not(flag(look.x)))
+    result.add_action(look)
+    for arity in range(6):
+        parameters = OrderedDict((f"x{i}", thing) for i in range(arity))
+        result.add_action(InstantaneousAction(f"act{arity}", parameters, _env=result.environment))
+    return result
+
+
+def instances(of: ContingentProblem) -> list[ActionInstance]:
+    """act0 to act5 and, with the numbers 6 and 7, look(o1) and look(o2)."""
+    objects = of.all_objects
+    actions = [ActionInstance(of.action(f"act{arity}"), objects[:arity]) for arity in range(6)]
+    return actions + [ActionInstance(of.action("look"), [o]) for o in objects[:2]]
+
+
+def exported(steps: list[tuple[int, int, int]], of: ContingentProblem | None = None, root: int = 0) -> Any:
+    """The plan of a graph whose nodes are given as an action and the successors after False and after True."""
+    of = of or problem()
+    graph = SimpleNamespace(root=root, nodes=[SimpleNamespace(action=a, next=[n, m]) for a, n, m in steps])
+    return contingent_plan(graph, GroundProblem(of, None, [], instances(of), {}), _core.Run().deadline)
+
+
+def rebuilt(node: ContingentPlanNode) -> ContingentPlanNode:
+    """The same plan, without sharing, of the nodes of unified-planning."""
+    result = ContingentPlanNode(node.action_instance)
+    for observation, child in node.children:
+        result.add_child(observation, rebuilt(child))
+    return result
+
+
+def test_actions_are_those_of_the_user():
+    of = problem()
+    node = exported([(1, 1, OPEN), (2, 2, OPEN), (3, 3, OPEN), (4, 4, OPEN), (5, GOAL, OPEN)], of).root_node
+    for arity in range(1, 6):
+        assert node.action_instance.action is of.action(f"act{arity}")
+        assert [p.object() for p in node.action_instance.actual_parameters] == of.all_objects[:arity]
+        assert [observation for observation, _ in node.children] == ([{}] if arity < 5 else [])
+        node = node.children[0][1] if node.children else None
+
+
+def test_children_are_keyed_by_the_value_of_the_observed_fluent():
+    """Also if the action observes the negation. An outcome after which nothing is to do has no child."""
+    of = problem()
+    node = exported([(6, 1, 2), (0, GOAL, OPEN), (7, GOAL, 1)], of).root_node
+    manager = of.environment.expression_manager
+    o1, o2 = (of.fluent("flag")(o) for o in of.all_objects[:2])
+    assert [observation for observation, _ in node.children] == [{o1: manager.FALSE()}, {o1: manager.TRUE()}]
+    [(observation, last)] = node.children[1][1].children
+    assert observation == {o2: manager.TRUE()}
+    assert last is node.children[0][1]  # shared in the graph
+
+
+def test_nodes_that_are_equal_but_not_shared_stay_apart():
+    node = exported([(6, 1, 2), (7, 3, 4), (7, 5, 6), *[(0, GOAL, OPEN)] * 4]).root_node
+    nodes = [node, *(n for _, n in node.children), *(n for _, child in node.children for _, n in child.children)]
+    assert len({id(n) for n in nodes}) == 7
+
+
+def test_the_empty_plan():
+    of = problem()
+    plan = exported([], of, root=GOAL)
+    assert plan.root_node is None
+    assert plan.environment is of.environment
+
+
+def test_the_deadline_stops_the_export():
+    run = _core.Run()
+    run.deadline.start(0)
+    graph = SimpleNamespace(root=0, nodes=[SimpleNamespace(action=0, next=[GOAL, OPEN])])
+    with pytest.raises(_core.Interrupted):
+        contingent_plan(graph, GroundProblem(problem(), None, [], instances(problem()), {}), run.deadline)
+
+
+STEPS = [(6, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        [(6, 1, 2), (0, 3, OPEN), (7, 3, GOAL), (1, GOAL, OPEN)],  # another outcome
+        [(6, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (2, GOAL, OPEN)],  # another action
+        [(6, 1, 2), (0, 3, OPEN), (7, GOAL, GOAL), (1, GOAL, OPEN)],  # a branch that ends early
+        [(7, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)],  # another observation
+    ],
+)
+def test_plans_are_equal_if_they_do_the_same(other):
+    of = problem()
+    plan = exported(STEPS, of)
+    without_sharing = ContingentPlan(rebuilt(plan.root_node))
+    for same in (exported(STEPS, of), without_sharing):
+        assert plan == same
+        assert same == plan
+        assert hash(plan) == hash(same)
+        assert str(plan) == str(same)
+    different = exported(other, of)
+    assert plan != different
+    assert ContingentPlan(rebuilt(different.root_node)) != plan
+    assert plan.root_node != "a plan"
+
+
+def test_actions_are_replaced_and_removed():
+    of, other = problem(), problem()
+    plan = exported(STEPS, of)
+    replaced = plan.replace_action_instances(
+        lambda a: (
+            None
+            if a.action.name == "act0"
+            else ActionInstance(
+                other.action(a.action.name), [other.object(p.object().name) for p in a.actual_parameters]
+            )
+        )
+    )
+    assert replaced == exported([(6, 2, 1), (7, GOAL, 2), (1, GOAL, OPEN)], other)
+    assert replaced.root_node.children[0][1] is replaced.root_node.children[1][1].children[0][1]
+    for removed in ("look", "act1"):  # it would be open what comes next
+        with pytest.raises(UPUsageError, match=removed):
+            plan.replace_action_instances(lambda a, name=removed: None if a.action.name == name else a)
+
+
+def test_a_finished_plan_cannot_be_changed():
+    plan = exported(STEPS)
+    with pytest.raises(UPUsageError):
+        plan.root_node.add_child({}, plan.root_node)
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [(6 + i % 2, i + 1, i + 1) for i in range(600)],  # 2**600 executions
+        [(1 + i % 5, i + 1, OPEN) for i in range(20000)],
+    ],
+    ids=["branching", "long"],
+)
+def test_large_plans(steps):
+    of = problem()
+    steps = [*steps, (0, GOAL, OPEN)]
+    plan = exported(steps, of)
+    assert str(plan).count("->") == sum(after >= 0 for _, *successors in steps for after in successors)
+    assert plan == exported(steps, of)
+    assert plan != exported([*steps[:-1], (5, GOAL, OPEN)], of)
+    assert ActionInstance(of.action("act0")) in plan
+    assert ActionInstance(of.action("act1"), [of.object("o2")]) not in plan
+    assert plan.replace_action_instances(lambda a: a) == plan
+    copy = of.normalize_plan(pickle.loads(pickle.dumps(plan)))
+    assert copy == plan
+    assert hash(copy) == hash(plan)
