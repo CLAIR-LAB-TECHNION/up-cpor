@@ -12,7 +12,7 @@ void bind_cpor(py::module_& m) {
   py::class_<PlanGraph::Node>(graph, "Node")
       .def_readonly("action", &PlanGraph::Node::action)
       .def_readonly("next", &PlanGraph::Node::next);
-  graph.def_readonly("nodes", &PlanGraph::nodes)
+  graph.def_readonly("nodes", &PlanGraph::nodes, kCopied)
       .def_readonly("root", &PlanGraph::root)
       .def("__len__", [](const PlanGraph& g) { return g.nodes.size(); });
   graph.attr("GOAL") = PlanGraph::kGoal;
@@ -20,9 +20,9 @@ void bind_cpor(py::module_& m) {
 
   using Requirements = ClosedNodes::Requirements;
   py::class_<Requirements>(m, "Requirements")
-      .def_readonly("known", &Requirements::known)
+      .def_readonly("known", &Requirements::known, kCopied)
       .def_readonly("hidden", &Requirements::hidden)
-      .def_readonly("observations", &Requirements::observations);
+      .def_readonly("observations", &Requirements::observations, kCopied);
 
   py::class_<CporPlanner>(m, "CporPlanner")
       .def(py::init([](OnlinePlanner planner, Belief::Ptr belief, bool continue_plan, bool reuse) {
@@ -32,7 +32,7 @@ void bind_cpor(py::module_& m) {
            py::call_guard<py::gil_scoped_release>())
       .def("solve", &CporPlanner::solve, py::call_guard<py::gil_scoped_release>())
       .def_property_readonly("graph", &CporPlanner::graph)
-      .def("requirements", &CporPlanner::requirements, py::arg("node"), py::return_value_policy::reference_internal);
+      .def("requirements", &CporPlanner::requirements, py::arg("node"), kCopied);
 }
 
 }  // namespace cpor::bindings

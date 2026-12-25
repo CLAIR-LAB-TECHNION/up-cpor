@@ -31,7 +31,7 @@ void bind_util(py::module_& m) {
       .value("QUERIES", TraceLevel::Queries);
 
   py::class_<TraceEvent>(m, "TraceEvent")
-      .def_readonly("level", &TraceEvent::level)
+      .def_readonly("level", &TraceEvent::level, kCopied)
       .def_readonly("name", &TraceEvent::name)
       .def_property_readonly("values", [](const TraceEvent& event) {
         py::dict values;

@@ -7,6 +7,10 @@
 
 namespace cpor::bindings {
 
+/// The policy for members of class types: Python gets a copy. A reference would have to keep its owner alive, and if
+/// the memory runs out while the two are tied together, the process ends instead of raising MemoryError.
+constexpr pybind11::return_value_policy kCopied = pybind11::return_value_policy::copy;
+
 void bind_util(pybind11::module_& m);
 void bind_model(pybind11::module_& m);
 void bind_belief(pybind11::module_& m);

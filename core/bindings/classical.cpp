@@ -31,13 +31,13 @@ void bind_classical(py::module_& m) {
       .def(py::init<std::vector<int>, std::vector<ClassicalTask::Effect>>(), py::arg("precondition"),
            py::arg("effects"))
       .def_readonly("precondition", &ClassicalTask::Operator::precondition)
-      .def_readonly("effects", &ClassicalTask::Operator::effects);
+      .def_readonly("effects", &ClassicalTask::Operator::effects, kCopied);
   task.def(py::init<int, std::vector<int>, std::vector<int>, std::vector<ClassicalTask::Operator>>(), py::arg("facts"),
            py::arg("initial"), py::arg("goal"), py::arg("operators"))
       .def_readonly("facts", &ClassicalTask::facts)
       .def_readonly("initial", &ClassicalTask::initial)
       .def_readonly("goal", &ClassicalTask::goal)
-      .def_readonly("operators", &ClassicalTask::operators);
+      .def_readonly("operators", &ClassicalTask::operators, kCopied);
 
   py::class_<ClassicalResult> result(m, "ClassicalResult");
   py::enum_<ClassicalResult::Outcome>(result, "Outcome")
@@ -51,7 +51,7 @@ void bind_classical(py::module_& m) {
   result
       .def(py::init<ClassicalResult::Outcome, std::vector<int>, std::string>(), py::arg("outcome"),
            py::arg("plan") = std::vector<int>{}, py::arg("reason") = "")
-      .def_readonly("outcome", &ClassicalResult::outcome)
+      .def_readonly("outcome", &ClassicalResult::outcome, kCopied)
       .def_readonly("plan", &ClassicalResult::plan)
       .def_readonly("reason", &ClassicalResult::reason);
 

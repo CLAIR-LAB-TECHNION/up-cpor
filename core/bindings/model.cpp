@@ -95,8 +95,8 @@ void bind_model(py::module_& m) {
 
   py::class_<World>(m, "World")
       .def(py::init<State, State>(), py::arg("initial"), py::arg("current"))
-      .def_readonly("initial", &World::initial)
-      .def_readonly("current", &World::current)
+      .def_readonly("initial", &World::initial, kCopied)
+      .def_readonly("current", &World::current, kCopied)
       .def("__eq__", [](const World& a, const World& b) { return a == b; }, py::is_operator());
 
   py::class_<Formula>(m, "Formula")
@@ -106,13 +106,13 @@ void bind_model(py::module_& m) {
 
   py::class_<Write>(m, "Write")
       .def_readonly("fact", &Write::fact)
-      .def_readonly("add_condition", &Write::add)
-      .def_readonly("delete_condition", &Write::del);
+      .def_readonly("add_condition", &Write::add, kCopied)
+      .def_readonly("delete_condition", &Write::del, kCopied);
 
   py::class_<Action>(m, "Action")
       .def_readonly("name", &Action::name)
-      .def_readonly("precondition", &Action::precondition)
-      .def_readonly("writes", &Action::writes)
+      .def_readonly("precondition", &Action::precondition, kCopied)
+      .def_readonly("writes", &Action::writes, kCopied)
       .def_readonly("observed", &Action::observed);
 
   py::class_<Problem, std::shared_ptr<Problem>>(
@@ -154,14 +154,14 @@ void bind_model(py::module_& m) {
           py::arg("formula"), py::arg("state"))
       .def(
           "action", [](const Problem& p, int action) -> const Action& { return p.actions.at(action); },
-          py::arg("action"), py::return_value_policy::reference_internal)
+          py::arg("action"), kCopied)
       .def(
           "progress",
           [](const Problem& p, int action, const State& s) { return progress(p.formulas, p.actions.at(action), s); },
           py::arg("action"), py::arg("state"), "The state that an action leads to.")
       .def_readonly("fact_names", &Problem::fact_names)
-      .def_readonly("actions", &Problem::actions)
-      .def_readonly("goal", &Problem::goal)
+      .def_readonly("actions", &Problem::actions, kCopied)
+      .def_readonly("goal", &Problem::goal, kCopied)
       .def_property_readonly("known", [](const Problem& p) { return p.initial.known; })
       .def_property_readonly("constraints", [](const Problem& p) { return p.initial.constraints; })
       .def_property_readonly("oneofs", [](const Problem& p) { return p.initial.oneofs; });

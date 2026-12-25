@@ -7,8 +7,6 @@ import json
 import logging
 import os
 import signal
-import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -321,14 +319,9 @@ def test_other_threads_run_during_a_solve():
     assert turns > 10
 
 
-@pytest.mark.skipif(
-    sys.platform == "darwin" or "libasan" in os.environ.get("LD_PRELOAD", ""),
-    reason="macOS does not limit the address space, and the address sanitizer has its own way to fail",
-)
-def test_the_memory_limit_of_the_process():
+def test_the_memory_limit_of_the_process(output_of):
     """An action with 100**4 instances does not fit into the memory that is left."""
     script = """
-import resource
 from unified_planning.shortcuts import *
 from up_cpor.engine import CPORImpl
 problem, thing = Problem(), UserType("thing")
@@ -337,16 +330,13 @@ problem.add_fluent("p", default_initial_value=False, x=thing)
 action = InstantaneousAction("a", x=thing, y=thing, z=thing, u=thing)
 action.add_effect(problem.fluent("p")(action.x), True)
 problem.add_action(action)
-used = int(open("/proc/self/statm").read().split()[0]) * resource.getpagesize()
-resource.setrlimit(resource.RLIMIT_AS, (used + 2**28, used + 2**28))
+limit_memory(2**28)
 result = CPORImpl().solve(problem)
 print(result.status.name, result.metrics["stage"], result.log_messages[0].message)
 """
-    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
-    environment.pop("COVERAGE_PROCESS_CONFIG", None)  # the measurement needs memory too
-    run = subprocess.run([sys.executable, "-c", script], env=environment, capture_output=True, text=True)
-    assert run.stdout.startswith("MEMOUT grounding"), run.stderr
-    assert "the memory is exhausted" in run.stdout
+    output = output_of(script)
+    assert output.startswith("MEMOUT grounding")
+    assert "the memory is exhausted" in output
 
 
 # Parameters
