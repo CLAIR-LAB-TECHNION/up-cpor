@@ -30,16 +30,16 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-Then use pip to install the required dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-Build the native planning core and install the `up_cpor` package:
+Build the native planning core and install the `up_cpor` package with its dependencies:
 
 ```bash
 ./build.sh
+```
+
+The tests and the example with a wrapped planner need a few more packages:
+
+```bash
+pip install -e ".[dev]"
 ```
 
 # Usage

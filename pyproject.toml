@@ -13,8 +13,7 @@ authors = [
     { name = "BGU CPOR Development Team", email = "shanigu@bgu.ac.il" },
 ]
 dependencies = [
-    # currently, latest UP version does not include PR 707 required for running UP-CPOR: https://github.com/aiplan4eu/unified-planning/pull/707
-    "unified-planning @ git+https://github.com/aiplan4eu/unified-planning@fa635c0fb4debb47f22c5bd1af4dc2559be861fa",
+    "unified-planning @ git+https://github.com/aiplan4eu/unified-planning@9494d0b9e9a60cfb3db61707fe8a9a7fa58c3538",
     "pysmt",
     "z3-solver",
 ]
