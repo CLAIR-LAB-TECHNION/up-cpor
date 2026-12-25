@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 (define (problem sorting_books_0)
     (:domain igibson)
 

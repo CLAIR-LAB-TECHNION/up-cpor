@@ -53,7 +53,6 @@ argument = "A treatment needs the illness to be known, so a wrong one is never g
 dead_ends = false
 argument = "Directories are connected both ways, and a file that was moved is at a known place."
 
-# From ViPlan-HH, https://github.com/merlerm/ViPlan (MIT licence). The sensing actions and the uncertainty were added.
 [domains.viplan]
 dead_ends = false
 argument = "In every state this works without observations: go to an object that is neither movable nor a container, put down what is held, open the container if there is one, and fetch the goal objects one by one."

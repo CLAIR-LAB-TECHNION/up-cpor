@@ -1,3 +1,5 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Changed from the original up-cpor so that unified-planning can read it.
 (define (domain medicalPKS10)
 (:requirements :contingent :typing :conditional-effects)
 (:types ILLNESS-T STAIN-T)

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
 (define (problem doors-7)
 (:domain doors)
  (:objects

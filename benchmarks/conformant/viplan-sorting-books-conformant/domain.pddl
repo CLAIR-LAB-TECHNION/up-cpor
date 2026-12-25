@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 (define (domain igibson)
     (:requirements :strips :typing :negative-preconditions :conditional-effects :equality :contingent)
 

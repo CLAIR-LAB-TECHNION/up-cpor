@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 (define (problem organizing_file_cabinet_0)
     (:domain igibson)
 

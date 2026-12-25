@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 (define (problem cleaning_out_drawers_0)
     (:domain igibson)
 

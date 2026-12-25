@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 (define (problem putting_away_toys_0)
     (:domain igibson)
 
