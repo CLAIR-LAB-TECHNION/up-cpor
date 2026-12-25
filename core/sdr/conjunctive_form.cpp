@@ -24,7 +24,8 @@ struct Conjunction {
 
 /// Adds `formulas` to `conjunction` and simplifies its parts under each other. `holds` are the literals of the
 /// conjunction and those that hold anyway. Returns false if there is a contradiction.
-bool conjoin(const FormulaPool& pool, std::vector<Formula> formulas, LiteralSet& holds, Conjunction& conjunction) {
+bool conjoin(const FormulaPool& pool, std::vector<Formula> formulas, LiteralSet& holds, Conjunction& conjunction,
+             Deadline& deadline) {
   const auto value_of_fact = [&](int fact) -> std::optional<bool> {
     if (holds.contains({fact, true})) return true;
     if (holds.contains({fact, false})) return false;
@@ -59,6 +60,7 @@ bool conjoin(const FormulaPool& pool, std::vector<Formula> formulas, LiteralSet&
       holds.insert(l);
     }
     if (!formulas.empty()) continue;
+    deadline.check();
     disjunctions.erase(std::remove_if(disjunctions.begin(), disjunctions.end(), is_decided), disjunctions.end());
   }
   return true;
@@ -90,10 +92,9 @@ std::optional<std::vector<Literals>> distribute(const FormulaPool& pool, const s
   std::vector<Branch> open{{known, {}, formulas}};
   std::size_t limit = 0;
   while (!open.empty()) {
-    deadline.check();
     Branch branch = std::move(open.back());
     open.pop_back();
-    if (!conjoin(pool, std::move(branch.added), branch.holds, branch.term)) continue;
+    if (!conjoin(pool, std::move(branch.added), branch.holds, branch.term, deadline)) continue;
     if (branch.term.disjunctions.empty()) {
       std::sort(branch.term.literals.begin(), branch.term.literals.end());
       terms.push_back(std::move(branch.term.literals));
@@ -217,7 +218,7 @@ void add_operators(const FormulaPool& pool, const std::vector<Update>& updates, 
     }
     LiteralSet holds = known;
     Conjunction condition;
-    conjoin(pool, update.condition, holds, condition);
+    conjoin(pool, update.condition, holds, condition, deadline);
     disjunctions.insert(disjunctions.end(), condition.disjunctions.begin(), condition.disjunctions.end());
     undistributed.emplace_back(std::move(condition), update.literal);
   }
@@ -251,7 +252,7 @@ ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline) : f
   const auto require = [&](Formula f) {
     LiteralSet holds(facts_);
     Conjunction conjunction;
-    const bool possible = conjoin(problem.formulas, {f}, holds, conjunction);
+    const bool possible = conjoin(problem.formulas, {f}, holds, conjunction, deadline);
     disjunctions.insert(disjunctions.end(), conjunction.disjunctions.begin(), conjunction.disjunctions.end());
     required.push_back(possible ? std::optional(std::move(conjunction)) : std::nullopt);
   };

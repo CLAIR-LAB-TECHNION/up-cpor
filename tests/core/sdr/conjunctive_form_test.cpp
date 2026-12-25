@@ -176,7 +176,7 @@ TEST_CASE("random problems: the operators do what the actions do in every state"
 
 TEST_CASE("rewriting a problem can be interrupted") {
   Problem problem({"p"});
-  problem.add_action("a", Formula(true), {{Formula(true), {0, true}}});
+  problem.goal = Literal(0, true);
   Deadline deadline;
   deadline.start(0.0);
   CHECK_THROWS_AS(ConjunctiveForm(problem, deadline), Interrupted);
