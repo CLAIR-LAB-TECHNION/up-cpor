@@ -15,6 +15,7 @@ Every way to fail has a status of unified-planning. `solve()` returns it, the on
 import json
 import logging
 import time
+from abc import abstractmethod
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
@@ -283,8 +284,9 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
 
     _parameters: OfflineParameters
 
+    @abstractmethod
     def _components_for(self, environment: Environment) -> Components:
-        raise NotImplementedError
+        """The replaceable parts for a problem of `environment`."""
 
     @staticmethod
     def satisfies(optimality_guarantee: OptimalityGuarantee) -> bool:

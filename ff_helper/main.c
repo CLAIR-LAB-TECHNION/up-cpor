@@ -2,7 +2,6 @@
 
 /// up-cpor-ff: solves one classical task with FF. protocol.h says how it is called.
 
-#include <errno.h>
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
@@ -24,7 +23,6 @@ static void receive(void* to, size_t size) {
   char* next = to;
   while (size > 0) {
     const ssize_t count = read(caller_socket, next, size);
-    if (count < 0 && errno == EINTR) continue;
     if (count <= 0) exit(FF_HELPER_NO_TASK);
     next += count;
     size -= (size_t)count;
@@ -35,7 +33,6 @@ static void send_bytes(const void* from, size_t size) {
   const char* next = from;
   while (size > 0) {
     const ssize_t count = write(caller_socket, next, size);
-    if (count < 0 && errno == EINTR) continue;
     if (count < 0) exit(FF_HELPER_NO_READER);
     next += count;
     size -= (size_t)count;
@@ -102,7 +99,7 @@ static void exit_without_caller(int signal) {
   if (getppid() != caller || (task_is_read && poll(&closed, 1, 0) > 0)) _exit(FF_HELPER_NO_CALLER);
 }
 
-/// Looks now and then whether somebody still waits for the result.
+/// Looks now and then whether somebody still waits for the result. System calls go on after that (SA_RESTART).
 static void watch_caller(void) {
   const struct sigaction action = {.sa_handler = exit_without_caller, .sa_flags = SA_RESTART};
   sigaction(SIGALRM, &action, NULL);

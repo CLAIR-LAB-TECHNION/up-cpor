@@ -20,7 +20,6 @@ namespace cpor {
 class SatSolver {
  public:
   SatSolver(int variables, int auxiliary, Deadline& deadline);
-  SatSolver(SatSolver&&) noexcept;
   ~SatSolver();  // where Engine is complete
 
   /// Adds the disjunction of the literals; without literals it is false.

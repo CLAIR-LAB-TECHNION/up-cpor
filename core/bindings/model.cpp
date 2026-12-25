@@ -99,10 +99,7 @@ void bind_model(py::module_& m) {
       .def_readonly("current", &World::current, kCopied)
       .def("__eq__", [](const World& a, const World& b) { return a == b; }, py::is_operator());
 
-  py::class_<Formula>(m, "Formula")
-      .def(py::init<Literal>(), py::arg("literal"))
-      .def("__invert__", &Formula::operator~)
-      .def("__eq__", [](Formula a, Formula b) { return a == b; }, py::is_operator());
+  py::class_<Formula>(m, "Formula").def(py::init<Literal>(), py::arg("literal")).def("__invert__", &Formula::operator~);
 
   py::class_<Write>(m, "Write")
       .def_readonly("fact", &Write::fact)

@@ -34,8 +34,8 @@ class ConjunctiveForm {
   };
   /// Effects that contradict each other never happen together.
   struct Operator {
-    std::optional<int> action;  // of the problem; nothing for a helper operator
-    std::vector<Literal> precondition;
+    std::optional<int> action;          // of the problem; nothing for a helper operator
+    std::vector<Literal> precondition;  // never empty
     std::vector<Effect> effects;
     std::optional<int> observed;
   };

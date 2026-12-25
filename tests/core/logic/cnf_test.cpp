@@ -17,16 +17,16 @@ State state_of(int facts, unsigned bits) {
   return state;
 }
 
-SatSolver solver_of(int facts, const Cnf& cnf, Deadline& deadline) {
-  SatSolver solver(facts, cnf.variables - facts, deadline);
-  for (const std::vector<Literal>& clause : cnf.clauses) solver.add_clause(clause);
-  return solver;
-}
+struct Solver : SatSolver {
+  Solver(int facts, const Cnf& cnf, Deadline& deadline) : SatSolver(facts, cnf.variables - facts, deadline) {
+    for (const std::vector<Literal>& clause : cnf.clauses) add_clause(clause);
+  }
+};
 
 /// Whether the clauses have a model that extends `state`.
 bool allows(const Cnf& cnf, const State& state) {
   Deadline deadline;
-  SatSolver solver = solver_of(state.facts(), cnf, deadline);
+  Solver solver(state.facts(), cnf, deadline);
   for (int p = 0; p < state.facts(); ++p) solver.add_clause({Literal(p, state[p])});
   return solver.solve();
 }
@@ -94,9 +94,9 @@ TEST_CASE("unit propagation is enough to use a large exactly-one") {
   Cnf cnf{kCount, {}};
   cnf.require_exactly_one(literals);
   Deadline deadline;
-  SatSolver one_true = solver_of(kCount, cnf, deadline);
+  Solver one_true(kCount, cnf, deadline);
   one_true.add_clause({literals[7]});
-  SatSolver one_left = solver_of(kCount, cnf, deadline);
+  Solver one_left(kCount, cnf, deadline);
   for (int p = 0; p < kCount; ++p) {
     if (p != 7) one_left.add_clause({~literals[p]});
   }

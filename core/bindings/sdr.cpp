@@ -69,8 +69,7 @@ void bind_sdr(py::module_& m) {
       .def("next_action", &SdrSession::next_action, Release())
       .def("update", &SdrSession::update, py::arg("observed"), Release())
       .def("__copy__", [](const SdrSession& session) { return session; })
-      .def_property_readonly("given", &SdrSession::given)
-      .def_property_readonly("belief", [](const SdrSession& session) { return session.situation().belief; });
+      .def_property_readonly("given", &SdrSession::given);
 }
 
 }  // namespace cpor::bindings

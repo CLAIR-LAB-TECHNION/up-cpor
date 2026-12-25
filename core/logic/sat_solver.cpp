@@ -36,8 +36,6 @@ SatSolver::SatSolver(int variables, int auxiliary, Deadline& deadline)
   for (int v = 0; v < variables + auxiliary; ++v) engine_->newVar(Minisat::l_Undef, v < variables);
 }
 
-SatSolver::SatSolver(SatSolver&&) noexcept = default;
-
 SatSolver::~SatSolver() = default;
 
 void SatSolver::add_clause(const std::vector<Literal>& literals) {

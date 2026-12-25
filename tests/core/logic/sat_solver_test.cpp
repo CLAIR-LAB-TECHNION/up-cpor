@@ -19,11 +19,11 @@ using Model = std::vector<bool>;
 
 const Literal a(0, true), b(1, true), c(2, true);
 
-SatSolver solver_of(int variables, const Clauses& clauses, Deadline& deadline) {
-  SatSolver solver(variables, 0, deadline);
-  for (const std::vector<Literal>& clause : clauses) solver.add_clause(clause);
-  return solver;
-}
+struct Solver : SatSolver {
+  Solver(int variables, const Clauses& clauses, Deadline& deadline) : SatSolver(variables, 0, deadline) {
+    for (const std::vector<Literal>& clause : clauses) add_clause(clause);
+  }
+};
 
 bool satisfies(const Model& model, const Clauses& clauses) {
   return std::all_of(clauses.begin(), clauses.end(), [&](const std::vector<Literal>& clause) {
@@ -92,7 +92,7 @@ TEST_CASE("random clauses: models and the preferred model agree with enumeration
       preferences.push_back({static_cast<int>(rng.below(kVariables)), rng.coin()});
     }
     const std::vector<Model> models = models_of(kVariables, clauses);
-    SatSolver solver = solver_of(kVariables, clauses, deadline);
+    Solver solver(kVariables, clauses, deadline);
     REQUIRE(solver.solve_preferring(preferences) == !models.empty());
     if (!models.empty()) REQUIRE(model_of(solver, kVariables) == preferred(models, preferences));
     REQUIRE(solver.solve() == !models.empty());
@@ -104,7 +104,7 @@ TEST_CASE("random clauses: models and the preferred model agree with enumeration
 
 TEST_CASE("unit propagation fixes values") {
   Deadline deadline;
-  const SatSolver solver = solver_of(4, {{~a, b}, {~b, ~c}, {a}}, deadline);
+  const Solver solver(4, {{~a, b}, {~b, ~c}, {a}}, deadline);
   CHECK(solver.fixed(0) == true);
   CHECK(solver.fixed(1) == true);
   CHECK(solver.fixed(2) == false);
@@ -113,7 +113,7 @@ TEST_CASE("unit propagation fixes values") {
 
 TEST_CASE("the empty clause has no model") {
   Deadline deadline;
-  CHECK_FALSE(solver_of(1, {{}}, deadline).solve());
+  CHECK_FALSE(Solver(1, {{}}, deadline).solve());
 }
 
 TEST_CASE("a search that is stopped gives no verdict and can be repeated") {
@@ -123,7 +123,7 @@ TEST_CASE("a search that is stopped gives no verdict and can be repeated") {
         if (--checks_left == 0) throw Interrupted("stop");
       },
       std::chrono::milliseconds(0));
-  SatSolver solver = solver_of(8 * 7, pigeons(7), deadline);
+  Solver solver(8 * 7, pigeons(7), deadline);
   CHECK_THROWS_AS(solver.solve(), Interrupted);  // after the first conflict budget
   CHECK_FALSE(solver.solve());
 }

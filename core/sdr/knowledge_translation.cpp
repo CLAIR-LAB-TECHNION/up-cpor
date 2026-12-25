@@ -69,7 +69,8 @@ std::vector<bool> variables_to_copy(const ConjunctiveForm& problem, const std::v
   return copied;
 }
 
-/// What can become true if nothing is ever deleted: the facts and, numbered after them, the operators of `task`.
+/// What can become true if nothing is ever deleted: the facts and, numbered after them, the operators of `task`, which
+/// all have a precondition.
 std::vector<bool> reachable(const ClassicalTask& task, Deadline& deadline) {
   // An operator is treated as a fact that its precondition adds and that all its effects need.
   struct Rule {
@@ -86,7 +87,6 @@ std::vector<bool> reachable(const ClassicalTask& task, Deadline& deadline) {
   };
   int op = task.facts;
   for (const ClassicalTask::Operator& o : task.operators) {
-    if (o.precondition.empty()) open.push_back(op);
     add_rule(o.precondition, nullptr, op);
     for (const ClassicalTask::Effect& effect : o.effects) {
       rules_with[op].push_back(rules.size());
