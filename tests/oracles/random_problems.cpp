@@ -60,7 +60,7 @@ void add_initial_condition(Problem& problem, const RandomProblemOptions& options
 
 std::vector<Effect> random_effects(Problem& problem, const RandomProblemOptions& options, Rng& rng) {
   std::vector<Effect> effects;
-  const std::uint64_t count = 1 + rng.below(options.effects);
+  const std::uint64_t count = rng.below(options.effects + 1);
   for (std::uint64_t i = 0; i < count; ++i) {
     const Literal literal = random_literal(problem.facts(), rng);
     const auto conflicts = [&](const Effect& other) { return other.literal == ~literal; };

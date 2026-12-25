@@ -10,7 +10,7 @@
 namespace cpor {
 
 struct RandomProblemOptions {
-  int facts = 5;
+  int facts = 5;            // at least one
   int hidden = 3;           // facts without a known initial value
   int oneofs = 1;           // over up to four hidden facts each
   int disjunctions = 1;     // constraints, over up to three hidden facts each

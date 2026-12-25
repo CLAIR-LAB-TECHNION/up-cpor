@@ -45,12 +45,14 @@ TEST_CASE("random problems have the requested size and an initial state") {
   Rng rng(1);
   for (int round = 0; round < 200; ++round) {
     options.hidden = round % (options.facts + 1);
+    options.effects = round % 4;
     const auto problem = random_problem(options, rng);
     CHECK(problem->facts() == options.facts);
     CHECK(hidden_facts(*problem) == options.hidden);
     CHECK(problem->initial.oneofs.size() == (options.hidden > 0 ? 2 : 0));
     CHECK(problem->initial.constraints.size() == (options.hidden > 0 ? 3 : 0));
     CHECK(problem->actions.size() == options.actions + options.sensing_actions);
+    for (const Action& action : problem->actions) CHECK(action.writes.size() <= options.effects);
     CHECK(ExplicitBelief(problem, 1u << options.facts, std::make_shared<Run>()).consistent());
   }
 }
