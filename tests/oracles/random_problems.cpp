@@ -31,12 +31,13 @@ Literal random_literal(int facts, Rng& rng) {
   return {fact, rng.coin()};
 }
 
-/// Makes the facts known that are not hidden, and adds constraints that hold in one initial state chosen before.
-void add_initial_condition(Problem& problem, const RandomProblemOptions& options, Rng& rng) {
+/// Makes those of `facts` known that are not hidden, and adds constraints that hold in one initial state chosen before.
+void add_initial_condition(Problem& problem, const std::vector<int>& facts, const RandomProblemOptions& options,
+                           Rng& rng) {
   State initial(problem.facts());
-  for (int fact = 0; fact < problem.facts(); ++fact) initial.assign({fact, rng.coin()});
+  for (int fact : facts) initial.assign({fact, rng.coin()});
 
-  std::vector<int> hidden = all_facts(problem.facts());
+  std::vector<int> hidden = facts;
   rng.shuffle(hidden);
   for (; static_cast<int>(hidden.size()) > options.hidden; hidden.pop_back()) {
     problem.initial.known.insert({hidden.back(), initial[hidden.back()]});
@@ -90,7 +91,7 @@ std::shared_ptr<Problem> random_problem(const RandomProblemOptions& options, Rng
   std::vector<std::string> names(options.facts);
   for (int fact = 0; fact < options.facts; ++fact) names[fact] = "p" + std::to_string(fact);
   auto problem = std::make_shared<Problem>(std::move(names));
-  add_initial_condition(*problem, options, rng);
+  add_initial_condition(*problem, all_facts(options.facts), options, rng);
 
   const auto precondition = [&] {
     return rng.coin() ? Formula(true) : random_formula(problem->formulas, options.formula_depth, rng);
@@ -104,6 +105,37 @@ std::shared_ptr<Problem> random_problem(const RandomProblemOptions& options, Rng
     problem->add_sensing_action("s" + std::to_string(i), required, static_cast<int>(rng.below(options.facts)));
   }
   problem->goal = random_formula(problem->formulas, options.formula_depth, rng);
+  return problem;
+}
+
+std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng) {
+  std::vector<std::string> names;
+  for (int fact = 0; fact < hidden; ++fact) names.push_back("hidden" + std::to_string(fact));
+  for (int stage = 0; stage <= stages; ++stage) names.push_back("at" + std::to_string(stage));
+  const auto at = [&](int stage) { return Literal(hidden + stage, true); };
+  auto problem = std::make_shared<Problem>(std::move(names));
+
+  RandomProblemOptions options;
+  options.hidden = hidden;
+  options.disjunctions = 2;
+  add_initial_condition(*problem, all_facts(hidden), options, rng);
+  problem->initial.known.insert(at(0));
+  for (int stage = 1; stage <= stages; ++stage) problem->initial.known.insert(~at(stage));
+
+  const auto somewhere = [&] { return rng.coin() ? Formula(true) : Formula(at(static_cast<int>(rng.below(stages)))); };
+  for (int fact = 0; fact < hidden; ++fact) problem->add_sensing_action("sense", somewhere(), fact);
+  for (int stage = 0; stage < stages; ++stage) {
+    for (std::uint64_t way = 0, ways = 2 + rng.below(4); way < ways; ++way) {
+      std::vector<Formula> required{at(stage)};
+      for (int fact : some_of(all_facts(hidden), 2, rng)) required.emplace_back(Literal(fact, rng.coin()));
+      problem->add_action("go", problem->formulas.conjunction(std::move(required)),
+                          {{Formula(true), ~at(stage)}, {Formula(true), at(stage + 1)}});
+    }
+  }
+  for (int fact : some_of(all_facts(hidden), 2, rng)) {
+    problem->add_action("set", somewhere(), {{Formula(true), Literal(fact, rng.coin())}});
+  }
+  problem->goal = at(stages);
   return problem;
 }
 

@@ -25,6 +25,11 @@ struct RandomProblemOptions {
 /// A random problem with at least one initial state. About half of its actions have no precondition.
 std::shared_ptr<Problem> random_problem(const RandomProblemOptions& options, Rng& rng);
 
+/// A random problem whose plans branch: a corridor of `stages` steps, each of which can be taken in two to five ways
+/// that need one or two hidden literals. The hidden facts are linked by random constraints, can be sensed at some
+/// stage or at any, and some of them can be set. Conditions are conjunctions of literals and effects unconditional.
+std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng);
+
 /// A random formula: a conjunction of one to three parts, each of them a literal or, unless `depth` is 0, the
 /// negation of a random formula whose depth is one less. Depth 0 gives the conjunctions of literals.
 Formula random_formula(FormulaPool& pool, int depth, Rng& rng);
