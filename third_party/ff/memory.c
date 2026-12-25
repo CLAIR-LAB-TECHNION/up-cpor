@@ -81,11 +81,27 @@
 
 
 
+void *checked_calloc( size_t n, size_t size )
+
+{
+
+  void *result = calloc( n ? n : 1, size );
+
+  if ( !result ) {
+    out_of_memory();
+  }
+
+  return result;
+
+}
+
+
+
 void make_state( State *S, int n )
 
 {
 
-  S->F = ( int * ) calloc( n, sizeof( int ) );
+  S->F = ( int * ) checked_calloc( n, sizeof( int ) );
   S->num_F = 0;
 
 }
@@ -96,8 +112,7 @@ EhcNode *new_EhcNode( void )
 
 {
 
-  EhcNode *result = ( EhcNode * ) calloc( 1, sizeof( EhcNode ) );
-  CHECK_PTR(result);
+  EhcNode *result = ( EhcNode * ) checked_calloc( 1, sizeof( EhcNode ) );
 
   result->father = NULL;
   result->next = NULL;
@@ -116,8 +131,7 @@ EhcHashEntry *new_EhcHashEntry( void )
 
 {
 
-  EhcHashEntry *result = ( EhcHashEntry * ) calloc( 1, sizeof( EhcHashEntry ) );
-  CHECK_PTR(result);
+  EhcHashEntry *result = ( EhcHashEntry * ) checked_calloc( 1, sizeof( EhcHashEntry ) );
 
   result->ehc_node = NULL;
 
@@ -133,8 +147,7 @@ PlanHashEntry *new_PlanHashEntry( void )
 
 {
 
-  PlanHashEntry *result = ( PlanHashEntry * ) calloc( 1, sizeof( PlanHashEntry ) );
-  CHECK_PTR(result);
+  PlanHashEntry *result = ( PlanHashEntry * ) checked_calloc( 1, sizeof( PlanHashEntry ) );
 
   result->next_step = NULL;
 
@@ -152,8 +165,7 @@ BfsNode *new_BfsNode( void )
 
 {
 
-  BfsNode *result = ( BfsNode * ) calloc( 1, sizeof( BfsNode ) );
-  CHECK_PTR(result);
+  BfsNode *result = ( BfsNode * ) checked_calloc( 1, sizeof( BfsNode ) );
 
   result->father = NULL;
   result->next = NULL;
@@ -171,8 +183,7 @@ BfsHashEntry *new_BfsHashEntry( void )
 
 {
 
-  BfsHashEntry *result = ( BfsHashEntry * ) calloc( 1, sizeof( BfsHashEntry ) );
-  CHECK_PTR(result);
+  BfsHashEntry *result = ( BfsHashEntry * ) checked_calloc( 1, sizeof( BfsHashEntry ) );
 
   result->bfs_node = NULL;
 

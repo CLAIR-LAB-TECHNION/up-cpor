@@ -270,7 +270,7 @@ void collect_A_info( void )
   int i;
 
   if ( first_call ) {
-    gA = ( int * ) calloc( gnum_op_conn, sizeof( int ) );
+    gA = ( int * ) checked_calloc( gnum_op_conn, sizeof( int ) );
     gnum_A = 0;
     first_call = FALSE;
   }
@@ -334,10 +334,10 @@ int build_fixpoint( State *S )
   if ( first_call ) {
     /* get memory for local globals
      */
-    lF = ( int * ) calloc( gnum_ft_conn, sizeof( int ) );
-    lE = ( int * ) calloc( gnum_ef_conn, sizeof( int ) );
-    lch_E = ( int * ) calloc( gnum_ef_conn, sizeof( int ) );
-    l0P_E = ( int * ) calloc( gnum_ef_conn, sizeof( int ) );
+    lF = ( int * ) checked_calloc( gnum_ft_conn, sizeof( int ) );
+    lE = ( int * ) checked_calloc( gnum_ef_conn, sizeof( int ) );
+    lch_E = ( int * ) checked_calloc( gnum_ef_conn, sizeof( int ) );
+    l0P_E = ( int * ) checked_calloc( gnum_ef_conn, sizeof( int ) );
     
     /* initialize connectivity graph members for
      * relaxed planning
@@ -587,11 +587,11 @@ int extract_1P( int max, Bool H_info )
     for ( i = 0; i < gnum_ef_conn; i++ ) {
       gef_conn[i].in_plan = FALSE;
     }
-    lch_F = ( int * ) calloc( gnum_ft_conn, sizeof( int ) );
+    lch_F = ( int * ) checked_calloc( gnum_ft_conn, sizeof( int ) );
     lnum_ch_F = 0;
-    lused_O = ( int * ) calloc( gnum_op_conn, sizeof( int ) );
+    lused_O = ( int * ) checked_calloc( gnum_op_conn, sizeof( int ) );
     lnum_used_O = 0;
-    gin_plan_E = ( int * ) calloc( gnum_ef_conn, sizeof( int ) );
+    gin_plan_E = ( int * ) checked_calloc( gnum_ef_conn, sizeof( int ) );
     gnum_in_plan_E = 0;
     first_call = FALSE;
   }
@@ -626,10 +626,10 @@ int initialize_goals( int max )
   int i, max_goal_level, ft;
 
   if ( first_call ) {
-    lgoals_at = ( int ** ) calloc( RELAXED_STEPS_DEFAULT, sizeof( int * ) );
-    lnum_goals_at = ( int * ) calloc( RELAXED_STEPS_DEFAULT, sizeof( int ) );
+    lgoals_at = ( int ** ) checked_calloc( RELAXED_STEPS_DEFAULT, sizeof( int * ) );
+    lnum_goals_at = ( int * ) checked_calloc( RELAXED_STEPS_DEFAULT, sizeof( int ) );
     for ( i = 0; i < RELAXED_STEPS_DEFAULT; i++ ) {
-      lgoals_at[i] = ( int * ) calloc( gnum_ft_conn, sizeof( int ) );
+      lgoals_at[i] = ( int * ) checked_calloc( gnum_ft_conn, sizeof( int ) );
     }
     highest_seen = RELAXED_STEPS_DEFAULT;
     first_call = FALSE;
@@ -642,10 +642,10 @@ int initialize_goals( int max )
     free( lgoals_at );
     free( lnum_goals_at );
     highest_seen = max + 1;
-    lgoals_at = ( int ** ) calloc( highest_seen, sizeof( int * ) );
-    lnum_goals_at = ( int * ) calloc( highest_seen, sizeof( int ) );
+    lgoals_at = ( int ** ) checked_calloc( highest_seen, sizeof( int * ) );
+    lnum_goals_at = ( int * ) checked_calloc( highest_seen, sizeof( int ) );
     for ( i = 0; i < highest_seen; i++ ) {
-      lgoals_at[i] = ( int * ) calloc( gnum_ft_conn, sizeof( int ) );
+      lgoals_at[i] = ( int * ) checked_calloc( gnum_ft_conn, sizeof( int ) );
     }
   }
 
@@ -783,9 +783,9 @@ void collect_H_info( void )
   int i, j, k, ft, ef, op, d;
 
   if ( first_call ) {
-    gH = ( int * ) calloc( gnum_op_conn, sizeof( int ) );
-    H = ( int * ) calloc( gnum_op_conn, sizeof( int ) );
-    D = ( int * ) calloc( gnum_op_conn, sizeof( int ) );
+    gH = ( int * ) checked_calloc( gnum_op_conn, sizeof( int ) );
+    H = ( int * ) checked_calloc( gnum_op_conn, sizeof( int ) );
+    D = ( int * ) checked_calloc( gnum_op_conn, sizeof( int ) );
     gnum_H = 0;
     num_H = 0;
     first_call = FALSE;

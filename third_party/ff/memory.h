@@ -62,6 +62,9 @@
 
 
 
+/* calloc, but never returns NULL
+ */
+void *checked_calloc( size_t n, size_t size );
 void make_state( State *S, int n );
 EhcNode *new_EhcNode( void );
 EhcHashEntry *new_EhcHashEntry( void );

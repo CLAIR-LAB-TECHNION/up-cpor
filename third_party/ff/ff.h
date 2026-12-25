@@ -191,13 +191,6 @@ typedef unsigned char Bool;
 #endif /* Bool */
 
 
-/* Check allocated memory
- */
-#define CHECK_PTR(p) if (NULL == (p)) { \
-  fprintf(stdout, "\n\aNO MEMORY in file %s:%d\n\n", __FILE__, __LINE__); \
-  exit(1);}
-
-
 
 
 
@@ -502,6 +495,12 @@ typedef struct _BfsHashEntry {
  * leaves it in gplan_ops; FALSE says that there is none
  */
 Bool find_plan( void );
+
+
+/* called when an allocation fails; the program that uses FF defines it, and it
+ * must not return
+ */
+_Noreturn void out_of_memory( void );
 
 
 

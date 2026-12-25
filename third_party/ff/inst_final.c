@@ -88,17 +88,17 @@ void build_connectivity_graph( void )
 
   gnum_ft_conn = gnum_relevant_facts;
   gnum_op_conn = gnum_actions;
-  gft_conn = ( FtConn * ) calloc( gnum_ft_conn, sizeof( FtConn ) );
-  gop_conn = ( OpConn * ) calloc( gnum_op_conn, sizeof( OpConn ) );
+  gft_conn = ( FtConn * ) checked_calloc( gnum_ft_conn, sizeof( FtConn ) );
+  gop_conn = ( OpConn * ) checked_calloc( gnum_op_conn, sizeof( OpConn ) );
   num_effects = 0;
   for ( i = 0; i < gnum_actions; i++ ) {
     num_effects += gactions[i].num_effects;
   }
-  gef_conn = ( EfConn * ) calloc( num_effects, sizeof( EfConn ) );
+  gef_conn = ( EfConn * ) checked_calloc( num_effects, sizeof( EfConn ) );
   gnum_ef_conn = 0;
 
-  same_effects = ( int * ) calloc( num_effects, sizeof( int ) );
-  had_effects = ( Bool * ) calloc( num_effects, sizeof( Bool ) );
+  same_effects = ( int * ) checked_calloc( num_effects, sizeof( int ) );
+  had_effects = ( Bool * ) checked_calloc( num_effects, sizeof( Bool ) );
 
   for ( i = 0; i < gnum_ft_conn; i++ ) {
     gft_conn[i].num_PC = 0;
@@ -127,7 +127,7 @@ void build_connectivity_graph( void )
 
     a = &(gactions[n_op]);
 
-    gop_conn[n_op].E = ( int * ) calloc( a->num_effects, sizeof( int ) );
+    gop_conn[n_op].E = ( int * ) checked_calloc( a->num_effects, sizeof( int ) );
     for ( i = 0; i < a->num_effects; i++ ) {
       had_effects[i] = FALSE;
     }
@@ -141,7 +141,7 @@ void build_connectivity_graph( void )
       gef_conn[n_ef].op = n_op;
 
       gef_conn[n_ef].PC = ( int * ) 
-	calloc( e->num_conditions + a->num_preconds, sizeof( int ) );
+	checked_calloc( e->num_conditions + a->num_preconds, sizeof( int ) );
       for ( j = 0; j < a->num_preconds; j++ ) {
 	for ( k = 0; k < gef_conn[n_ef].num_PC; k++ ) {
 	  if ( gef_conn[n_ef].PC[k] == a->preconds[j] ) break;
@@ -189,8 +189,8 @@ void build_connectivity_graph( void )
 	na += a->effects[same_effects[j]].num_adds;
 	nd += a->effects[same_effects[j]].num_dels;
       }
-      gef_conn[n_ef].A = ( int * ) calloc( na, sizeof( int ) );
-      gef_conn[n_ef].D = ( int * ) calloc( nd, sizeof( int ) );
+      gef_conn[n_ef].A = ( int * ) checked_calloc( na, sizeof( int ) );
+      gef_conn[n_ef].D = ( int * ) checked_calloc( nd, sizeof( int ) );
       for ( j = 0; j < e->num_adds; j++ ) {
 	for ( k = 0; k < gef_conn[n_ef].num_A; k++ ) {
 	  if ( gef_conn[n_ef].A[k] == e->adds[j] ) break;
@@ -318,7 +318,7 @@ void build_connectivity_graph( void )
     if ( gop_conn[n_op].num_E > 1 ) {
       for ( i = 0; i < gop_conn[n_op].num_E; i++ ) {
 	ef = gop_conn[n_op].E[i];
-	gef_conn[ef].I = ( int * ) calloc( gop_conn[n_op].num_E, sizeof( int ) );
+	gef_conn[ef].I = ( int * ) checked_calloc( gop_conn[n_op].num_E, sizeof( int ) );
 	gef_conn[ef].num_I = 0;
       }    
       for ( i = 0; i < gop_conn[n_op].num_E - 1; i++ ) {
@@ -369,15 +369,15 @@ void build_connectivity_graph( void )
 
   for ( i = 0; i < gnum_ft_conn; i++ ) {
     if ( gft_conn[i].num_PC > 0 ) {
-      gft_conn[i].PC = ( int * ) calloc( gft_conn[i].num_PC, sizeof( int ) );
+      gft_conn[i].PC = ( int * ) checked_calloc( gft_conn[i].num_PC, sizeof( int ) );
     }
     gft_conn[i].num_PC = 0;
     if ( gft_conn[i].num_A > 0 ) {
-      gft_conn[i].A = ( int * ) calloc( gft_conn[i].num_A, sizeof( int ) );
+      gft_conn[i].A = ( int * ) checked_calloc( gft_conn[i].num_A, sizeof( int ) );
     }
     gft_conn[i].num_A = 0;
     if ( gft_conn[i].num_D > 0 ) {
-      gft_conn[i].D = ( int * ) calloc( gft_conn[i].num_D, sizeof( int ) );
+      gft_conn[i].D = ( int * ) checked_calloc( gft_conn[i].num_D, sizeof( int ) );
     }
     gft_conn[i].num_D = 0;
 

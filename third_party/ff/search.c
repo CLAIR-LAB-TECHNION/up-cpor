@@ -1023,11 +1023,11 @@ int result_to_dest( State *dest, State *source, int op )
   int r = -1;
   
   if ( first_call ) {
-    in_source = ( Bool * ) calloc( gnum_ft_conn, sizeof( Bool ) );
-    in_dest = ( Bool * ) calloc( gnum_ft_conn, sizeof( Bool ) );
-    in_del = ( Bool * ) calloc( gnum_ft_conn, sizeof( Bool ) );
-    true_ef = ( Bool * ) calloc( gnum_ef_conn, sizeof( Bool ) );
-    del = ( int * ) calloc( gnum_ft_conn, sizeof( int ) );
+    in_source = ( Bool * ) checked_calloc( gnum_ft_conn, sizeof( Bool ) );
+    in_dest = ( Bool * ) checked_calloc( gnum_ft_conn, sizeof( Bool ) );
+    in_del = ( Bool * ) checked_calloc( gnum_ft_conn, sizeof( Bool ) );
+    true_ef = ( Bool * ) checked_calloc( gnum_ef_conn, sizeof( Bool ) );
+    del = ( int * ) checked_calloc( gnum_ft_conn, sizeof( int ) );
     for ( i = 0; i < gnum_ft_conn; i++ ) {
       in_source[i] = FALSE;
       in_dest[i] = FALSE;
@@ -1145,7 +1145,7 @@ void copy_source_to_dest( State *dest, State *source )
     } else {
       m = source->num_F + 50;
     }
-    dest->F = ( int * ) calloc( m, sizeof( int ) );
+    dest->F = ( int * ) checked_calloc( m, sizeof( int ) );
     dest->max_F = m;
   }
 
