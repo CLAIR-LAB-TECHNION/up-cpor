@@ -86,6 +86,19 @@ TEST_CASE("known literals through an action") {
   CHECK(after({d, ~c}).contains(d));  // not written
 }
 
+TEST_CASE("regression through single effects") {
+  Problem pr = problem();
+  const Formula p_and_c = pr.formulas.conjunction({p, c});
+  pr.add_action("a", Formula(true), {{Formula(true), q}, {p_and_c, ~p}});
+  const auto before = [&](Formula f) {
+    FormulaPool::Memo memo;
+    return regress(pr.formulas, pr.actions[0], f, memo);
+  };
+  CHECK(before(q) == Formula(true));
+  CHECK(before(p) == pr.formulas.conjunction({p, ~c}));
+  CHECK(before(~d) == Formula(~d));
+}
+
 TEST_CASE("random actions: progression, regression and known literals agree with the definition") {
   Rng rng(1);
   for (int round = 0; round < 300; ++round) {
