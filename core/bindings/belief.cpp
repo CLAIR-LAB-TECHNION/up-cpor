@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "belief/belief.hpp"
 
+#include "belief/regression_belief.hpp"
 #include "bindings/bindings.hpp"
 
 namespace py = pybind11;
@@ -41,6 +42,9 @@ void bind_belief(py::module_& m) {
       .def("observe", &Belief::observe, py::arg("literal"), Release())
       .def("world", &Belief::world, py::arg("preferences"), py::arg("excluding") = std::vector<State>{}, Release())
       .def("witness", &Belief::witness, py::arg("formula"), Release());
+  py::classh<RegressionBelief, Belief>(m, "RegressionBelief")
+      .def(py::init<std::shared_ptr<const Problem>, std::shared_ptr<Run>>(), py::arg("problem"), py::arg("run"),
+           Release());
 }
 
 }  // namespace cpor::bindings

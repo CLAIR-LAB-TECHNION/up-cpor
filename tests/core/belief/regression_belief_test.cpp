@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "belief/regression_belief.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <new>
+#include <string>
+#include <utility>
+
+#include "core/failing_allocation.hpp"
+#include "core/small_stack.hpp"
+#include "model/transition.hpp"
+#include "oracles/checked_belief.hpp"
+#include "oracles/explicit_belief.hpp"
+#include "oracles/random_problems.hpp"
+#include "util/errors.hpp"
+
+using namespace cpor;
+
+namespace {
+
+Formula conjunction(Problem& problem, std::vector<Formula> parts) {
+  return problem.formulas.conjunction(std::move(parts));
+}
+
+/// Three rooms, and an action that shows which of them the robot may be in.
+struct Rooms {
+  static constexpr int kOk = 0, kAt1 = 1, kAt2 = 2, kAt3 = 3, kFreeA = 4, kFreeB = 5;
+  const Literal ok{kOk, true}, at1{kAt1, true}, at2{kAt2, true}, at3{kAt3, true}, free_a{kFreeA, true},
+      free_b{kFreeB, true};
+  static constexpr int kCheck = 0, kSense = 1;
+
+  Rooms() {
+    problem->initial.oneofs.push_back({at1, at2, at3});
+    problem->initial.known.insert(~ok);
+    std::vector<Effect> effects{{Formula(true), ok}};
+    for (Literal room : {at1, at2, at3}) {
+      const Formula first_check = conjunction(*problem, {~ok, room});
+      const bool a_is_free = room != at3;
+      effects.push_back({first_check, Literal(kFreeA, a_is_free)});
+      effects.push_back({first_check, Literal(kFreeB, !a_is_free)});
+    }
+    problem->add_action("check", Formula(true), effects);
+    problem->add_sensing_action("sense", Formula(true), kFreeA);
+  }
+
+  std::shared_ptr<Problem> problem =
+      std::make_shared<Problem>(std::vector<std::string>{"ok", "at-1", "at-2", "at-3", "free-a", "free-b"});
+};
+
+Belief::Ptr regression_belief(const std::shared_ptr<const Problem>& problem,
+                              const std::shared_ptr<Run>& run = std::make_shared<Run>()) {
+  return std::make_shared<RegressionBelief>(problem, run);
+}
+
+}  // namespace
+
+TEST_CASE("an observation settles what was true in the past") {
+  const Rooms rooms;
+  const Belief::Ptr checked = regression_belief(rooms.problem)->apply(Rooms::kCheck);
+  CHECK(checked->known().contains(rooms.ok));
+  CHECK_FALSE(checked->entails(rooms.free_a));
+  CHECK_FALSE(checked->entails(~rooms.at3));
+
+  const Belief::Ptr is_free = checked->apply(Rooms::kSense)->observe(rooms.free_a);
+  CHECK(is_free->entails(~rooms.at3));
+  CHECK(is_free->entails(~rooms.free_b));
+  CHECK_FALSE(is_free->entails(rooms.at1));
+  CHECK_FALSE(is_free->entails(~rooms.at1));
+
+  State in_room_2(6);
+  in_room_2.assign(rooms.at2);
+  State seen = in_room_2;
+  seen.assign(rooms.ok);
+  seen.assign(rooms.free_a);
+  CHECK(is_free->world({rooms.at3, ~rooms.at1}) == World{in_room_2, seen});  // room 3 is impossible
+
+  // Nothing of that reaches the other branch, where unit propagation finds the room.
+  const Belief::Ptr is_not_free = checked->observe(~rooms.free_a);
+  CHECK(is_not_free->known().contains(rooms.at3));
+  CHECK(is_not_free->known().contains(rooms.free_b));
+  CHECK_FALSE(checked->entails(~rooms.at3));
+}
+
+TEST_CASE("constraints speak about the initial state only") {
+  // The robot is at one of three places, an item is in x or in y, and where there is a wall it is safe.
+  auto problem = std::make_shared<Problem>(
+      std::vector<std::string>{"at-1", "at-2", "at-3", "in-x", "in-y", "elsewhere", "wall", "safe"});
+  const Literal at1(0, true), at2(1, true), at3(2, true), in_x(3, true), in_y(4, true), elsewhere(5, true),
+      wall(6, true), safe(7, true);
+  problem->initial.oneofs = {{at1, at2, at3}, {in_x, in_y}};
+  problem->initial.constraints.push_back(problem->formulas.disjunction({~wall, safe}));
+  problem->initial.known.insert(~elsewhere);
+  problem->add_action("move", Formula(true), {{at1, ~at1}, {at1, at2}, {at2, ~at2}, {at2, at3}});
+  problem->add_action("take", in_x, {{Formula(true), ~in_x}, {Formula(true), elsewhere}});
+  problem->add_action("build", Formula(true), {{Formula(true), wall}});
+  const int move = 0, take = 1, build = 2;
+  const Formula right_of_1 = problem->formulas.disjunction({at2, at3});
+  const Formula not_both = ~conjunction(*problem, {at2, at3});
+  const Belief::Ptr root = regression_belief(problem);
+
+  CHECK(root->observe(~at1)->observe(~at2)->known().contains(at3));
+  CHECK(root->observe(in_x)->known().contains(~in_y));
+  CHECK(root->observe(wall)->known().contains(safe));
+
+  const Belief::Ptr taken = root->observe(in_x)->apply(take);
+  CHECK(taken->consistent());
+  CHECK(taken->entails(~in_x));
+  CHECK(taken->entails(~in_y));
+  CHECK(taken->entails(elsewhere));
+
+  const Belief::Ptr built = root->apply(build);
+  CHECK(built->known().contains(wall));
+  CHECK_FALSE(built->entails(safe));
+
+  const Belief::Ptr moved = root->observe(~at3)->apply(move);
+  CHECK(moved->entails(right_of_1));
+  CHECK(moved->entails(not_both));
+  CHECK_FALSE(moved->entails(~at2));
+  CHECK_FALSE(moved->entails(~at3));
+}
+
+TEST_CASE("an observation of an effect speaks about its condition") {
+  auto problem = std::make_shared<Problem>(std::vector<std::string>{"f", "c", "d"});
+  const Literal f(0, true), c(1, true), d(2, true);
+  problem->initial.known.insert(~f);
+  const Formula c_and_d = conjunction(*problem, {c, d});
+  problem->add_action("if c", Formula(true), {{c, f}});
+  problem->add_action("if c and not d", Formula(true), {{conjunction(*problem, {c, ~d}), f}});
+  problem->add_action("if c and d", Formula(true), {{c_and_d, f}});
+  problem->add_action("copy d to c", Formula(true), {{d, c}, {~d, ~c}});
+  const int if_c = 0, if_c_and_not_d = 1, if_c_and_d = 2, copy_d_to_c = 3;
+  const Belief::Ptr root = regression_belief(problem);
+
+  const LiteralSet fired = root->apply(if_c_and_not_d)->observe(f)->known();
+  CHECK(fired.contains(c));
+  CHECK(fired.contains(~d));
+  CHECK(root->apply(if_c)->observe(~f)->known().contains(~c));
+
+  const Belief::Ptr one_is_false = root->apply(if_c_and_d)->observe(~f);
+  CHECK_FALSE(one_is_false->entails(~c));
+  CHECK_FALSE(one_is_false->entails(~d));
+  CHECK(one_is_false->entails(~c_and_d));
+
+  const Belief::Ptr c_was_true = root->apply(if_c)->apply(copy_d_to_c)->observe(f);
+  CHECK_FALSE(c_was_true->entails(c));
+  CHECK_FALSE(c_was_true->entails(~c));
+
+  CHECK(root->observe(c)->apply(if_c)->known().contains(f));
+}
+
+TEST_CASE("an action that adds and deletes a fact") {
+  auto problem = std::make_shared<Problem>(std::vector<std::string>{"p", "c"});
+  const Literal p(0, true), c(1, true);
+  problem->add_action("a", Formula(true), {{c, p}, {Formula(true), ~p}});
+  const Belief::Ptr after = regression_belief(problem)->apply(0);
+  CHECK_FALSE(after->known().contains(~p));
+  CHECK_FALSE(after->entails(~p));
+  CHECK(after->entails(p, {c}));
+  CHECK(after->entails(~p, {~c}));
+  CHECK(after->observe(p)->known().contains(c));
+  CHECK(after->observe(~p)->known().contains(~c));
+}
+
+TEST_CASE("contradictory assumptions and observations") {
+  const Rooms rooms;
+  const Belief::Ptr root = regression_belief(rooms.problem);
+  CHECK(root->entails(rooms.ok, {rooms.at1, ~rooms.at1}));
+  CHECK(root->entails(rooms.ok, {rooms.at1, rooms.at2}));
+  CHECK(root->entails(rooms.ok, {rooms.ok}));
+  CHECK(root->consistent());
+  CHECK_FALSE(root->known().contains(rooms.ok));
+  CHECK_FALSE(root->entails(rooms.ok));
+
+  for (const Belief::Ptr& nothing : {root->observe(rooms.at1)->observe(rooms.at2), root->observe(rooms.ok)}) {
+    CHECK_FALSE(nothing->consistent());
+    CHECK(nothing->entails(Formula(false)));
+    CHECK_FALSE(nothing->world({}).has_value());
+    CHECK_FALSE(nothing->witness(Formula(false)).has_value());
+  }
+}
+
+TEST_CASE("known literals include what a query proved without assumptions") {
+  Rooms rooms;
+  const Formula not_3_and_not_b = conjunction(*rooms.problem, {~rooms.at3, ~rooms.free_b});
+  const Belief::Ptr belief = regression_belief(rooms.problem)->apply(Rooms::kCheck)->observe(rooms.free_a);
+  const LiteralSet before = belief->known();
+  CHECK_FALSE(before.contains(~rooms.at3));
+  CHECK(belief->entails(~rooms.at3, {~rooms.at1}));
+  CHECK(belief->entails(rooms.at2, {~rooms.at1}));
+  CHECK(belief->known() == before);
+  CHECK(belief->entails(not_3_and_not_b));
+  CHECK(belief->known().contains(~rooms.at3));
+  CHECK(belief->known().contains(~rooms.free_b));
+  CHECK(belief->apply(Rooms::kSense)->known().contains(~rooms.at3));
+  CHECK_FALSE(belief->witness(rooms.ok).has_value());
+}
+
+TEST_CASE("queries are counted, timed and traced") {
+  const Rooms rooms;
+  std::vector<TraceEvent> events;
+  const auto run =
+      std::make_shared<Run>(0, Trace(TraceLevel::Queries, [&](const TraceEvent& event) { events.push_back(event); }));
+  const Belief::Ptr belief = regression_belief(rooms.problem, run);
+  belief->entails(rooms.at1, {rooms.at2});
+  CHECK(run->metrics.counts.at("belief") == 1);
+  CHECK(run->metrics.counts.at("sat") >= 1);
+  REQUIRE(events.size() == 1);
+  CHECK(events[0].name == "entails");
+  using Codes = std::vector<std::int64_t>;
+  CHECK(std::get<Codes>(events[0].values[0].second) == Codes{rooms.at1.code()});
+  CHECK(std::get<Codes>(events[0].values[1].second) == Codes{rooms.at2.code()});
+  CHECK(std::get<std::int64_t>(events[0].values[2].second) == 0);
+}
+
+namespace {
+
+/// Asks every kind of question about the beliefs of a random tree of histories. `attempt` makes each call.
+template <class Attempt>
+void explore(const Problem& problem, const std::vector<Formula>& formulas, const Belief::Ptr& root, int steps, Rng& rng,
+             Attempt&& attempt) {
+  const auto literal = [&] { return Literal{static_cast<int>(rng.below(problem.facts())), rng.coin()}; };
+  const auto literals = [&](std::uint64_t at_most) {
+    std::vector<Literal> result;
+    for (std::uint64_t i = rng.below(at_most + 1); i > 0; --i) result.push_back(literal());
+    return result;
+  };
+  std::vector<Belief::Ptr> beliefs{root};
+  for (int step = 0; step < steps; ++step) {
+    const Belief::Ptr belief = rng.coin() ? beliefs.back() : beliefs[rng.below(beliefs.size())];
+    const Formula f = rng.coin() ? Formula(literal()) : formulas[rng.below(formulas.size())];
+    const std::vector<Literal> few = literals(2);
+    const std::vector<Literal> preferences = literals(6);
+    attempt(*belief, [&] { return belief->entails(f, few); });
+    attempt(*belief, [&] { return belief->consistent(); });
+    attempt(*belief, [&] { return belief->witness(f).has_value(); });
+    std::vector<State> found;
+    for (std::uint64_t worlds = rng.below(4); worlds > 0; --worlds) {
+      const auto world = attempt(*belief, [&] { return belief->world(preferences, found); });
+      if (!world) break;
+      found.push_back(world->initial);
+    }
+    attempt(*belief, [&] { return belief->entails(f); });
+    belief->known();
+
+    const int action = static_cast<int>(rng.below(problem.actions.size()));
+    const Action& a = problem.actions[action];
+    if (rng.below(8) == 0) {
+      const Literal seen = literal();
+      beliefs.push_back(attempt(*belief, [&] { return belief->observe(seen); }));
+    } else if (attempt(*belief, [&] { return belief->entails(a.precondition); })) {
+      Belief::Ptr next = attempt(*belief, [&] { return belief->apply(action); });
+      if (a.observed) {
+        const Literal seen(*a.observed, rng.coin());
+        next = attempt(*next, [&] { return next->observe(seen); });
+      }
+      beliefs.push_back(next);
+    }
+  }
+}
+
+RandomProblemOptions random_options(Rng& rng) {
+  RandomProblemOptions options;
+  options.facts = 4 + static_cast<int>(rng.below(4));
+  options.hidden = 2 + static_cast<int>(rng.below(options.facts - 1));
+  options.oneofs = static_cast<int>(rng.below(3));
+  options.disjunctions = static_cast<int>(rng.below(3));
+  options.actions = 4;
+  options.formula_depth = static_cast<int>(rng.below(3));
+  return options;
+}
+
+std::vector<Formula> random_formulas(Problem& problem, Rng& rng) {
+  std::vector<Formula> formulas{problem.goal, Formula(true), Formula(false)};
+  for (int i = 0; i < 6; ++i) formulas.push_back(random_formula(problem.formulas, 2, rng));
+  return formulas;
+}
+
+Belief::Ptr checked_belief(const std::shared_ptr<Problem>& problem,
+                           const std::shared_ptr<Run>& run = std::make_shared<Run>()) {
+  return std::make_shared<CheckedBelief>(problem, regression_belief(problem, run),
+                                         std::make_shared<ExplicitBelief>(problem, 256, std::make_shared<Run>()));
+}
+
+}  // namespace
+
+TEST_CASE("random histories: every answer agrees with the enumeration of all worlds") {
+  Rng rng(1);
+  for (int round = 0; round < 2000; ++round) {
+    const std::shared_ptr<Problem> problem = random_problem(random_options(rng), rng);
+    const std::vector<Formula> formulas = random_formulas(*problem, rng);
+    explore(*problem, formulas, checked_belief(problem), 20, rng,
+            [](const Belief&, const auto& query) { return query(); });
+  }
+}
+
+TEST_CASE("an interrupted query can be repeated and changes nothing") {
+  Rng rng(2);
+  int checks_left = 0;
+  const auto run = std::make_shared<Run>(0, Trace(),
+                                         Deadline(
+                                             [&] {
+                                               if (--checks_left == 0) throw Interrupted("stop");
+                                             },
+                                             std::chrono::milliseconds(0)));
+  int interruptions = 0;
+  for (int round = 0; round < 300; ++round) {
+    const std::shared_ptr<Problem> problem = random_problem(random_options(rng), rng);
+    const std::vector<Formula> formulas = random_formulas(*problem, rng);
+    explore(*problem, formulas, checked_belief(problem, run), 20, rng, [&](const Belief& belief, const auto& query) {
+      const LiteralSet known = belief.known();
+      for (int checks = 1;; ++checks) {  // stops at the first check of the deadline, then at the second, and so on
+        checks_left = checks;
+        try {
+          return query();
+        } catch (const Interrupted&) {
+          ++interruptions;
+          REQUIRE(belief.known() == known);
+        }
+      }
+    });
+  }
+  CHECK(interruptions > 10000);
+}
+
+TEST_CASE("a query that runs out of memory can be repeated") {
+  Rng rng(3);
+  int failures = 0;
+  for (int round = 0; round < 20; ++round) {
+    const std::shared_ptr<Problem> problem = random_problem(random_options(rng), rng);
+    const std::vector<Formula> formulas = random_formulas(*problem, rng);
+    explore(*problem, formulas, checked_belief(problem), 20, rng, [&](const Belief&, const auto& query) {
+      for (int allocations = 1;; ++allocations) {  // the first allocation fails, then the second, and so on
+        try {
+          allocations_left = allocations;
+          auto answer = query();
+          allocations_left = 0;
+          return answer;
+        } catch (const std::bad_alloc&) {
+          ++failures;
+        }
+      }
+    });
+  }
+  CHECK(failures > 10000);
+}
+
+TEST_CASE("a history of 20,000 steps on a small stack") {
+  // x' = x xor y, so x depends on both hidden facts after every step.
+  auto problem = std::make_shared<Problem>(std::vector<std::string>{"x", "y"});
+  const Literal x(0, true), y(1, true);
+  problem->add_action("flip", Formula(true),
+                      {{conjunction(*problem, {y, ~x}), x}, {conjunction(*problem, {y, x}), ~x}});
+  on_small_stack(256, [&] {
+    Belief::Ptr belief = regression_belief(problem);
+    for (int step = 0; step < 20000; ++step) belief = belief->apply(0);
+    CHECK_FALSE(belief->entails(x));
+    CHECK_FALSE(belief->entails(x, {~y}));
+    CHECK_FALSE(belief->witness(x)->current[0]);
+    CHECK(belief->observe(x)->world({y})->initial.satisfies(x));
+  });
+}
