@@ -25,11 +25,16 @@ add_executable(up-cpor-ff ff_helper/main.c)
 target_link_libraries(up-cpor-ff PRIVATE ff)
 target_compile_options(up-cpor-ff PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(minisat STATIC third_party/minisat/minisat/core/Solver.cc)
+target_include_directories(minisat SYSTEM PUBLIC third_party/minisat)
+target_compile_options(minisat PRIVATE -ffp-contract=off)
+
 file(GLOB_RECURSE core_sources CONFIGURE_DEPENDS core/*.cpp)
 list(FILTER core_sources EXCLUDE REGEX "/core/bindings/")
 add_library(cpor STATIC ${core_sources})
 target_include_directories(cpor PUBLIC core PRIVATE ff_helper)
 target_compile_options(cpor PUBLIC -Wall -Wextra -Wpedantic)
+target_link_libraries(cpor PRIVATE minisat)
 
 find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
 find_package(pybind11 CONFIG REQUIRED)
