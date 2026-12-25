@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <vector>
 
@@ -16,8 +17,8 @@ namespace cpor {
 ///
 /// * A disjunction in a precondition or in the goal becomes a variable that the actions keep up to date.
 /// * The condition of an effect is distributed: the action gets an effect for each term of its disjunctive normal
-///   form, as long as there are no more terms than the formula has parts.
-/// * Where there are more, helper operators that can only run directly before the action evaluate the disjunctions in
+///   form, as long as finding the terms takes no more than `growth` times the size of the condition.
+/// * Where it takes more, helper operators that can only run directly before the action evaluate the disjunctions in
 ///   the condition, one operator for each level of nesting.
 ///
 /// Helper operators are the last resort because a classical planner counts them as steps of its plan. The form does not
@@ -37,7 +38,9 @@ class ConjunctiveForm {
     std::optional<int> observed;
   };
 
-  ConjunctiveForm(const Problem& problem, Deadline& deadline);
+  static constexpr std::size_t kGrowth = 8;
+
+  ConjunctiveForm(const Problem& problem, Deadline& deadline, std::size_t growth = kGrowth);
 
   int variables() const { return variables_; }
   const std::vector<Operator>& operators() const { return operators_; }

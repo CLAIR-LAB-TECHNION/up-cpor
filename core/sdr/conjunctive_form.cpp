@@ -79,34 +79,41 @@ std::set<Formula> compounds_in(const FormulaPool& pool, std::vector<Formula> for
   return compounds;
 }
 
-/// The terms of the disjunctive normal form of the conjunction of `formulas`, where `known` holds and is left out.
-/// Nothing if there are more terms than the formulas have parts.
-std::optional<std::vector<Literals>> distribute(const FormulaPool& pool, const std::vector<Formula>& formulas,
-                                                const LiteralSet& known, Deadline& deadline) {
+/// The number of `formulas` and of their parts at every depth.
+std::size_t size_of(const FormulaPool& pool, const std::vector<Formula>& formulas) {
+  std::size_t size = formulas.size();
+  for (Formula f : compounds_in(pool, formulas)) size += pool.parts(f).size();
+  return size;
+}
+
+/// The terms of the disjunctive normal form of `condition`, which conjoin() has built with `holds`. Nothing if the
+/// branches of the search for them are together more than `growth` times as large as the condition.
+std::optional<std::vector<Literals>> distribute(const FormulaPool& pool, const Conjunction& condition,
+                                                const LiteralSet& holds, std::size_t growth, Deadline& deadline) {
   struct Branch {
     LiteralSet holds;
     Conjunction term;
-    std::vector<Formula> added;
   };
   std::vector<Literals> terms;
-  std::vector<Branch> open{{known, {}, formulas}};
-  std::size_t limit = 0;
+  std::vector<Branch> open{{holds, condition}};
+  const std::size_t limit = growth * (condition.literals.size() + size_of(pool, condition.disjunctions));
+  std::size_t size = 0;
   while (!open.empty()) {
     Branch branch = std::move(open.back());
     open.pop_back();
-    if (!conjoin(pool, std::move(branch.added), branch.holds, branch.term, deadline)) continue;
     if (branch.term.disjunctions.empty()) {
-      std::sort(branch.term.literals.begin(), branch.term.literals.end());
       terms.push_back(std::move(branch.term.literals));
       continue;
     }
-    if (limit == 0) {
-      for (Formula f : compounds_in(pool, formulas)) limit += pool.parts(f).size();
+    const Formula disjunction = branch.term.disjunctions.back();
+    branch.term.disjunctions.pop_back();
+    for (Formula part : pool.parts(disjunction)) {
+      Branch next = branch;
+      const bool is_possible = conjoin(pool, {part}, next.holds, next.term, deadline);
+      size += 1 + next.term.literals.size() + next.term.disjunctions.size();
+      if (size > limit) return std::nullopt;
+      if (is_possible) open.push_back(std::move(next));
     }
-    const std::vector<Formula> parts = pool.parts(branch.term.disjunctions.front());
-    if (terms.size() + open.size() + parts.size() > limit) return std::nullopt;
-    branch.term.disjunctions.erase(branch.term.disjunctions.begin());
-    for (Formula part : parts) open.push_back({branch.holds, branch.term, {part}});
   }
   return terms;
 }
@@ -114,7 +121,10 @@ std::optional<std::vector<Literals>> distribute(const FormulaPool& pool, const s
 /// The effects of an operator, grouped by their conditions.
 class Effects {
  public:
-  void add(Literals condition, Literal set) { sets_[std::move(condition)].push_back(set); }
+  void add(Literals condition, Literal set) {
+    std::sort(condition.begin(), condition.end());
+    sets_[std::move(condition)].push_back(set);
+  }
 
   std::vector<ConjunctiveForm::Effect> list() const {
     std::vector<ConjunctiveForm::Effect> effects;
@@ -127,7 +137,8 @@ class Effects {
   std::map<Literals, Literals> sets_;
 };
 
-/// Makes `literal` true if all of `condition` hold.
+/// Makes `literal` true if all of `condition` hold. Distribution starts with the first formula, so one that decides
+/// much about the others comes first.
 struct Update {
   std::vector<Formula> condition;
   Literal literal;
@@ -203,7 +214,7 @@ Evaluation evaluate(const FormulaPool& pool, const std::vector<Formula>& disjunc
 /// Adds `op`, whose effects are still missing, and its helper operators to `operators`. `busy` holds between a helper
 /// operator and its action. New variables are numbered from `variables` on, which increases.
 void add_operators(const FormulaPool& pool, const std::vector<Update>& updates, ConjunctiveForm::Operator op,
-                   Literal busy, int& variables, std::vector<ConjunctiveForm::Operator>& operators,
+                   Literal busy, std::size_t growth, int& variables, std::vector<ConjunctiveForm::Operator>& operators,
                    Deadline& deadline) {
   LiteralSet known(pool.facts());
   for (Literal l : op.precondition) known.insert(l);
@@ -212,15 +223,15 @@ void add_operators(const FormulaPool& pool, const std::vector<Update>& updates, 
   std::vector<std::pair<Conjunction, Literal>> undistributed;
   std::vector<Formula> disjunctions;
   for (const Update& update : updates) {
-    if (const auto terms = distribute(pool, update.condition, known, deadline)) {
-      for (const Literals& term : *terms) effects.add(term, update.literal);
-      continue;
-    }
     LiteralSet holds = known;
     Conjunction condition;
-    conjoin(pool, update.condition, holds, condition, deadline);
-    disjunctions.insert(disjunctions.end(), condition.disjunctions.begin(), condition.disjunctions.end());
-    undistributed.emplace_back(std::move(condition), update.literal);
+    if (!conjoin(pool, update.condition, holds, condition, deadline)) continue;
+    if (std::optional<std::vector<Literals>> terms = distribute(pool, condition, holds, growth, deadline)) {
+      for (Literals& term : *terms) effects.add(std::move(term), update.literal);
+    } else {
+      disjunctions.insert(disjunctions.end(), condition.disjunctions.begin(), condition.disjunctions.end());
+      undistributed.emplace_back(std::move(condition), update.literal);
+    }
   }
   const Evaluation evaluation = evaluate(pool, disjunctions, variables);
   for (Effects level : evaluation.levels) {
@@ -245,7 +256,8 @@ void add_operators(const FormulaPool& pool, const std::vector<Update>& updates, 
 
 }  // namespace
 
-ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline) : facts_(problem.facts()) {
+ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline, std::size_t growth)
+    : facts_(problem.facts()) {
   // What each action and, last, the goal require; nothing if it is a contradiction.
   std::vector<std::optional<Conjunction>> required;
   std::vector<Formula> disjunctions;
@@ -295,8 +307,8 @@ ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline) : f
     pool.truncate(pool_size);
     for (Write& write : action.writes) write = {write.fact, copy(write.add), copy(write.del)};
     Operator op{static_cast<int>(a), as_literals(*precondition), {}, action.observed};
-    add_operators(pool, updates_of(pool, std::move(action), definitions_, deadline), std::move(op), busy, variables_,
-                  operators_, deadline);
+    add_operators(pool, updates_of(pool, std::move(action), definitions_, deadline), std::move(op), busy, growth,
+                  variables_, operators_, deadline);
   }
 }
 

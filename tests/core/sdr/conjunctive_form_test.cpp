@@ -15,9 +15,25 @@ using namespace cpor;
 
 namespace {
 
-ConjunctiveForm form_of(const Problem& problem) {
+ConjunctiveForm form_of(const Problem& problem, std::size_t growth = ConjunctiveForm::kGrowth) {
   Deadline deadline;
-  return {problem, deadline};
+  return {problem, deadline, growth};
+}
+
+/// The number of helper operators.
+int helpers_of(const ConjunctiveForm& form) {
+  const auto is_helper = [](const ConjunctiveForm::Operator& op) { return !op.action; };
+  return static_cast<int>(std::count_if(form.operators().begin(), form.operators().end(), is_helper));
+}
+
+/// The number of literals in all operators.
+std::size_t size_of(const ConjunctiveForm& form) {
+  std::size_t size = 0;
+  for (const ConjunctiveForm::Operator& op : form.operators()) {
+    size += op.precondition.size();
+    for (const ConjunctiveForm::Effect& effect : op.effects) size += effect.condition.size() + effect.set.size();
+  }
+  return size;
 }
 
 bool satisfies(const State& state, const std::vector<Literal>& literals) {
@@ -38,6 +54,19 @@ State apply(const ConjunctiveForm::Operator& op, const State& state) {
   return next;
 }
 
+/// An action that adds a fact in 12 of every 19 places and deletes it in the others, like a sensor.
+Problem sensor(int places) {
+  Problem problem(std::vector<std::string>(static_cast<std::size_t>(places) + 2, "f"));
+  const Literal on(places, false), shown(places + 1, true);
+  std::vector<Effect> effects;
+  for (int place = 0; place < places; ++place) {
+    const Formula condition = problem.formulas.conjunction({on, Literal(place, true)});
+    effects.push_back({condition, place % 19 < 12 ? shown : ~shown});
+  }
+  problem.add_action("check", Formula(true), effects);
+  return problem;
+}
+
 /// The conjunction of (f0 or f1), (f2 or f3) and so on.
 Formula clauses(FormulaPool& pool, int count) {
   Formula all(true);
@@ -49,19 +78,33 @@ Formula clauses(FormulaPool& pool, int count) {
 
 }  // namespace
 
-TEST_CASE("conditions that contradict each other are distributed without growth") {
-  // One fact with 12 adding and 7 deleting conditions, like a sensor that depends on the place.
-  Problem problem(std::vector<std::string>(21, "f"));
-  const Literal on(19, false), sensor(20, true);
-  std::vector<Effect> effects;
-  for (int place = 0; place < 19; ++place) {
-    const Formula condition = problem.formulas.conjunction({on, Literal(place, true)});
-    effects.push_back({condition, place < 12 ? sensor : ~sensor});
+TEST_CASE("the condition of an effect is distributed if that takes few literals, and evaluated otherwise") {
+  const ConjunctiveForm small = form_of(sensor(38));
+  REQUIRE(small.operators().size() == 1);
+  CHECK(small.operators()[0].effects.size() == 38);
+  const ConjunctiveForm large = form_of(sensor(400));
+  CHECK(helpers_of(large) == 1);
+  CHECK(size_of(form_of(sensor(800))) < 2.1 * size_of(large));
+}
+
+TEST_CASE("a condition is not searched exhaustively for its terms") {
+  // It holds if 9 pigeons are in 8 holes, each in one of its own.
+  constexpr int kHoles = 8;
+  Problem problem(std::vector<std::string>((kHoles + 1) * kHoles + 1, "f"));
+  const auto is_in = [](int pigeon, int hole) { return Literal(pigeon * kHoles + hole, true); };
+  std::vector<Formula> all;
+  for (int pigeon = 0; pigeon <= kHoles; ++pigeon) {
+    std::vector<Formula> somewhere;
+    for (int hole = 0; hole < kHoles; ++hole) {
+      somewhere.push_back(is_in(pigeon, hole));
+      for (int other = 0; other < pigeon; ++other) {
+        all.push_back(problem.formulas.disjunction({~is_in(pigeon, hole), ~is_in(other, hole)}));
+      }
+    }
+    all.push_back(problem.formulas.disjunction(somewhere));
   }
-  problem.add_action("check", Formula(true), effects);
-  const ConjunctiveForm form = form_of(problem);
-  REQUIRE(form.operators().size() == 1);
-  CHECK(form.operators()[0].effects.size() == 19);
+  problem.add_action("a", Formula(true), {{problem.formulas.conjunction(all), {problem.facts() - 1, true}}});
+  CHECK(helpers_of(form_of(problem)) == 1);
 }
 
 TEST_CASE("a precondition simplifies the conditions of the effects") {
