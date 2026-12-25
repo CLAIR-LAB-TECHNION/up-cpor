@@ -32,6 +32,6 @@ enum FfHelperFailure {
   FF_HELPER_NO_MEMORY = 10,
   FF_HELPER_NO_TASK,         // the socket was closed before the task was complete
   FF_HELPER_MALFORMED_TASK,  // the numbers end inside a task
-  FF_HELPER_NO_CALLER,       // the caller closed the socket or died during the search
+  FF_HELPER_NO_CALLER,       // the caller died, or closed the socket during the search
   FF_HELPER_NO_READER,       // the result could not be written
 };

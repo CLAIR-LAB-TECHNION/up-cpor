@@ -277,14 +277,32 @@ def test_the_number_of_effects_has_a_limit():
         assert helper.wait(10) == 0
 
 
-def test_the_helper_does_not_outlive_its_caller():
+@pytest.mark.parametrize("missing", [0, 4], ids=["during the search", "before the end of the task"])
+def test_the_helper_does_not_outlive_its_caller(missing):
     """Also not if some other process, here this one, still has the caller's end of the connection."""
     ours, theirs = socket.socketpair()
     call = "import subprocess, sys; subprocess.run([sys.argv[1]])"
     with ours, theirs, subprocess.Popen([sys.executable, "-c", call, HELPER], stdin=theirs) as caller:
         theirs.close()
-        ours.sendall(message(endless(), padding=1 << 18))  # does not fit in the connection, so the helper has started
+        task_message = message(endless(), padding=1 << 18)  # does not fit in the connection
+        ours.sendall(task_message[: len(task_message) - missing])  # returns when the helper has started
         assert select.select([ours], [], [], 0.5) == ([], [], [])
         caller.kill()
         ours.settimeout(10)
         assert ours.recv(1) == b""
+
+
+def test_a_helper_that_is_slow_to_read_the_task():
+    """It looks for its caller while a part of the task is waiting to be read."""
+    ours, theirs = socket.socketpair()
+    task_message = message(ONE_STEP, padding=1 << 18)  # does not fit in the connection
+    with ours, theirs, start_helper(theirs) as helper:
+        theirs.close()
+        ours.sendall(task_message[:-4])  # returns when the helper has started
+        helper.send_signal(signal.SIGSTOP)
+        os.waitpid(helper.pid, os.WUNTRACED)
+        ours.sendall(task_message[-4:])
+        time.sleep(0.3)
+        helper.send_signal(signal.SIGCONT)
+        assert ours.recv(100) == struct.pack("=iii", 0, 1, 1)
+        assert helper.wait(10) == 0

@@ -93,10 +93,13 @@ static void read_task(void) {
   }
 }
 
+/// Whether the whole task has been read. Until then it is normal that input is waiting.
+static volatile sig_atomic_t task_is_read;
+
 static void exit_without_caller(int signal) {
   (void)signal;
   struct pollfd closed = {caller_socket, POLLIN, 0};
-  if (getppid() != caller || poll(&closed, 1, 0) > 0) _exit(FF_HELPER_NO_CALLER);
+  if (getppid() != caller || (task_is_read && poll(&closed, 1, 0) > 0)) _exit(FF_HELPER_NO_CALLER);
 }
 
 /// Looks now and then whether somebody still waits for the result.
@@ -113,8 +116,9 @@ static void watch_caller(void) {
 
 int main(void) {
   caller = getppid();
-  read_task();
   watch_caller();
+  read_task();
+  task_is_read = 1;
   if (find_plan()) answer(FF_PLAN, gplan_ops, gnum_plan_ops);
   answer(FF_EXHAUSTED, NULL, 0);
 }
