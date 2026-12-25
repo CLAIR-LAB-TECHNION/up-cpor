@@ -125,7 +125,6 @@ up-cpor-run domain.pddl problem.pddl plan.dot online     # SDR: 10 online episod
 
 ```bash
 pytest                                   # all Python tests (tests/)
-pytest up_cpor/test_grounder.py          # formula compilation unit tests
 cd cpp/build && ctest --output-on-failure  # C++ test programs
 ```
 
