@@ -1,9 +1,8 @@
 import pytest
 from unified_planning.engines.results import PlanGenerationResultStatus
 
-from cpor_test_utils import TEST_RANDOM_SEED
 from domains import DOMAINS
-from up_test_utils import make_test_environment, parse_test_problem
+from up_test_utils import TEST_RANDOM_SEED, make_test_environment, parse_test_problem
 
 CLASSICAL_PLANNERS = ("tamer", "pyperplan")
 META_CPOR_PLANNER_PARAMS = {"random_seed": TEST_RANDOM_SEED}

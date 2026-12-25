@@ -5,8 +5,8 @@ from unified_planning.engines.results import PlanGenerationResultStatus
 from unified_planning.engines.sequential_simulator import UPSequentialSimulator
 from unified_planning.model.contingent import SensingAction
 
-from cpor_test_utils import TEST_RANDOM_SEED
 from up_test_utils import (
+    TEST_RANDOM_SEED,
     CachingSequentialSimulator,
     make_contingent_problem_from_possible_initial_states,
     make_test_environment,

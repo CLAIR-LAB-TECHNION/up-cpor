@@ -17,8 +17,7 @@ _LEAF_LABELS = {"GOAL REACHED": " Goal", "DEAD END": " Dead End"}
 
 
 def write_dot_graph(root, path="output.txt"):
-    """Write the contingent plan graph as a Graphviz DOT file (see
-    tests/localize5/out.txt for the format).
+    """Write the contingent plan graph as a Graphviz DOT file.
 
     Action/leaf nodes are plain boxes labelled "<idx>)<action>"; a sensing
     action branches through two box-shaped observation nodes ("True"/"False").

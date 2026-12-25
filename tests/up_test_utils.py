@@ -1,4 +1,3 @@
-import random
 from contextlib import contextmanager
 from functools import lru_cache
 from typing import Iterable
@@ -9,9 +8,7 @@ from unified_planning.model import Fluent
 from unified_planning.model.fluent import get_all_fluent_exp
 from unified_planning.model.problem import Problem
 from unified_planning.model.state import State
-from unified_planning.model.contingent import SimulatedExecutionEnvironment
 from unified_planning.model.contingent.contingent_problem import ContingentProblem
-from unified_planning.model.contingent.execution_environment import all_smt
 from unified_planning.model.mixins.fluents_set import FluentsSetMixin
 from unified_planning.model.mixins.initial_state import InitialStateMixin
 from unified_planning.model.mixins.metrics import MetricsMixin
@@ -21,6 +18,8 @@ from unified_planning.model.mixins.user_types_set import UserTypesSetMixin
 from up_cpor.caching_simulator import CachingSequentialSimulator
 
 from domains import TESTS_DIR
+
+TEST_RANDOM_SEED = 0
 
 
 @lru_cache(maxsize=None)
@@ -295,113 +294,6 @@ def make_contingent_problem_from_possible_initial_states(
             contingent_problem.add_or_initial_constraint([em.Not(case_tag), literal])
 
     return contingent_problem
-
-
-class DeterministicSimulatedExecutionEnvironment(SimulatedExecutionEnvironment):
-    _MAX_ENUMERATED_MODEL_COUNT = 100_000
-    _MIN_SYMBOLS_FOR_SCALABLE_FALLBACK = 100
-
-    def _estimate_model_count_upper_bound(self, problem) -> int:
-        count = 1
-
-        for constraint in problem.oneof_constraints:
-            count *= len(constraint)
-            if count > self._MAX_ENUMERATED_MODEL_COUNT:
-                return count
-
-        for constraint in problem.or_constraints:
-            count *= (2 ** len(constraint)) - 1
-            if count > self._MAX_ENUMERATED_MODEL_COUNT:
-                return count
-
-        return count
-
-    def _sample_deterministic_model_without_enumeration(self, formula, symbols):
-        from pysmt.shortcuts import Not, Solver
-
-        fixed_assignments = []
-        sampled_model = {}
-
-        with Solver(name="z3") as solver:
-            solver.add_assertion(formula)
-
-            for symbol in symbols:
-                prefer_true = random.choice((True, False))
-                preferred_literal = symbol if prefer_true else Not(symbol)
-                fallback_literal = Not(symbol) if prefer_true else symbol
-
-                if solver.solve(assumptions=[*fixed_assignments, preferred_literal]):
-                    fixed_assignments.append(preferred_literal)
-                    sampled_model[symbol] = prefer_true
-                else:
-                    assert solver.solve(assumptions=[*fixed_assignments, fallback_literal])
-                    fixed_assignments.append(fallback_literal)
-                    sampled_model[symbol] = not prefer_true
-
-        return sampled_model
-
-    def _randomly_set_full_initial_state(self, problem):
-        from pysmt.shortcuts import And, ExactlyOne, Not, Or, Symbol
-
-        fnode_to_symbol = {}
-        symbol_to_fnode = {}
-        hidden_fluents = [hf for hf in sorted(problem.hidden_fluents, key=str) if not hf.is_not()]
-
-        for cnt, hf in enumerate(hidden_fluents):
-            symbol = Symbol(f"v_{cnt}")
-            fnode_to_symbol[hf] = symbol
-            symbol_to_fnode[symbol] = hf
-
-        constraints = []
-        for constraint in problem.oneof_constraints:
-            args = []
-            for item in sorted(constraint, key=str):
-                if item.is_not():
-                    args.append(Not(fnode_to_symbol[item.arg(0)]))
-                else:
-                    args.append(fnode_to_symbol[item])
-            constraints.append(ExactlyOne(args))
-
-        for constraint in problem.or_constraints:
-            args = []
-            for item in sorted(constraint, key=str):
-                if item.is_not():
-                    args.append(Not(fnode_to_symbol[item.arg(0)]))
-                else:
-                    args.append(fnode_to_symbol[item])
-            constraints.append(Or(args))
-            if len(constraints) >= self._max_constraints:
-                break
-
-        symbols = sorted(symbol_to_fnode.keys(), key=lambda symbol: symbol.symbol_name())
-        formula = And(constraints)
-
-        # Enumerating all satisfying assignments is stable for the existing small
-        # regression domains. Only switch to the scalable path for genuinely large
-        # uncertainty spaces such as doors15, where the initial uncertainty is
-        # roughly 15^7.
-        should_enumerate_all_models = (
-            len(symbols) < self._MIN_SYMBOLS_FOR_SCALABLE_FALLBACK
-            or self._estimate_model_count_upper_bound(problem) <= self._MAX_ENUMERATED_MODEL_COUNT
-        )
-
-        if should_enumerate_all_models:
-            models = list(all_smt(formula, symbols))
-            models.sort(
-                key=lambda model: tuple((symbol.symbol_name(), str(model[symbol])) for symbol in symbols)
-            )
-            sampled_model = random.choice(models)
-        else:
-            sampled_model = self._sample_deterministic_model_without_enumeration(formula, symbols)
-
-        for symbol in symbols:
-            value = sampled_model[symbol]
-            if hasattr(value, "is_bool_constant"):
-                assert value.is_bool_constant()
-                bool_value = value.is_true()
-            else:
-                bool_value = bool(value)
-            self._deterministic_problem.set_initial_value(symbol_to_fnode[symbol], bool_value)
 
 
 @contextmanager
