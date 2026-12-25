@@ -14,7 +14,8 @@
 namespace cpor {
 
 /// A formula of a FormulaPool, as a small value. Two formulas of one pool are equal if and only if they
-/// have the same structure. Constants and literals mean the same in every pool.
+/// have the same structure, and a formula comes after its parts in the order. Constants and literals mean the same in
+/// every pool.
 class Formula {
  public:
   explicit constexpr Formula(bool constant) : code_(constant ? 0 : 1) {}

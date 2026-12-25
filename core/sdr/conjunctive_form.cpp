@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "sdr/conjunctive_form.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <map>
+#include <set>
+#include <utility>
+
+#include "model/transition.hpp"
+
+namespace cpor {
+
+namespace {
+
+using Kind = FormulaPool::Kind;
+using Literals = std::vector<Literal>;
+
+/// Literals and disjunctions that all have to hold.
+struct Conjunction {
+  Literals literals;
+  std::vector<Formula> disjunctions;
+};
+
+/// Adds `formulas` to `conjunction` and simplifies its parts under each other. `holds` are the literals of the
+/// conjunction and those that hold anyway. Returns false if there is a contradiction.
+bool conjoin(const FormulaPool& pool, std::vector<Formula> formulas, LiteralSet& holds, Conjunction& conjunction) {
+  const auto value_of_fact = [&](int fact) -> std::optional<bool> {
+    if (holds.contains({fact, true})) return true;
+    if (holds.contains({fact, false})) return false;
+    return std::nullopt;
+  };
+  // A disjunction with a true part holds, and one with a single part that is not false is that part.
+  const auto is_decided = [&](Formula disjunction) {
+    std::vector<Formula> open;
+    for (Formula part : pool.parts(disjunction)) {
+      const std::optional<bool> value = pool.evaluate(part, value_of_fact);
+      if (value == true) return true;
+      if (!value) open.push_back(part);
+    }
+    if (open.size() > 1) return false;
+    formulas.push_back(open.empty() ? Formula(false) : open.front());
+    return true;
+  };
+  std::vector<Formula>& disjunctions = conjunction.disjunctions;
+  while (!formulas.empty()) {
+    const Formula f = formulas.back();
+    formulas.pop_back();
+    if (pool.kind(f) == Kind::Disjunction) {
+      disjunctions.push_back(f);
+    } else if (pool.kind(f) == Kind::Conjunction) {
+      for (Formula part : pool.parts(f)) formulas.push_back(part);
+    } else if (f == Formula(false)) {
+      return false;
+    } else if (f != Formula(true)) {
+      const Literal l = pool.literal(f);
+      if (holds.contains(~l)) return false;
+      if (!holds.contains(l)) conjunction.literals.push_back(l);
+      holds.insert(l);
+    }
+    if (!formulas.empty()) continue;
+    disjunctions.erase(std::remove_if(disjunctions.begin(), disjunctions.end(), is_decided), disjunctions.end());
+  }
+  return true;
+}
+
+/// The conjunctions and disjunctions among `formulas` and their parts at every depth. Parts come first.
+std::set<Formula> compounds_in(const FormulaPool& pool, std::vector<Formula> formulas) {
+  std::set<Formula> compounds;
+  while (!formulas.empty()) {
+    const Formula f = formulas.back();
+    formulas.pop_back();
+    const std::vector<Formula> parts = pool.parts(f);
+    if (parts.empty() || !compounds.insert(f).second) continue;
+    formulas.insert(formulas.end(), parts.begin(), parts.end());
+  }
+  return compounds;
+}
+
+/// The terms of the disjunctive normal form of the conjunction of `formulas`, where `known` holds and is left out.
+/// Nothing if there are more terms than the formulas have parts.
+std::optional<std::vector<Literals>> distribute(const FormulaPool& pool, const std::vector<Formula>& formulas,
+                                                const LiteralSet& known, Deadline& deadline) {
+  struct Branch {
+    LiteralSet holds;
+    Conjunction term;
+    std::vector<Formula> added;
+  };
+  std::vector<Literals> terms;
+  std::vector<Branch> open{{known, {}, formulas}};
+  std::size_t limit = 0;
+  while (!open.empty()) {
+    deadline.check();
+    Branch branch = std::move(open.back());
+    open.pop_back();
+    if (!conjoin(pool, std::move(branch.added), branch.holds, branch.term)) continue;
+    if (branch.term.disjunctions.empty()) {
+      std::sort(branch.term.literals.begin(), branch.term.literals.end());
+      terms.push_back(std::move(branch.term.literals));
+      continue;
+    }
+    if (limit == 0) {
+      for (Formula f : compounds_in(pool, formulas)) limit += pool.parts(f).size();
+    }
+    const std::vector<Formula> parts = pool.parts(branch.term.disjunctions.front());
+    if (terms.size() + open.size() + parts.size() > limit) return std::nullopt;
+    branch.term.disjunctions.erase(branch.term.disjunctions.begin());
+    for (Formula part : parts) open.push_back({branch.holds, branch.term, {part}});
+  }
+  return terms;
+}
+
+/// The effects of an operator, grouped by their conditions.
+class Effects {
+ public:
+  void add(Literals condition, Literal set) { sets_[std::move(condition)].push_back(set); }
+
+  std::vector<ConjunctiveForm::Effect> list() const {
+    std::vector<ConjunctiveForm::Effect> effects;
+    effects.reserve(sets_.size());
+    for (const auto& [condition, set] : sets_) effects.push_back({condition, set});
+    return effects;
+  }
+
+ private:
+  std::map<Literals, Literals> sets_;
+};
+
+/// Makes `literal` true if all of `condition` hold.
+struct Update {
+  std::vector<Formula> condition;
+  Literal literal;
+};
+
+/// What `action` does to its facts and to the variables with a definition. The formulas are over all of these.
+std::vector<Update> updates_of(FormulaPool& pool, Action action, const std::vector<Literals>& definitions,
+                               Deadline& deadline) {
+  std::vector<Update> updates;
+  LiteralSet written(pool.facts());
+  const auto is_written = [&](Literal l) { return written.contains({l.fact(), true}); };
+  for (const Write& write : action.writes) {
+    const Literal positive(write.fact, true);
+    updates.push_back({{write.add}, positive});
+    updates.push_back({{write.del, ~write.add}, ~positive});
+    written.insert(positive);
+  }
+  FormulaPool::Memo memo;
+  int variable = pool.facts() - static_cast<int>(definitions.size());
+  for (const Literals& parts : definitions) {
+    const Literal positive(variable++, true);
+    if (std::none_of(parts.begin(), parts.end(), is_written)) continue;
+    deadline.check();
+    const Formula after = regress(pool, action, pool.conjunction({parts.begin(), parts.end()}), memo);
+    updates.push_back({{after}, positive});
+    // Only a variable that is true has to become false, and then its parts are true. This decides most of them.
+    LiteralSet before(pool.facts());
+    for (Literal part : parts) before.insert(part);
+    const Formula falsified = pool.simplify(~after, before);
+    updates.push_back({{falsified}, ~positive});
+    if (falsified != ~after) updates.back().condition.push_back(positive);
+    action.writes.push_back({positive.fact(), after, Formula(true)});
+    written.insert(positive);
+  }
+  return updates;
+}
+
+/// Variables for disjunctions, and the effects that set those that hold, by level: an effect reads only variables of
+/// lower levels.
+struct Evaluation {
+  std::map<Formula, Literal> variables;
+  std::vector<Effects> levels;
+};
+
+/// Numbers the variables from `variables` on, which it increases.
+Evaluation evaluate(const FormulaPool& pool, const std::vector<Formula>& disjunctions, int& variables) {
+  Evaluation result;
+  std::map<Formula, std::size_t> level_of;
+  for (Formula f : compounds_in(pool, disjunctions)) {
+    if (pool.kind(f) != Kind::Disjunction) continue;
+    std::size_t level = 0;
+    std::vector<Literals> conditions;
+    for (Formula part : pool.parts(f)) {
+      Literals& condition = conditions.emplace_back();
+      for (Formula g : pool.kind(part) == Kind::Literal ? std::vector<Formula>{part} : pool.parts(part)) {
+        if (pool.kind(g) == Kind::Literal) {
+          condition.push_back(pool.literal(g));
+        } else {
+          condition.push_back(result.variables.at(g));
+          level = std::max(level, level_of.at(g) + 1);
+        }
+      }
+    }
+    const Literal holds(variables++, true);
+    if (level == result.levels.size()) result.levels.emplace_back();
+    for (Literals& condition : conditions) result.levels[level].add(std::move(condition), holds);
+    result.variables.emplace(f, holds);
+    level_of.emplace(f, level);
+  }
+  return result;
+}
+
+/// Adds `op`, whose effects are still missing, and its helper operators to `operators`. `busy` holds between a helper
+/// operator and its action. New variables are numbered from `variables` on, which increases.
+void add_operators(const FormulaPool& pool, const std::vector<Update>& updates, ConjunctiveForm::Operator op,
+                   Literal busy, int& variables, std::vector<ConjunctiveForm::Operator>& operators,
+                   Deadline& deadline) {
+  LiteralSet known(pool.facts());
+  for (Literal l : op.precondition) known.insert(l);
+  op.precondition.push_back(~busy);
+  Effects effects;
+  std::vector<std::pair<Conjunction, Literal>> undistributed;
+  std::vector<Formula> disjunctions;
+  for (const Update& update : updates) {
+    if (const auto terms = distribute(pool, update.condition, known, deadline)) {
+      for (const Literals& term : *terms) effects.add(term, update.literal);
+      continue;
+    }
+    LiteralSet holds = known;
+    Conjunction condition;
+    conjoin(pool, update.condition, holds, condition);
+    disjunctions.insert(disjunctions.end(), condition.disjunctions.begin(), condition.disjunctions.end());
+    undistributed.emplace_back(std::move(condition), update.literal);
+  }
+  const Evaluation evaluation = evaluate(pool, disjunctions, variables);
+  for (Effects level : evaluation.levels) {
+    const Literal next(variables++, true);
+    level.add({}, next);
+    level.add({}, ~op.precondition.back());
+    operators.push_back({std::nullopt, std::move(op.precondition), level.list(), std::nullopt});
+    op.precondition = {next};
+  }
+  for (auto& [condition, literal] : undistributed) {
+    for (Formula f : condition.disjunctions) condition.literals.push_back(evaluation.variables.at(f));
+    effects.add(std::move(condition.literals), literal);
+  }
+  if (!evaluation.levels.empty()) {
+    effects.add({}, ~busy);
+    effects.add({}, ~op.precondition.back());
+    for (const auto& [f, holds] : evaluation.variables) effects.add({}, ~holds);
+  }
+  op.effects = effects.list();
+  operators.push_back(std::move(op));
+}
+
+}  // namespace
+
+ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline) : facts_(problem.facts()) {
+  // What each action and, last, the goal require; nothing if it is a contradiction.
+  std::vector<std::optional<Conjunction>> required;
+  std::vector<Formula> disjunctions;
+  const auto require = [&](Formula f) {
+    LiteralSet holds(facts_);
+    Conjunction conjunction;
+    const bool possible = conjoin(problem.formulas, {f}, holds, conjunction);
+    disjunctions.insert(disjunctions.end(), conjunction.disjunctions.begin(), conjunction.disjunctions.end());
+    required.push_back(possible ? std::optional(std::move(conjunction)) : std::nullopt);
+  };
+  for (const Action& action : problem.actions) require(action.precondition);
+  require(problem.goal);
+
+  // The required disjunctions and their parts at every depth get variables. A disjunction is the negation of one.
+  std::map<Formula, Literal> literal_of;
+  const auto as_literal = [&](Formula f) {
+    return problem.formulas.kind(f) == Kind::Literal ? problem.formulas.literal(f) : literal_of.at(f);
+  };
+  for (Formula f : compounds_in(problem.formulas, disjunctions)) {
+    if (literal_of.count(f) > 0) continue;
+    const Formula conjunction = problem.formulas.kind(f) == Kind::Conjunction ? f : ~f;
+    const Literal variable(facts_ + static_cast<int>(definitions_.size()), true);
+    Literals& definition = definitions_.emplace_back();
+    for (Formula part : problem.formulas.parts(conjunction)) definition.push_back(as_literal(part));
+    literal_of.emplace(conjunction, variable);
+    literal_of.emplace(~conjunction, ~variable);
+  }
+  const auto as_literals = [&](const Conjunction& conjunction) {
+    Literals literals = conjunction.literals;
+    for (Formula f : conjunction.disjunctions) literals.push_back(as_literal(f));
+    return literals;
+  };
+
+  FormulaPool pool(facts_ + static_cast<int>(definitions_.size()));
+  const std::size_t pool_size = pool.size();
+  const auto copy = [&](Formula f) { return pool.from_postfix(problem.formulas.to_postfix(f)); };
+  variables_ = pool.facts();
+  const Literal busy(variables_++, true);  // between a helper operator and its action
+  const std::optional<Conjunction>& goal = required.back();
+  goal_ = goal ? as_literals(*goal) : Literals{Literal(variables_++, true)};
+
+  for (std::size_t a = 0; a < problem.actions.size(); ++a) {
+    deadline.check();
+    const std::optional<Conjunction>& precondition = required[a];
+    if (!precondition) continue;
+    Action action = problem.actions[a];
+    pool.truncate(pool_size);
+    for (Write& write : action.writes) write = {write.fact, copy(write.add), copy(write.del)};
+    Operator op{static_cast<int>(a), as_literals(*precondition), {}, action.observed};
+    add_operators(pool, updates_of(pool, std::move(action), definitions_, deadline), std::move(op), busy, variables_,
+                  operators_, deadline);
+  }
+}
+
+State ConjunctiveForm::extend(const State& state) const {
+  State extended(variables_);
+  for (int fact = 0; fact < facts_; ++fact) extended.assign({fact, state[fact]});
+  int variable = facts_;
+  for (const Literals& parts : definitions_) {
+    const bool value = std::all_of(parts.begin(), parts.end(), [&](Literal l) { return extended.satisfies(l); });
+    extended.assign({variable++, value});
+  }
+  return extended;
+}
+
+}  // namespace cpor

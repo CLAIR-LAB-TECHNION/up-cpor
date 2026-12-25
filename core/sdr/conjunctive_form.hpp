@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <optional>
+#include <vector>
+
+#include "logic/literal.hpp"
+#include "model/problem.hpp"
+#include "model/state.hpp"
+#include "util/deadline.hpp"
+
+namespace cpor {
+
+/// A problem rewritten so that every condition is a conjunction of literals, as in the papers and in a classical task.
+/// Its variables are the facts of the problem, under the same numbers, and some more.
+///
+/// * A disjunction in a precondition or in the goal becomes a variable that the actions keep up to date.
+/// * The condition of an effect is distributed: the action gets an effect for each term of its disjunctive normal
+///   form, as long as there are no more terms than the formula has parts.
+/// * Where there are more, helper operators that can only run directly before the action evaluate the disjunctions in
+///   the condition, one operator for each level of nesting.
+///
+/// Helper operators are the last resort because a classical planner counts them as steps of its plan. The form does not
+/// depend on a state, so one serves all translations of a problem.
+class ConjunctiveForm {
+ public:
+  /// Makes the literals of `set` true if those of `condition` hold before the operator.
+  struct Effect {
+    std::vector<Literal> condition;
+    std::vector<Literal> set;
+  };
+  /// Effects that contradict each other never happen together.
+  struct Operator {
+    std::optional<int> action;  // of the problem; nothing for a helper operator
+    std::vector<Literal> precondition;
+    std::vector<Effect> effects;
+    std::optional<int> observed;
+  };
+
+  ConjunctiveForm(const Problem& problem, Deadline& deadline);
+
+  int variables() const { return variables_; }
+  const std::vector<Operator>& operators() const { return operators_; }
+  const std::vector<Literal>& goal() const { return goal_; }
+
+  /// The values of all variables in a state of the problem.
+  State extend(const State& state) const;
+
+ private:
+  int facts_;
+  /// Variable facts_ + i says that all of definitions_[i] hold. The variables after these are false except between a
+  /// helper operator and its action.
+  std::vector<std::vector<Literal>> definitions_;
+  int variables_;
+  std::vector<Operator> operators_;
+  std::vector<Literal> goal_;
+};
+
+}  // namespace cpor
