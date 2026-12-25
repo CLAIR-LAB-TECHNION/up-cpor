@@ -127,3 +127,21 @@ TEST_CASE("a search that is stopped gives no verdict and can be repeated") {
   CHECK_THROWS_AS(solver.solve(), Interrupted);  // after the first conflict budget
   CHECK_FALSE(solver.solve());
 }
+
+TEST_CASE("the deadline is also polled in a search with few conflicts that each take long") {
+  constexpr int kPigeons = 6 * 5, kImplied = 5000;
+  int polls = 0;
+  Deadline deadline([&] { ++polls; }, std::chrono::milliseconds(0));
+  SatSolver solver(kPigeons, kPigeons * kImplied, deadline);
+  for (const std::vector<Literal>& clause : pigeons(5)) solver.add_clause(clause);
+  for (int v = 0; v < kPigeons; ++v) {
+    Literal last(v, false);
+    for (int i = 0; i < kImplied; ++i) {
+      const Literal next(kPigeons + v * kImplied + i, true);
+      solver.add_clause({~last, next});
+      last = next;
+    }
+  }
+  CHECK_FALSE(solver.solve());
+  CHECK(polls > 1);
+}

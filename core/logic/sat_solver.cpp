@@ -69,10 +69,12 @@ bool SatSolver::solve_preferring(const std::vector<Literal>& preferences) {
 }
 
 bool SatSolver::search() {
-  // The search starts again after each budget, so the budgets have to grow for it to end at all.
+  // The search starts again after each budget, so the budgets have to grow for it to end at all. How long a conflict
+  // takes depends on the clauses, so the number of implied values is limited as well.
   for (std::int64_t conflicts = 1000;; conflicts += conflicts / 10) {
     deadline_.check();
     engine_->setConfBudget(conflicts);
+    engine_->setPropBudget(1000 * conflicts);
     const Minisat::lbool result = engine_->solveLimited({});
     if (result != Minisat::l_Undef) return result == Minisat::l_True;
   }
