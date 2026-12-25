@@ -97,7 +97,8 @@ public:
                     state.set_unknown(eff.first);
                     if (degraded_before) {
                         state.clear_provenance(eff.first);
-                    } else if (!unknown_literals.empty()) {
+                    } else if (!unknown_literals.empty() && !pre_state->is_unknown(eff.first) &&
+                               pre_state->is_true(eff.first) != eff.second) {  // only a real change is evidence
                         state.record_conditional_provenance(eff.first, unknown_literals, eff.second);
                     }
                 }
