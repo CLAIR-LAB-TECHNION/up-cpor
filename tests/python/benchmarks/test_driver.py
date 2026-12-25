@@ -86,6 +86,7 @@ def test_result_of_the_planner_is_completed_and_not_computed_again(tmp_path: Pat
     ]
     assert drive(tmp_path, job) == 0
     assert (tmp_path / "calls").read_text() == "x"
+    assert not (job.folder(tmp_path) / "claim-1").exists()
 
 
 def test_run_killed_at_a_limit_is_not_tried_with_other_seeds(tmp_path: Path, stub: str) -> None:

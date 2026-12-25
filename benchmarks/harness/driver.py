@@ -175,7 +175,7 @@ class Driver:
         execution = self._run(job, folder, command, "validator.txt")
         if self._stop.is_set():
             return
-        verdict = _read(folder / "verdict.tmp") if execution.exceeded is None else None
+        verdict = _read(folder / "verdict.tmp")
         reason = f"the validator ended with {execution.exceeded or f'exit code {execution.returncode}'}"
         _write(folder / "verdict.json", verdict or {"result": "inconclusive", "reason": reason, "witness": None})
         (folder / "verdict.tmp").unlink(missing_ok=True)
