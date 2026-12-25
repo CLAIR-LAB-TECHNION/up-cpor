@@ -18,6 +18,8 @@ namespace cpor {
 ///
 /// It never changes. An observation gives a new object that holds only the added clauses and points to the one it was
 /// made from, so branches share what they have in common.
+///
+/// The metric "sat" counts the searches of the SAT solver; its time includes that for loading the clauses.
 class InitialBelief {
  public:
   using Ptr = std::shared_ptr<InitialBelief>;

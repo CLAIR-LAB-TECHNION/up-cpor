@@ -203,9 +203,12 @@ TEST_CASE("queries are counted, timed and traced") {
   const auto run =
       std::make_shared<Run>(0, Trace(TraceLevel::Queries, [&](const TraceEvent& event) { events.push_back(event); }));
   const Belief::Ptr belief = regression_belief(rooms.problem, run);
-  belief->entails(rooms.at1, {rooms.at2});
+  const Belief::Ptr observed = belief->observe(rooms.at1);
   CHECK(run->metrics.counts.at("belief") == 1);
-  CHECK(run->metrics.counts.at("sat") >= 1);
+  CHECK(run->metrics.counts.count("sat") == 0);  // unit propagation is no search
+  belief->entails(rooms.at1, {rooms.at2});
+  CHECK(run->metrics.counts.at("belief") == 2);
+  CHECK(run->metrics.counts.at("sat") == 1);
   REQUIRE(events.size() == 1);
   CHECK(events[0].name == "entails");
   using Codes = std::vector<std::int64_t>;

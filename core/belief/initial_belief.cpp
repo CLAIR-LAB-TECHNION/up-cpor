@@ -11,9 +11,7 @@ namespace cpor {
 class InitialBelief::Search {
  public:
   Search(const InitialBelief& belief, const Cnf& query)
-      : timer_(belief.run_->metrics, "sat"),
-        facts_(belief.known_.facts()),
-        solver_(facts_, query.variables - facts_, belief.run_->deadline) {
+      : facts_(belief.known_.facts()), solver_(facts_, query.variables - facts_, belief.run_->deadline) {
     for (int p = 0; p < facts_; ++p) {
       if (const std::optional<bool> value = belief.known_.value(p)) solver_.add_clause({Literal(p, *value)});
     }
@@ -34,7 +32,6 @@ class InitialBelief::Search {
     for (const std::vector<Literal>& clause : cnf.clauses) solver_.add_clause(clause);
   }
 
-  ScopedTimer timer_;
   int facts_;
   SatSolver solver_;
 };
@@ -69,6 +66,7 @@ void InitialBelief::propagate() {
 bool InitialBelief::possible(const FormulaPool& formulas, Formula f) const {
   if (f == Formula(false)) return false;
   if (example_ && holds(formulas, f, *example_)) return true;
+  const ScopedTimer timer(run_->metrics, "sat");
   Cnf query{added_.variables, {}};
   query.require(formulas, f);
   Search search(*this, query);
@@ -80,6 +78,7 @@ bool InitialBelief::possible(const FormulaPool& formulas, Formula f) const {
 std::optional<State> InitialBelief::preferred_state(const FormulaPool& formulas, Formula f,
                                                     const std::vector<Literal>& preferences,
                                                     const std::vector<State>& excluding) const {
+  const ScopedTimer timer(run_->metrics, "sat");
   Cnf query{added_.variables, {}};
   query.require(formulas, f);
   for (const State& state : excluding) {
