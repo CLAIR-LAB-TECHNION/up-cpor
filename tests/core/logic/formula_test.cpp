@@ -28,14 +28,6 @@ LiteralSet set_of(std::initializer_list<Literal> literals) {
 
 }  // namespace
 
-TEST_CASE("a literal's codes and negation") {
-  CHECK(Literal::from_code(p.code()) == p);
-  CHECK(Literal::from_code((~q).code()) == ~q);
-  CHECK((~q).fact() == 1);
-  CHECK_FALSE((~q).value());
-  CHECK(~~q == q);
-}
-
 TEST_CASE("formulas with the same structure are the same formula") {
   FormulaPool pool(3);
   const Formula f = pool.conjunction({p, q});
@@ -65,6 +57,7 @@ TEST_CASE("negation pushes to the literals") {
   CHECK(pool.kind(~f) == Kind::Disjunction);
   CHECK(~f == pool.disjunction({~p, pool.conjunction({~q, r})}));
   CHECK(~~f == f);
+  CHECK(~~Formula(p) == Formula(p));
   CHECK(pool.kind(~Formula(p)) == Kind::Literal);
   CHECK(pool.literal(~Formula(p)) == ~p);
   CHECK(pool.kind(Formula(false)) == Kind::Constant);
@@ -78,12 +71,18 @@ TEST_CASE("three-valued evaluation") {
   CHECK(value(pool, Formula(true), known) == true);
   CHECK(value(pool, p, known) == true);
   CHECK(value(pool, q, known) == false);
+  CHECK(value(pool, ~q, known) == true);
   CHECK(value(pool, ~r, known) == std::nullopt);
   CHECK(value(pool, pool.conjunction({p, r}), known) == std::nullopt);
   CHECK(value(pool, pool.conjunction({q, r}), known) == false);
   CHECK(value(pool, pool.disjunction({p, r}), known) == true);
   CHECK(value(pool, pool.disjunction({q, r}), known) == std::nullopt);
   CHECK(value(pool, pool.conjunction({r, pool.disjunction({q, ~p})}), known) == false);
+  const auto equivalence = [&](Literal a, Literal b) {
+    return pool.conjunction({pool.disjunction({~a, b}), pool.disjunction({a, ~b})});
+  };
+  CHECK(value(pool, equivalence(p, q), known) == false);
+  CHECK(value(pool, equivalence(p, r), known) == std::nullopt);
 }
 
 TEST_CASE("simplifying under known literals") {

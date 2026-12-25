@@ -157,6 +157,7 @@ def test_conditions(condition):
 
 EFFECTS = {
     "conditional": lambda x: [(P(x), True, Q(x)), (Q(x), False, Or(R(), P(A)))],
+    "unconditional and conditional": lambda x: [(P(x), True), (Q(x), True, R())],
     "add and delete": lambda x: [(P(x), False), (P(A), True)],
     "add and delete under conditions": lambda x: [(R(), True, P(x)), (R(), False, Q(x))],
     "shared condition": lambda x: [(P(x), True, And(R(), Q(x))), (Q(x), True, And(R(), P(x)))],
@@ -315,8 +316,9 @@ def test_sensing_actions_observe_the_fact(observation):
     look.add_observed_fluent(observation(look.x))
     problem.add_action(look)
     result = ground(problem)
-    assert [a.observed for a in result.core.actions[2:]] == [result.facts[P(A)], result.facts[P(B)]]
-    assert result.core.postfix(result.core.actions[3].precondition) == [Literal(result.facts[Q(B)], True).code]
+    looks = result.core.actions[2:]
+    assert [(a.observed, a.writes) for a in looks] == [(result.facts[P(A)], []), (result.facts[P(B)], [])]
+    assert result.core.postfix(looks[1].precondition) == [Literal(result.facts[Q(B)], True).code]
 
 
 def test_an_action_that_observes_what_is_known_can_be_kept():
@@ -387,7 +389,7 @@ def test_unsupported_problems(change, message):
 
 def test_undeclared_fluents_are_an_error():
     problem = small(Problem())
-    problem.add_goal(Fluent("undeclared"))
+    problem.add_goal(And(R(), Fluent("undeclared")))
     with pytest.raises(KeyError, match="undeclared"):
         ground(problem)
 

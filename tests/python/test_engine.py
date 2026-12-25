@@ -186,6 +186,18 @@ def test_every_declared_feature_works(feature):
     assert validate(problem, result.plan).result == "valid"
 
 
+def test_an_action_that_needs_what_never_holds_is_left_out():
+    """No room is seen initially, and no action changes that."""
+    problem = rooms()
+    leave = InstantaneousAction("leave", x=ROOM)
+    leave.add_precondition(SEEN(leave.x))
+    leave.add_effect(DONE, True)
+    problem.add_action(leave)
+    result, expected = CPORImpl().solve(problem), CPORImpl().solve(rooms())
+    assert validate(problem, result.plan).result == "valid"
+    assert result.metrics["actions"] == expected.metrics["actions"]
+
+
 def test_conditional_effects_on_a_hidden_fluent():
     """Without a sensing action there is no plan. With one, the plan branches."""
     problem = rooms(conditions=list, effects=lambda: [(LIT(A), True, OPEN(A)), (LIT(B), True, Not(OPEN(A)))])

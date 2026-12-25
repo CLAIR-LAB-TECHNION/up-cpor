@@ -38,6 +38,19 @@ State apply_by_definition(const Problem& problem, const std::vector<Effect>& eff
 
 }  // namespace
 
+TEST_CASE("a formula in a state") {
+  Problem pr = problem();
+  const Formula both = pr.formulas.conjunction({p, q}), either = pr.formulas.disjunction({p, q});
+  const auto values = [&](unsigned bits) {
+    std::vector<bool> result;
+    for (Formula f : {Formula(p), both, either, Formula(~p)}) result.push_back(holds(pr.formulas, f, state_of(bits)));
+    return result;
+  };
+  CHECK(values(0b00) == std::vector<bool>{false, false, false, true});
+  CHECK(values(0b01) == std::vector<bool>{true, false, true, false});
+  CHECK(values(0b11) == std::vector<bool>{true, true, true, false});
+}
+
 TEST_CASE("an action collects its effects by fact") {
   Problem pr = problem();
   pr.add_action("a", Formula(true), {{d, q}, {c, p}, {d, p}, {Formula(true), ~q}});

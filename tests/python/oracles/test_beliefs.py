@@ -88,9 +88,9 @@ def test_an_observation_settles_its_own_branch_only(belief_of):
     problem, (checked, room1, room2, room3, free_a, free_b) = rooms()
     before = belief_of(problem).apply(0).apply(1)
     is_free, is_taken = before.observe(free_a), before.observe(~free_a)
-    assert literals_of(before.known(), 6) == {checked}
     assert literals_of(is_free.known(), 6) == {checked, ~room3, free_a, ~free_b}
     assert literals_of(is_taken.known(), 6) == {checked, ~room1, ~room2, room3, ~free_a, free_b}
+    assert literals_of(before.known(), 6) == {checked}
 
 
 def test_worlds_are_enumerated_by_excluding_the_ones_already_found(belief_of):
@@ -125,6 +125,7 @@ def test_adding_wins_over_deleting(belief_of):
     belief = belief_of(problem).apply(0)
     assert belief.consistent()
     assert belief.entails(Formula(p))
+    assert not belief.entails(~problem.goal)
 
 
 def test_an_observation_settles_a_value_that_was_overwritten(belief_of):

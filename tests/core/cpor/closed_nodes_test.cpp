@@ -89,44 +89,53 @@ TEST_CASE("an action needs its precondition and what the rest needs except its e
 }
 
 TEST_CASE("the doors of CPOR Example 5.2") {
-  // One of d, e, f is unlocked. The plan tries d, then e, and goes through the last door without trying it.
-  const Literal d(0, true), e(1, true), f(2, true), at(3, true), up(4, true);
-  Fixture x({"d", "e", "f", "at", "up"});
-  x.problem->initial.known.insert(at);
-  x.problem->initial.known.insert(~up);
-  x.problem->initial.constraints = {x.problem->formulas.disjunction({d, e, f})};
+  // One of d, e, f is unlocked. The plan climbs up to them, tries d, then e, and then goes through f without trying it.
+  const Literal d(0, true), e(1, true), f(2, true), below(3, true), at(4, true), up(5, true);
+  Fixture x({"d", "e", "f", "below", "at", "up"});
+  for (Literal l : {below, ~at, ~up}) x.problem->initial.known.insert(l);
+  x.problem->initial.oneofs = {{d, e, f}};
   x.problem->goal = up;
+  const int climb = x.act(below, {at, ~below});
   const int try_d = x.sense(d, at), try_e = x.sense(e, at);
   const auto through = [&](Literal door) { return x.act(x.problem->formulas.conjunction({at, door}), {up, ~at}); };
   const int go_d = through(d), go_e = through(e), go_f = through(f);
 
   ClosedNodes closed(*x.problem);
-  const Situation s0 = x.situation(), locked = s0.after(~d), both = locked.after(~e);
-  const int root = x.node(closed, -1, try_d, s0);
-  const int second = x.node(closed, root, try_e, locked);
-  const int last = x.node(closed, second, go_f, both);
+  const Situation start = x.situation(), s0 = start.after(*x.problem, climb), locked = s0.after(~d);
+  const int root = x.node(closed, -1, climb, start);
+  const int first = x.node(closed, root, try_d, s0);
+  const int second = x.node(closed, first, try_e, locked);
+  const int last = x.node(closed, second, go_f, locked.after(~e));
   const int via_e = x.node(closed, second, go_e, locked.after(e));
-  const int via_d = x.node(closed, root, go_d, s0.after(d));
-  x.graph.nodes[root].next = {second, via_d};
+  const int via_d = x.node(closed, first, go_d, s0.after(d));
+  x.graph.nodes[root].next[0] = first;
+  x.graph.nodes[first].next = {second, via_d};
   x.graph.nodes[second].next = {last, via_e};
-  for (int n : {last, via_e, via_d}) {
-    x.graph.nodes[n].next[0] = kGoal;
-    closed.successor_closed(x.graph, n);
-  }
+  const auto finish = [&](int node) {
+    x.graph.nodes[node].next[0] = kGoal;
+    closed.successor_closed(x.graph, node);
+  };
+  finish(last);
+  finish(via_e);
 
   const auto& needs = *closed.requirements(second);
   CHECK(needs.known.literals() == std::vector<Literal>{at});
   CHECK(needs.hidden == std::vector<int>{1, 2});
   CHECK(needs.observations.size() == 1);
   CHECK(needs.observations.at(f) == Sets{{~e}});
-
-  const auto& of_root = *closed.requirements(root);
-  CHECK(of_root.known.literals() == std::vector<Literal>{at});
-  CHECK(of_root.hidden == std::vector<int>{0, 1, 2});
-  CHECK(of_root.observations.at(f) == Sets{{~d, ~e}});
-
-  CHECK(closed.find(s0) == root);
   CHECK(closed.find(locked) == second);
+  CHECK_FALSE(closed.find(s0));  // d may be unlocked, so that e is locked does not prove f
+  CHECK_FALSE(closed.find(start.after(~d)));
+
+  finish(via_d);
+  CHECK(closed.requirements(first)->known.literals() == std::vector<Literal>{at});
+  CHECK(closed.requirements(root)->known.literals() == std::vector<Literal>{below});
+  for (int node : {first, root}) {
+    CHECK(closed.requirements(node)->hidden == std::vector<int>{0, 1, 2});
+    CHECK(closed.requirements(node)->observations.at(f) == Sets{{~d, ~e}});
+  }
+  CHECK(closed.find(start) == root);
+  CHECK(closed.find(s0) == first);
   CHECK(closed.find(s0.after(d)) == via_d);
 }
 
@@ -223,6 +232,7 @@ TEST_CASE("only the smallest observation sets are kept, and observations about o
   CHECK(needs.known.literals().empty());
   CHECK(needs.hidden == std::vector<int>{0, 1, 2});
   CHECK(needs.observations.at(p) == Sets{{a}});
+  CHECK(closed.find(s0.after(b)) == not_a);  // its plan needs nothing
 }
 
 TEST_CASE("a hidden fact that an action has set is no longer hidden") {
