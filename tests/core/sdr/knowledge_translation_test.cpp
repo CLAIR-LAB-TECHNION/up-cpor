@@ -23,11 +23,12 @@ namespace {
 using States = std::vector<State>;
 using Plan = std::vector<int>;
 
-KnowledgeTranslation translate(const Problem& problem, const States& states) {
+KnowledgeTranslation translate(const Problem& problem, const States& states,
+                               std::size_t growth = ConjunctiveForm::kGrowth) {
   std::vector<World> worlds;
   for (const State& state : states) worlds.push_back({state, state});
   Deadline deadline;
-  return {ConjunctiveForm(problem, deadline), worlds, deadline};
+  return {ConjunctiveForm(problem, deadline, growth), worlds, deadline};
 }
 
 /// The state in which exactly `facts` are true.
@@ -132,8 +133,11 @@ class Comparison {
  public:
   /// The first `changing` actions of the problem are tried at every step. The others change nothing and are only tried
   /// as the last one.
-  Comparison(const Problem& problem, const States& states, std::size_t changing, int length)
-      : problem_(problem), translation_(translate(problem, states)), runner_(translation_), changing_(changing) {
+  Comparison(const Problem& problem, const States& states, std::size_t changing, int length, std::size_t growth)
+      : problem_(problem),
+        translation_(translate(problem, states, growth)),
+        runner_(translation_),
+        changing_(changing) {
     compare(states, runner_.start(), length);
   }
 
@@ -380,7 +384,8 @@ TEST_CASE("random problems: the plans of the task are those of the definition, w
       state.assign(w == 0 ? different : ~different);
       states.push_back(state);
     }
-    const Comparison comparison(problem, states, changing, 3);
+    const std::size_t growth = round % 2 == 0 ? ConjunctiveForm::kGrowth : 0;
+    const Comparison comparison(problem, states, changing, 3, growth);
     plans += comparison.plans();
     helpers += comparison.helpers();
 
@@ -389,7 +394,7 @@ TEST_CASE("random problems: the plans of the task are those of the definition, w
     effects.reserve(facts);
     for (int f = 0; f < facts; ++f) effects.push_back({different, Literal(f, true)});
     problem.add_action("never", never, effects);
-    shared += Comparison(problem, states, changing, 3).facts() - comparison.facts();
+    shared += Comparison(problem, states, changing, 3, growth).facts() - comparison.facts();
   }
   CHECK(plans > 0);
   CHECK(helpers > 0);

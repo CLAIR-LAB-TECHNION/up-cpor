@@ -16,13 +16,15 @@ namespace cpor {
 /// Its variables are the facts of the problem, under the same numbers, and some more.
 ///
 /// * A disjunction in a precondition or in the goal becomes a variable that the actions keep up to date.
-/// * The condition of an effect is distributed: the action gets an effect for each term of its disjunctive normal
-///   form, as long as finding the terms takes no more than `growth` times the size of the condition.
-/// * Where it takes more, helper operators that can only run directly before the action evaluate the disjunctions in
-///   the condition, one operator for each level of nesting.
+/// * The condition of an effect is distributed: the action gets an effect for each term of its disjunctive normal form.
+/// * Where one of these takes too much, helper operators evaluate the disjunctions instead, one operator for each level
+///   of nesting. They can only run directly before the action or, for the goal, at the end of the plan.
 ///
-/// Helper operators are the last resort because a classical planner counts them as steps of its plan. The form does not
-/// depend on a state, so one serves all translations of a problem.
+/// Too much is more than `growth` times the size of the problem for the updates of all variables together, and more
+/// than `growth` times the size of the condition for its terms. So the result is linear in the size of the problem.
+/// Helper operators are the last resort because a classical planner counts them as steps of its plan.
+///
+/// The form does not depend on a state, so one serves all translations of a problem.
 class ConjunctiveForm {
  public:
   /// Makes the literals of `set` true if those of `condition` hold before the operator.

@@ -67,6 +67,22 @@ Problem sensor(int places) {
   return problem;
 }
 
+/// Taking an item takes a place that holds both the agent, who walks around, and the item.
+Problem search(int places, bool in_goal) {
+  Problem problem(std::vector<std::string>(2 * static_cast<std::size_t>(places) + 1, "f"));
+  const Literal taken(2 * places, true);
+  std::vector<Formula> found;
+  for (int place = 0; place < places; ++place) {
+    const Literal here(place, true), there((place + 1) % places, true);
+    problem.add_action("move", here, {{Formula(true), ~here}, {Formula(true), there}});
+    found.push_back(problem.formulas.conjunction({here, Literal(places + place, true)}));
+  }
+  const Formula somewhere = problem.formulas.disjunction(found);
+  problem.add_action("take", in_goal ? Formula(true) : somewhere, {{Formula(true), taken}});
+  problem.goal = in_goal ? problem.formulas.conjunction({taken, somewhere}) : Formula(taken);
+  return problem;
+}
+
 /// The conjunction of (f0 or f1), (f2 or f3) and so on.
 Formula clauses(FormulaPool& pool, int count) {
   Formula all(true);
@@ -128,10 +144,43 @@ TEST_CASE("a required disjunction is kept up to date with an effect only where i
   problem.add_action("enter", Formula(true), {{leaves, first}});
   const ConjunctiveForm form = form_of(problem);
   REQUIRE(form.operators().size() == 2);
-  CHECK(form.goal().size() == 1);
   // It is false after leaving the first place, or not being there, if all other places are empty.
   CHECK(form.operators()[0].effects.size() == 1 + 2);
   CHECK(form.operators()[1].effects.size() <= 1 + 2);
+}
+
+TEST_CASE("a required disjunction is evaluated by a helper operator if keeping it up to date takes too much") {
+  for (bool in_goal : {false, true}) {
+    CAPTURE(in_goal);
+    CHECK(helpers_of(form_of(search(5, in_goal))) == 0);
+    const ConjunctiveForm large = form_of(search(200, in_goal));
+    CHECK(helpers_of(large) == 1);
+    CHECK_FALSE(large.operators()[in_goal ? 201 : 200].action);
+    CHECK(size_of(form_of(search(400, in_goal))) < 2.1 * size_of(large));
+  }
+}
+
+TEST_CASE("many disjunctions that share a fact are kept up to date only as far as the problem stays small") {
+  const auto problem_with = [](int count, bool one_writer) {
+    const Literal shared(0, true);
+    Problem problem(std::vector<std::string>(2 * static_cast<std::size_t>(count) + 1, "f"));
+    std::vector<Formula> all;
+    for (int i = 1; i <= count; ++i) {
+      std::vector<Effect> effects;
+      if (!one_writer) effects.push_back({Formula(true), Literal(0, i % 2 == 0)});
+      problem.add_action("needs either", problem.formulas.disjunction({shared, Literal(i, true)}), effects);
+      all.push_back(Literal(count + i, true));
+    }
+    problem.add_action("writes under a long condition", Formula(true), {{problem.formulas.conjunction(all), shared}});
+    return problem;
+  };
+  for (bool one_writer : {false, true}) {
+    CAPTURE(one_writer);
+    const ConjunctiveForm form = form_of(problem_with(100, one_writer));
+    CHECK(helpers_of(form) > 0);
+    CHECK(helpers_of(form) < 100);
+    CHECK(size_of(form_of(problem_with(200, one_writer))) < 2.1 * size_of(form));
+  }
 }
 
 TEST_CASE("a condition with more terms than parts takes one helper operator for each level") {
@@ -179,7 +228,7 @@ TEST_CASE("contradictory preconditions and goals") {
 TEST_CASE("random problems: the operators do what the actions do in every state") {
   constexpr int kFacts = 8;
   Rng rng(1);
-  int helpers = 0, defined = 0;
+  int helpers = 0, defined = 0, evaluated_goals = 0;
   for (int round = 0; round < 150; ++round) {
     Problem problem(std::vector<std::string>(kFacts, "f"));
     const auto formula = [&] { return random_formula(problem.formulas, rng, 1 + rng.below(3), rng.coin()); };
@@ -191,14 +240,14 @@ TEST_CASE("random problems: the operators do what the actions do in every state"
       problem.add_action("a", formula(), effects);
     }
     problem.goal = formula();
-    const ConjunctiveForm form = form_of(problem);
-    helpers += static_cast<int>(form.operators().size()) - 2;
-    defined += form.variables() - kFacts;
+    const ConjunctiveForm form = form_of(problem, round % 2 == 0 ? ConjunctiveForm::kGrowth : 0);
+    helpers += helpers_of(form);
+    evaluated_goals += !form.operators().empty() && !form.operators().back().action ? 1 : 0;
     for (unsigned bits = 0; bits < (1u << kFacts); ++bits) {
       State state(kFacts);
       for (int f = 0; f < kFacts; ++f) state.assign({f, ((bits >> f) & 1) != 0});
       const State start = form.extend(state);
-      REQUIRE(satisfies(start, form.goal()) == holds(problem.formulas, problem.goal, state));
+      for (int v = kFacts; v < form.variables(); ++v) defined += start[v] ? 1 : 0;
       State current = start;
       bool applicable = true;
       for (const ConjunctiveForm::Operator& op : form.operators()) {
@@ -211,10 +260,13 @@ TEST_CASE("random problems: the operators do what the actions do in every state"
         current = start;
         applicable = true;
       }
+      // Any operators after those of the last action evaluate the goal.
+      REQUIRE((applicable && satisfies(current, form.goal())) == holds(problem.formulas, problem.goal, state));
     }
   }
   CHECK(helpers > 0);
   CHECK(defined > 0);
+  CHECK(evaluated_goals > 0);
 }
 
 TEST_CASE("rewriting a problem can be interrupted") {
