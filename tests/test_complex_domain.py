@@ -2,20 +2,20 @@ from itertools import chain, combinations, islice
 
 import pytest
 from unified_planning.engines.results import PlanGenerationResultStatus
-from unified_planning.engines.sequential_simulator import UPSequentialSimulator
+from unified_planning.model import UPState
 from unified_planning.model.contingent import SensingAction
 
+from states_problem import make_contingent_problem_from_possible_initial_states
+from up_cpor.caching_simulator import CachingSequentialSimulator
 from up_test_utils import (
     TEST_RANDOM_SEED,
-    CachingSequentialSimulator,
-    make_contingent_problem_from_possible_initial_states,
     make_test_environment,
     use_test_environment,
 )
 from viplan_hh.viplan_hh_cases import (
     VIPLAN_HH_CASES,
     parse_problem,
-    state_specs_to_upstates,
+    state_specs_to_assignments,
 )
 
 CPOR_PLANNER_PARAMS = {"random_seed": TEST_RANDOM_SEED}
@@ -64,7 +64,7 @@ def _solve_case_with_state_specs(case, state_specs):
     env = make_test_environment(cpor=True)
     with use_test_environment(env):
         problem = parse_problem(case)
-        possible_states = state_specs_to_upstates(problem, state_specs)
+        possible_states = state_specs_to_assignments(problem, state_specs)
         contingent_problem = make_contingent_problem_from_possible_initial_states(
             problem, possible_states
         )
@@ -91,9 +91,7 @@ def _ground_observation(action_instance, state):
     return observation
 
 
-def _execute_contingent_plan_from_state(problem, initial_state, plan, *, label, simulator=None):
-    if simulator is None:
-        simulator = UPSequentialSimulator(problem)
+def _execute_contingent_plan_from_state(initial_state, plan, *, label, simulator):
     current_state = initial_state
     node = plan.root_node
 
@@ -138,14 +136,12 @@ def _execute_contingent_plan_from_state(problem, initial_state, plan, *, label, 
 
 
 def _assert_plan_reaches_goal_from_checked_states(problem, possible_states, plan, *, label):
-    simulator = CachingSequentialSimulator(problem)
-    initial_state = simulator.get_initial_state()
-    _execute_contingent_plan_from_state(
-        problem, initial_state, plan, label=f"{label}:pddl_initial", simulator=simulator
-    )
+    simulator = CachingSequentialSimulator(problem, False)
+    bool_exp = problem.environment.expression_manager.Bool
     for state_index, state in enumerate(possible_states):
         _execute_contingent_plan_from_state(
-            problem, state, plan,
+            UPState({atom: bool_exp(value) for atom, value in state.items()}, problem),
+            plan,
             label=f"{label}:possible_state_{state_index}",
             simulator=simulator,
         )

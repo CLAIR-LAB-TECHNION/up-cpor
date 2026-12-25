@@ -3,7 +3,7 @@ from itertools import product
 from typing import Dict, Mapping, Tuple
 
 from unified_planning.io import PDDLReader
-from unified_planning.model import UPState
+from unified_planning.model import FNode
 
 from domains import BENCHMARKS_DIR
 
@@ -51,25 +51,15 @@ def parse_problem(case: ViPlanHHCase):
     return PDDLReader().parse_problem(str(folder / "domain.pddl"), str(folder / "problem.pddl"))
 
 
-def state_spec_to_upstate(problem, state_spec: Mapping[AtomSpec, bool]) -> UPState:
-    """Build a UPState from an atom-based specification.
-
-    Atom specs are tuples like ("inside", "bowl_1", "cabinet_1") so callers
-    do not need string parsing or per-problem helper functions.
-    """
-    em = problem.environment.expression_manager
-    values = {}
-    for atom, value in state_spec.items():
-        fluent_name = atom[0]
-        object_names = atom[1:]
-        fluent = problem.fluent(fluent_name)
-        objects = [problem.object(name) for name in object_names]
-        values[fluent(*objects)] = em.TRUE() if value else em.FALSE()
-    return UPState(values, problem)
-
-
-def state_specs_to_upstates(problem, state_specs) -> Tuple[UPState, ...]:
-    return tuple(state_spec_to_upstate(problem, spec) for spec in state_specs)
+def state_specs_to_assignments(problem, state_specs) -> Tuple[Dict[FNode, bool], ...]:
+    """The states as mappings from the fluent expressions of `problem` to values."""
+    return tuple(
+        {
+            problem.fluent(name)(*map(problem.object, objects)): value
+            for (name, *objects), value in spec.items()
+        }
+        for spec in state_specs
+    )
 
 
 _CLEANING_OUT_DRAWERS_BASE_STATE = {
