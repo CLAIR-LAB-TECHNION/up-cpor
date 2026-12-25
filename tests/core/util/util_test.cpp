@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "util/bitset.hpp"
+#include "util/deadline.hpp"
+#include "util/metrics.hpp"
+#include "util/rng.hpp"
+#include "util/trace.hpp"
+
+using namespace cpor;
+
+TEST_CASE("bit sets") {
+  BitSet a(100), b(100);
+  a.set(3, true);
+  a.set(70, true);
+  CHECK(a.test(70));
+  CHECK_FALSE(a.test(71));
+  CHECK(a != b);
+  CHECK(b.is_subset_of(a));
+  CHECK_FALSE(a.is_subset_of(b));
+  b.set(70, true);
+  b.set(3, true);
+  CHECK(a == b);
+  CHECK(a.hash() == b.hash());
+  a.set(3, false);
+  CHECK_FALSE(a.test(3));
+}
+
+TEST_CASE("the generator gives the reference numbers of SplitMix64") {
+  Rng rng(1234567);
+  CHECK(rng.next() == 6457827717110365317u);
+  CHECK(rng.next() == 3203168211198807973u);
+  CHECK(rng.next() == 9817491932198370423u);
+}
+
+TEST_CASE("bounded numbers and shuffling") {
+  Rng rng(0);
+  std::vector<int> seen(3);
+  for (int i = 0; i < 300; ++i) ++seen.at(rng.below(3));
+  CHECK(*std::min_element(seen.begin(), seen.end()) > 60);
+  std::vector<int> items{1, 2, 3, 4, 5};
+  rng.shuffle(items);
+  std::sort(items.begin(), items.end());
+  CHECK(items == std::vector<int>{1, 2, 3, 4, 5});
+}
+
+TEST_CASE("a deadline interrupts once it has passed") {
+  Deadline deadline;
+  deadline.check();
+  CHECK(deadline.remaining() > 1e9);
+  deadline.start(1000.0);
+  deadline.check();
+  CHECK(deadline.remaining() <= 1000.0);
+  deadline.start(0.0);
+  CHECK(deadline.remaining() == 0.0);
+  CHECK_THROWS_AS(deadline.check(), Interrupted);
+}
+
+TEST_CASE("a deadline lets its owner stop the computation") {
+  Deadline deadline([] { throw std::string("stop"); });
+  CHECK_THROWS_AS(deadline.check(), std::string);
+}
+
+TEST_CASE("a trace shows the events up to its level") {
+  std::vector<std::string> names;
+  const Trace trace(TraceLevel::Branches, [&](const TraceEvent& event) { names.push_back(event.name); });
+  trace.emit(TraceLevel::Plans, "plan", {{"length", std::int64_t{3}}});
+  trace.emit(TraceLevel::Queries, "query", {});
+  trace.emit(TraceLevel::Branches, "branch", {});
+  CHECK(names == std::vector<std::string>{"plan", "branch"});
+  CHECK_FALSE(Trace().shows(TraceLevel::Plans));
+}
+
+TEST_CASE("a timer adds its time and counts its uses") {
+  Metrics metrics;
+  for (int i = 0; i < 2; ++i) const ScopedTimer timer(metrics, "sat");
+  CHECK(metrics.counts.at("sat") == 2);
+  CHECK(metrics.seconds.at("sat") >= 0);
+}
