@@ -7,6 +7,7 @@
 #include "oracles/bfs_planner.hpp"
 #include "oracles/checked_belief.hpp"
 #include "oracles/checked_planner.hpp"
+#include "oracles/classical_semantics.hpp"
 #include "oracles/explicit_belief.hpp"
 #include "oracles/random_problems.hpp"
 
@@ -48,6 +49,8 @@ void bind_testing(py::module_& core) {
       .def(py::init<std::shared_ptr<Problem>, Belief::Ptr, Belief::Ptr>(), py::arg("problem"), py::arg("belief"),
            py::arg("oracle"));
 
+  m.def("progress", &progress, py::arg("operator"), py::arg("state"),
+        "The state that an operator of a classical task leads to; its precondition is not looked at.");
   py::classh<BfsPlanner, ClassicalPlanner>(m, "BfsPlanner").def(py::init<std::size_t>(), py::arg("max_states"));
   py::classh<CheckedPlanner, ClassicalPlanner>(m, "CheckedPlanner")
       .def(py::init<std::shared_ptr<ClassicalPlanner>, std::shared_ptr<ClassicalPlanner>>(), py::arg("planner"),
