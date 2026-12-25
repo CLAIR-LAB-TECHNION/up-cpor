@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Set up
+description: Installs Python and the development tools with the versions of uv.lock and puts them on the PATH.
+inputs:
+  python-version:
+    description: The version of Python
+    default: "3.14"
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        version: "0.14.0"
+        python-version: ${{ inputs.python-version }}
+    - shell: bash
+      run: |
+        uv sync --locked
+        echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"

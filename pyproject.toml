@@ -51,6 +51,12 @@ minimum-version = "0.11"
 wheel.packages = ["src/up_cpor"]
 sdist.exclude = [".github"]
 
+[tool.cibuildwheel]
+build = ["cp311-*", "cp312-*", "cp313-*", "cp314-*"]
+skip = ["*-musllinux_*"]
+archs = ["native"]
+macos.environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+
 [tool.pytest.ini_options]
 testpaths = ["tests/python", "tests/end_to_end"]
 pythonpath = ["src", "tests", "benchmarks"]
