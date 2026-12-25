@@ -3,6 +3,7 @@
 
 import subprocess
 import sys
+import time
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ from unified_planning.model.contingent import SimulatedExecutionEnvironment
 
 from end_to_end.executions import execute, initial_worlds, load
 from harness.manifest import load_manifest
+from harness.plan_graph import PlanGraph
 from harness.validator import validate
 from up_cpor.engine import ActionSelectionError, CPORImpl, SDRImpl
 from up_cpor.simulator import SDRSimulator
@@ -69,9 +71,22 @@ def test_a_plan_starts_with_an_observation_where_nothing_else_is_possible():
     assert len(root.children) == 2
 
 
+@pytest.mark.parametrize("name", ["blocks2", "blocks3", "blocks7", "doors5", "colorballs2-2", "wumpus05"])
+def test_reuse_makes_plans_smaller(name):
+    """Only blocks2 and blocks3 are too small for that."""
+    problem = load(name)
+    results: list[Any] = [CPORImpl(reuse=reuse).solve(problem) for reuse in (True, False)]
+    assert [validate(problem, result.plan).result for result in results] == ["valid", "valid"]
+    with_reuse, without = (len(PlanGraph.from_plan(result.plan).nodes) for result in results)
+    assert with_reuse < without or (with_reuse == without and name in ("blocks2", "blocks3"))
+
+
 def test_a_time_limit_below_the_time_for_grounding():
-    result = CPORImpl().solve(load("blocks7"), timeout=0.001)
+    problem = load("blocks7")
+    start = time.monotonic()
+    result = CPORImpl().solve(problem, timeout=0.001)
     assert (result.status, result.plan) == (Status.TIMEOUT, None)
+    assert time.monotonic() - start < 2
 
 
 def test_earlier_solves_in_the_same_process_do_not_change_a_plan():

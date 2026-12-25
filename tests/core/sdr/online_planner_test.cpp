@@ -39,6 +39,25 @@ TEST_CASE("a plan is made for a fresh sample and the witnesses, and the sample i
   CHECK(setup.run->metrics.counts.at("classical_planner") == 2);
 }
 
+TEST_CASE("a check that fails adds the world in which it fails and teaches nothing") {
+  const Literal flag(0, true), done(1, true);
+  const auto pr = std::make_shared<Problem>(std::vector<std::string>{"flag", "done"});
+  pr->initial.known.insert(~done);
+  pr->add_action("finish", flag, {{Formula(true), done}});
+  pr->goal = done;
+  Setup setup(pr);
+  Situation situation = start(setup.belief);
+  situation.sample = {*situation.belief->world({flag})};
+  CHECK(setup.planner.plan(situation) == std::vector<int>{0});
+  const LiteralSet known = situation.belief->known();
+  CHECK_FALSE(setup.planner.is_safe(situation, 0));
+  CHECK(situation.belief->known() == known);
+  CHECK_FALSE(situation.knows_value(*pr, 0));
+  REQUIRE(situation.witnesses.size() == 1);
+  CHECK_FALSE(situation.witnesses.front().current[0]);
+  CHECK_THROWS_AS(setup.planner.plan(situation), PlanningFailure);  // no plan works in both worlds
+}
+
 TEST_CASE("an answer that is not a plan becomes the exception that says so") {
   const auto plan_with = [](Outcome outcome) {
     Setup setup(problem(), 0, 2, std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{outcome, {}, "why"}}));

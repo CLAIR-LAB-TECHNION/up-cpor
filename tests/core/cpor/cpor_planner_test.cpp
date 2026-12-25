@@ -61,6 +61,30 @@ TEST_CASE("a problem whose goal holds initially has an empty plan") {
   const PlanGraph graph = solve(setup);
   CHECK(graph.root == PlanGraph::kGoal);
   CHECK(graph.nodes.empty());
+  CHECK(setup.run->metrics.counts.count("classical_planner") == 0);
+}
+
+TEST_CASE("a plan restores what an observation has used up before the next one") {
+  // Scanning a site needs a charge. What there is at the two sites is unrelated, and each has to be dealt with.
+  const Literal charged(0, true);
+  auto pr = std::make_shared<Problem>(
+      std::vector<std::string>{"charged", "ready 1", "ready 2", "gold 1", "gold 2", "done 1", "done 2"});
+  for (Literal l : {charged, Literal(1, false), Literal(2, false), Literal(5, false), Literal(6, false)}) {
+    pr->initial.known.insert(l);
+  }
+  pr->goal = pr->formulas.conjunction({Literal(5, true), Literal(6, true)});
+  pr->add_action("recharge", ~charged, {{always, charged}});
+  for (int site = 1; site <= 2; ++site) {
+    const Literal ready(site, true), gold(2 + site, true), done(4 + site, true);
+    pr->add_action("power", charged, {{always, ready}, {always, ~charged}});
+    pr->add_sensing_action("scan", ready, gold.fact());
+    pr->add_action("take", gold, {{always, done}});
+    pr->add_action("skip", ~gold, {{always, done}});
+  }
+  for (bool reuse : {false, true}) {
+    const Setup setup(pr);
+    CHECK(first_flaw(*pr, solve(setup, {false, reuse})) == "");
+  }
 }
 
 TEST_CASE("a sensing action branches, and one whose outcome is known does not appear") {

@@ -50,6 +50,23 @@ TEST_CASE_TEMPLATE("the seed decides the sample", AnySampler, RandomSampler, Div
   CHECK(samples.size() > 5);
 }
 
+TEST_CASE("a sample late in an execution knows the initial and the present state of its worlds") {
+  const Literal p(0, true), q(1, true), done(2, true);
+  const auto problem = std::make_shared<Problem>(std::vector<std::string>{"p", "q", "done"});
+  problem->initial.known.insert(~q);
+  problem->initial.known.insert(~done);
+  problem->add_action("start", p, {{Formula(true), q}});
+  problem->add_action("finish", q, {{Formula(true), done}});
+  const ExplicitBelief belief(problem, 10, std::make_shared<Run>());
+  Rng rng(0);
+  const std::vector<World> sample = RandomSampler(*problem).sample(*belief.observe(p)->apply(0)->apply(1), 5, rng);
+  REQUIRE(sample.size() == 1);
+  State initial(3), current(3);
+  initial.assign(p);
+  for (Literal l : {p, q, done}) current.assign(l);
+  CHECK(sample.front() == World{initial, current});
+}
+
 TEST_CASE("a diverse sample differs from its first world wherever it can") {
   const auto problem = hidden_facts(6);
   const ExplicitBelief belief(problem, 100, std::make_shared<Run>());
