@@ -1,98 +1,78 @@
-#pragma once
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "oracles/bfs_planner.hpp"
+
 #include <algorithm>
-#include <iostream>
 #include <queue>
+#include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
-#include "ActionApplier.hpp"
-#include "Evaluator.hpp"
-#include "ProblemData.hpp"
-#include "State.hpp"
 
-/**
- * @file BFSSolver.hpp
- * @brief Breadth-first classical search, used when FF is unavailable or finds no plan.
- */
-namespace CPOR {
+#include "model/state.hpp"
+#include "oracles/classical_semantics.hpp"
+#include "util/errors.hpp"
 
-struct BFSNode {
-    PartiallySpecifiedState state;
-    int parent_index;  ///< index of the parent node, -1 for the root
-    int action_id;     ///< action that produced this node, -1 for the root
+namespace cpor {
+
+namespace {
+
+using Outcome = ClassicalResult::Outcome;
+
+struct StateHash {
+  std::size_t operator()(const State& state) const { return state.hash(); }
 };
 
-class BFSSolver {
-public:
-    /**
-     * Shortest plan from `current_state` to the goal (preconditions and goal
-     * must be known true). Returns an empty plan if the start already
-     * satisfies the goal, if no plan exists, or after `max_expansions`
-     * expanded states.
-     */
-    static std::vector<int> solve(const PartiallySpecifiedState& current_state, const ProblemDef& problem,
-                                  int max_expansions = 100000, bool verbose = true) {
-        if (Evaluator::evaluate(problem.goal_rpn, current_state, EvalMode::PESSIMISTIC)) {
-            if (verbose) std::cout << "[BFSSolver] Start state is already the goal." << std::endl;
-            return {};
-        }
-
-        std::vector<BFSNode> node_arena;
-        node_arena.reserve(static_cast<size_t>(max_expansions) + 1);
-        std::unordered_map<PartiallySpecifiedState, int, StateHasher> visited;
-        std::queue<int> open_list;
-
-        node_arena.push_back({current_state, -1, -1});
-        visited[current_state] = 0;
-        open_list.push(0);
-
-        int expanded = 0;
-        while (!open_list.empty()) {
-            int current_index = open_list.front();
-            open_list.pop();
-            // A copy: push_back below may reallocate the arena.
-            const PartiallySpecifiedState curr_state = node_arena[current_index].state;
-
-            for (const auto& action : problem.actions) {
-                if (!Evaluator::evaluate(action.precondition_rpn, curr_state, EvalMode::PESSIMISTIC)) continue;
-
-                PartiallySpecifiedState next_state = curr_state;
-                ActionApplier::apply_action(action, next_state);
-                if (visited.find(next_state) != visited.end()) continue;
-
-                // The goal is tested when a state is generated.
-                if (Evaluator::evaluate(problem.goal_rpn, next_state, EvalMode::PESSIMISTIC)) {
-                    if (verbose) std::cout << "[BFSSolver] Goal found! Expanded " << expanded << " states." << std::endl;
-                    return reconstruct_path(current_index, action.id, node_arena);
-                }
-
-                int next_index = static_cast<int>(node_arena.size());
-                node_arena.push_back({next_state, current_index, action.id});
-                visited[next_state] = next_index;
-                open_list.push(next_index);
-            }
-
-            if (++expanded >= max_expansions) {
-                if (verbose) std::cerr << "[BFSSolver] Expansion limit reached (" << max_expansions << ")." << std::endl;
-                break;
-            }
-        }
-
-        if (verbose) std::cout << "[BFSSolver] Search exhausted. No plan found." << std::endl;
-        return {};
-    }
-
-private:
-    /** The actions from the root to the goal: walk the parent links back, then reverse. */
-    static std::vector<int> reconstruct_path(int final_parent_index, int final_action_id, const std::vector<BFSNode>& arena) {
-        std::vector<int> path{final_action_id};
-        int current = final_parent_index;
-        while (current != -1 && arena[current].parent_index != -1) {
-            path.push_back(arena[current].action_id);
-            current = arena[current].parent_index;
-        }
-        std::reverse(path.begin(), path.end());
-        return path;
-    }
+/// How a state was reached first. The parent of the initial state is null.
+struct Arrival {
+  const State* parent;
+  int op;
 };
 
-} // namespace CPOR
+using Visited = std::unordered_map<State, Arrival, StateHash>;
+
+/// The operators from the initial state to `state`: walk the parents back, then reverse.
+std::vector<int> reconstruct_path(const State& state, const Visited& visited) {
+  std::vector<int> path;
+  for (Arrival arrival = visited.at(state); arrival.parent; arrival = visited.at(*arrival.parent)) {
+    path.push_back(arrival.op);
+  }
+  std::reverse(path.begin(), path.end());
+  return path;
+}
+
+ClassicalResult search(const ClassicalTask& task, std::size_t max_states, Deadline& deadline) {
+  Visited visited;  // its elements never move, so pointers to the states stay valid
+  std::queue<const State*> open_list;
+  const auto reach = [&](State state, Arrival arrival) {
+    const auto [place, is_new] = visited.emplace(std::move(state), arrival);
+    if (is_new) open_list.push(&place->first);
+  };
+
+  reach(initial_state(task), {nullptr, -1});
+  while (!open_list.empty()) {
+    deadline.check();
+    const State& state = *open_list.front();
+    open_list.pop();
+    if (all_true(task.goal, state)) return {Outcome::Plan, reconstruct_path(state, visited), ""};
+    for (std::size_t i = 0; i < task.operators.size(); ++i) {
+      const ClassicalTask::Operator& op = task.operators[i];
+      if (all_true(op.precondition, state)) reach(progress(op, state), {&state, static_cast<int>(i)});
+    }
+    if (visited.size() > max_states) {
+      return {Outcome::CutOff, {}, "more than " + std::to_string(max_states) + " states were reached"};
+    }
+  }
+  return {Outcome::Exhausted, {}, "no reachable state satisfies the goal"};
+}
+
+}  // namespace
+
+ClassicalResult BfsPlanner::solve(const ClassicalTask& task, Deadline& deadline) {
+  try {
+    return search(task, max_states_, deadline);
+  } catch (const Interrupted& interruption) {
+    return {Outcome::Interrupted, {}, interruption.what()};
+  }
+}
+
+}  // namespace cpor
