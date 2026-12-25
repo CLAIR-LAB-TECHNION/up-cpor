@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <deque>
+#include <optional>
+
+#include "sdr/online_planner.hpp"
+#include "sdr/situation.hpp"
+
+namespace cpor {
+
+/// The online planner SDR (Brafman & Shani 2012, Alg. 2): gives one action at a time and learns what was observed.
+/// A call that throws leaves the session as it was.
+class SdrSession {
+ public:
+  SdrSession(OnlinePlanner planner, Belief::Ptr initial);
+
+  /// The action to execute now, which is safe in every possible state, or nothing once the goal is known to hold.
+  /// The answer stays the same until update(). A sensing action whose outcome is already known is never given.
+  std::optional<int> next_action();
+
+  /// Reports that the action of next_action() was executed and, for a sensing action, the observed value. Throws
+  /// std::invalid_argument if there is no such action or if the observation does not fit it.
+  void update(std::optional<bool> observed);
+
+  const Situation& situation() const { return situation_; }
+
+ private:
+  OnlinePlanner planner_;
+  Situation situation_;
+  std::optional<std::deque<int>> plan_;  // what is left of the current plan
+  std::optional<int> given_;             // the action that waits for update()
+};
+
+}  // namespace cpor

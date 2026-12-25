@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "sdr/sdr_session.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <stdexcept>
+
+#include "model/transition.hpp"
+#include "oracles/belief_space.hpp"
+#include "oracles/random_problems.hpp"
+#include "core/planning.hpp"
+#include "sdr/planning_failure.hpp"
+#include "util/errors.hpp"
+
+using namespace cpor;
+
+namespace {
+
+const Literal p(0, true), q(1, true), r(2, true), done(3, true);
+const Formula always(true);
+
+std::shared_ptr<Problem> empty_problem() {
+  auto pr = std::make_shared<Problem>(std::vector<std::string>{"p", "q", "r", "done"});
+  pr->initial.known.insert(~done);
+  pr->goal = done;
+  return pr;
+}
+
+struct Execution {
+  std::vector<int> actions;
+  State final;
+};
+
+/// Plays the environment whose initial state is `state`.
+Execution execute(const Problem& problem, SdrSession& session, State state) {
+  Execution execution{{}, state};
+  while (const std::optional<int> given = session.next_action()) {
+    const Action& action = problem.actions[*given];
+    REQUIRE(holds(problem.formulas, action.precondition, execution.final));
+    execution.actions.push_back(*given);
+    session.update(action.observed ? std::optional<bool>(execution.final[*action.observed]) : std::nullopt);
+    execution.final = progress(problem.formulas, action, execution.final);
+  }
+  return execution;
+}
+
+}  // namespace
+
+TEST_CASE("a problem whose goal holds initially needs no action") {
+  const auto pr = empty_problem();
+  pr->goal = ~done;
+  Setup setup(pr);
+  SdrSession session(setup.planner, setup.belief);
+  CHECK(session.next_action() == std::nullopt);
+  CHECK(setup.run->metrics.counts.count("classical_planner") == 0);
+}
+
+TEST_CASE("an action is given until its outcome is reported") {
+  const auto pr = empty_problem();
+  pr->add_sensing_action("look", always, 0);
+  pr->add_action("if p", p, {{always, done}});
+  pr->add_action("if not p", ~p, {{always, done}});
+  Setup setup(pr);
+  SdrSession session(setup.planner, setup.belief);
+  CHECK_THROWS_AS(session.update(std::nullopt), std::invalid_argument);
+  CHECK(session.next_action() == 0);
+  CHECK(session.next_action() == 0);
+  CHECK_THROWS_AS(session.update(std::nullopt), std::invalid_argument);
+  session.update(false);
+  CHECK(session.next_action() == 2);
+  CHECK_THROWS_AS(session.update(true), std::invalid_argument);
+  session.update(std::nullopt);
+  CHECK(session.next_action() == std::nullopt);
+}
+
+TEST_CASE("a sensing action whose outcome is known is skipped") {
+  // Exactly one of p and q holds, and "use q" needs both signs settled.
+  const auto pr = empty_problem();
+  pr->initial.known.insert(r);
+  pr->initial.oneofs = {{p, q}};
+  pr->add_sensing_action("look p", always, 0);
+  pr->add_sensing_action("look q", always, 1);
+  pr->add_action("use p", p, {{always, done}});
+  pr->add_action("use q", q, {{always, done}});
+  // The classical planner asks for both observations.
+  using Outcome = ClassicalResult::Outcome;
+  const auto script = std::make_shared<ScriptedPlanner>(
+      std::vector<ClassicalResult>{{Outcome::Plan, {0, 1, 2}, ""}, {Outcome::Plan, {1, 3}, ""}});
+  Setup setup(pr, 0, 1, script);
+  SdrSession session(setup.planner, setup.belief);
+  REQUIRE(session.next_action() == 0);
+  const bool predicted = setup.belief->observe(p)->entails(p);  // the first plan is for a world with p
+  REQUIRE(predicted);
+  session.update(session.situation().sample.front().current[0]);
+  const std::optional<int> next = session.next_action();
+  CHECK(next != 1);
+}
+
+TEST_CASE("an observation settles what was true before it was overwritten") {
+  // "copy" remembers p in r and clears p; reading r then says what p was, which decides how to finish.
+  const auto pr = empty_problem();
+  pr->initial.known.insert(~r);
+  pr->initial.constraints = {
+      pr->formulas.disjunction({pr->formulas.conjunction({p, q}), pr->formulas.conjunction({~p, ~q})})};
+  pr->add_action("copy", always, {{p, r}, {always, ~p}});
+  pr->add_sensing_action("read r", always, 2);
+  pr->add_action("finish", pr->formulas.conjunction({q, ~p}), {{always, done}});
+  pr->add_action("finish otherwise", pr->formulas.conjunction({~q, ~p}), {{always, done}});
+  for (bool value : {true, false}) {
+    Setup setup(pr);
+    SdrSession session(setup.planner, setup.belief);
+    State initial(4);
+    initial.assign({0, value});
+    initial.assign({1, value});
+    const Execution execution = execute(*pr, session, initial);
+    CHECK(execution.actions == std::vector<int>{0, 1, value ? 2 : 3});
+  }
+}
+
+TEST_CASE("a conformant problem accumulates a witness for every way to fail") {
+  // The goal is one of three "try" actions away, and nothing tells which.
+  auto pr = std::make_shared<Problem>(std::vector<std::string>{"p", "q", "r", "done"});
+  pr->initial.known.insert(~done);
+  pr->initial.oneofs = {{p, q, r}};
+  pr->goal = done;
+  for (Literal l : {p, q, r}) pr->add_action("try", always, {{l, done}});
+  Setup setup(pr, 0, 1);
+  SdrSession session(setup.planner, setup.belief);
+  State initial(4);
+  initial.assign(r);
+  const Execution execution = execute(*pr, session, initial);
+  CHECK(execution.final[3]);
+  CHECK(setup.run->metrics.counts.at("goal_witness") == 2);  // s' and two witnesses are all worlds
+}
+
+TEST_CASE("a call that throws leaves the session as it was") {
+  const auto pr = empty_problem();
+  pr->add_action("finish", always, {{always, done}});
+  Setup setup(pr);
+  SdrSession session(setup.planner, setup.belief);
+  setup.run->deadline.start(0.0);
+  CHECK_THROWS_AS(session.next_action(), Interrupted);
+  setup.run->deadline.start(std::nullopt);
+  CHECK(session.next_action() == 0);
+}
+
+TEST_CASE("random problems: every action is safe, and the goal is reached where there are no dead ends") {
+  Rng rng(7);
+  int reached = 0;
+  for (int round = 0; round < 400; ++round) {
+    RandomProblemOptions options;
+    options.formula_depth = round % 3;
+    options.sensing_actions = round % 4;
+    const auto pr = random_problem(options, rng);
+    const BeliefSpace space = explore_beliefs(*pr);
+    const Setup worlds(pr);
+    for (const World& world : worlds.belief->worlds()) {
+      Setup setup(pr, round, 1 + round % 3);
+      SdrSession session(setup.planner, setup.belief);
+      try {
+        const Execution execution = execute(*pr, session, world.initial);
+        REQUIRE(holds(pr->formulas, pr->goal, execution.final));
+        ++reached;
+      } catch (const PlanningFailure& failure) {
+        REQUIRE(failure.outcome == ClassicalResult::Outcome::Exhausted);
+        REQUIRE_FALSE(space.dead_end_free);
+      }
+    }
+  }
+  CHECK(reached > 100);
+}

@@ -2,8 +2,8 @@
 #pragma once
 
 #include <cstddef>
-#include <vector>
 #include <optional>
+#include <vector>
 
 #include "util/bitset.hpp"
 
