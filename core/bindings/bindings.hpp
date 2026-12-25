@@ -12,6 +12,7 @@ void bind_model(pybind11::module_& m);
 void bind_belief(pybind11::module_& m);
 void bind_classical(pybind11::module_& m);
 void bind_sdr(pybind11::module_& m);
+void bind_cpor(pybind11::module_& m);
 #ifdef UP_CPOR_TEST_COMPONENTS
 void bind_testing(pybind11::module_& core);
 #endif

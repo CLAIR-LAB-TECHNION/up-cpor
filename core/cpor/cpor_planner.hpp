@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <optional>
+#include <vector>
+
+#include "cpor/closed_nodes.hpp"
+#include "cpor/plan_graph.hpp"
+#include "sdr/online_planner.hpp"
+#include "sdr/situation.hpp"
+
+namespace cpor {
+
+/// The offline planner CPOR (Maliah, Komarnitski & Shani 2022, Alg. 2): builds a plan graph by simulating the
+/// online planner on every observation.
+class CporPlanner {
+ public:
+  struct Options {
+    /// After a sensing action, go on with the plan at the child that s' predicts instead of planning there again.
+    bool continue_plan = false;
+    /// Look for finished parts of the graph that solve a node, if ClosedNodes applies to the problem.
+    bool reuse = true;
+  };
+
+  CporPlanner(OnlinePlanner planner, Belief::Ptr initial, Options options);
+
+  /// Builds the whole graph. If it throws, graph() is what was built until then.
+  void solve();
+
+  const PlanGraph& graph() const { return graph_; }
+
+ private:
+  /// The place in the graph where a node is to be attached: next[value] of a node, or the root.
+  struct Edge {
+    int node;
+    int value;
+  };
+  struct OpenNode {
+    Edge edge;
+    Situation situation;
+  };
+
+  int& target(Edge edge);
+  Edge add_node(const OpenNode& open, int action);
+  bool close(const OpenNode& open);
+  std::optional<int> find_closed(const Situation& situation);
+  void expand(OpenNode open);
+
+  OnlinePlanner planner_;
+  Options options_;
+  PlanGraph graph_;
+  std::vector<OpenNode> stack_;
+  std::optional<ClosedNodes> closed_;
+};
+
+}  // namespace cpor
