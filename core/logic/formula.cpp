@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "logic/formula.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace cpor {
+
+FormulaPool::FormulaPool(int facts) : atoms_(static_cast<std::uint32_t>(facts) + 1), begin_{0} {}
+
+FormulaPool::Kind FormulaPool::kind(Formula f) const {
+  if (f.node() == 0) return Kind::Constant;
+  if (f.node() < atoms_) return Kind::Literal;
+  return f.negated() ? Kind::Disjunction : Kind::Conjunction;
+}
+
+std::vector<Formula> FormulaPool::parts(Formula f) const {
+  std::vector<Formula> result;
+  for_each_part(f, [&](Formula part) { result.push_back(part); });
+  return result;
+}
+
+std::size_t FormulaPool::hash_parts(const std::vector<Formula>& parts) const {
+  std::uint64_t h = parts.size();
+  for (Formula part : parts) h = (h ^ part.code_) * 0x9E3779B97F4A7C15u, h ^= h >> 32;
+  return static_cast<std::size_t>(h);
+}
+
+Formula FormulaPool::conjunction(std::vector<Formula> parts) {
+  std::vector<Formula> flat;
+  for (Formula part : parts) {
+    if (kind(part) == Kind::Conjunction) {
+      for_each_part(part, [&](Formula inner) { flat.push_back(inner); });
+    } else if (part != Formula(true)) {
+      flat.push_back(part);
+    }
+  }
+  std::sort(flat.begin(), flat.end());
+  flat.erase(std::unique(flat.begin(), flat.end()), flat.end());
+  for (std::size_t i = 0; i < flat.size(); ++i) {
+    if (flat[i] == Formula(false) || (i > 0 && flat[i] == ~flat[i - 1])) return Formula(false);
+  }
+  if (flat.empty()) return Formula(true);
+  if (flat.size() == 1) return flat.front();
+
+  const std::size_t hash = hash_parts(flat);
+  const auto [first, last] = nodes_by_hash_.equal_range(hash);
+  for (auto it = first; it != last; ++it) {
+    const std::size_t k = it->second - atoms_;
+    if (std::equal(flat.begin(), flat.end(), parts_.begin() + begin_[k], parts_.begin() + begin_[k + 1])) {
+      return Formula::from_code(2 * it->second);
+    }
+  }
+  const auto node = static_cast<std::uint32_t>(size());
+  parts_.insert(parts_.end(), flat.begin(), flat.end());
+  begin_.push_back(static_cast<std::uint32_t>(parts_.size()));
+  nodes_by_hash_.emplace(hash, node);
+  return Formula::from_code(2 * node);
+}
+
+Formula FormulaPool::disjunction(std::vector<Formula> parts) {
+  for (Formula& part : parts) part = ~part;
+  return ~conjunction(std::move(parts));
+}
+
+template <class Skip, class Visit>
+void FormulaPool::post_order(Formula f, Skip&& skip, Visit&& visit) const {
+  std::vector<std::pair<std::uint32_t, bool>> stack{{f.node(), false}};  // (node, parts done)
+  while (!stack.empty()) {
+    const auto [node, parts_done] = stack.back();
+    stack.pop_back();
+    if (skip(node)) continue;
+    if (parts_done || node < atoms_) {
+      visit(node);
+      continue;
+    }
+    stack.emplace_back(node, true);
+    for_each_part(Formula::from_code(2 * node), [&](Formula part) { stack.emplace_back(part.node(), false); });
+  }
+}
+
+Formula FormulaPool::substitute(Formula f, const std::function<Formula(int)>& replacement, Memo& memo) {
+  const auto image = [&](Formula part) {
+    const Formula of_node = memo.at(part.node());
+    return part.negated() ? ~of_node : of_node;
+  };
+  post_order(
+      f, [&](std::uint32_t node) { return memo.count(node) > 0; },
+      [&](std::uint32_t node) {
+        Formula result(true);
+        if (node >= atoms_) {
+          std::vector<Formula> parts;
+          for_each_part(Formula::from_code(2 * node), [&](Formula part) { parts.push_back(image(part)); });
+          result = conjunction(std::move(parts));
+        } else if (node > 0) {
+          result = replacement(static_cast<int>(node) - 1);
+        }
+        memo.emplace(node, result);
+      });
+  return image(f);
+}
+
+Formula FormulaPool::simplify(Formula f, const LiteralSet& known) {
+  Memo memo;
+  return substitute(
+      f,
+      [&](int fact) {
+        const Literal positive(fact, true);
+        if (known.contains(positive)) return Formula(true);
+        if (known.contains(~positive)) return Formula(false);
+        return Formula(positive);
+      },
+      memo);
+}
+
+std::optional<bool> FormulaPool::evaluate(Formula f, const std::function<std::optional<bool>(int)>& value) const {
+  std::unordered_map<std::uint32_t, std::optional<bool>> values;
+  const auto value_of = [&](Formula part) -> std::optional<bool> {
+    std::optional<bool> v = true;
+    if (part.node() >= atoms_) {
+      v = values.at(part.node());
+    } else if (part.node() > 0) {
+      v = value(static_cast<int>(part.node()) - 1);
+    }
+    return v && part.negated() ? !*v : v;
+  };
+  post_order(
+      f, [&](std::uint32_t node) { return node < atoms_ || values.count(node) > 0; },
+      [&](std::uint32_t node) {
+        std::optional<bool> all = true;
+        for_each_part(Formula::from_code(2 * node), [&](Formula part) {
+          if (all == false) return;
+          const std::optional<bool> v = value_of(part);
+          if (v != true) all = v;
+        });
+        values.emplace(node, all);
+      });
+  return value_of(f);
+}
+
+std::optional<std::vector<Literal>> FormulaPool::as_literals(Formula f) const {
+  switch (kind(f)) {
+    case Kind::Constant:
+      if (f == Formula(true)) return std::vector<Literal>{};
+      return std::nullopt;
+    case Kind::Literal:
+      return std::vector<Literal>{literal(f)};
+    case Kind::Disjunction:
+      return std::nullopt;
+    case Kind::Conjunction:
+      break;
+  }
+  std::vector<Literal> literals;
+  bool only_literals = true;
+  for_each_part(f, [&](Formula part) {
+    if (kind(part) == Kind::Literal) {
+      literals.push_back(literal(part));
+    } else {
+      only_literals = false;
+    }
+  });
+  if (!only_literals) return std::nullopt;
+  return literals;
+}
+
+std::vector<int> FormulaPool::facts_of(Formula f) const {
+  std::vector<int> facts;
+  std::unordered_map<std::uint32_t, bool> seen;
+  post_order(
+      f, [&](std::uint32_t node) { return seen.count(node) > 0; },
+      [&](std::uint32_t node) {
+        seen.emplace(node, true);
+        if (node > 0 && node < atoms_) facts.push_back(static_cast<int>(node) - 1);
+      });
+  std::sort(facts.begin(), facts.end());
+  return facts;
+}
+
+Formula FormulaPool::from_postfix(const std::vector<int>& tokens) {
+  std::vector<Formula> stack;
+  for (int token : tokens) {
+    if (token >= 0) {
+      if (token / 2 >= facts()) throw std::invalid_argument("a formula names a fact that does not exist");
+      stack.emplace_back(Literal::from_code(token));
+      continue;
+    }
+    const std::size_t operands = token == kNot ? 1 : static_cast<std::size_t>((-2 - token) / 2);
+    if (stack.size() < operands) throw std::invalid_argument("an operator of a formula lacks an operand");
+    const auto first = stack.end() - static_cast<std::ptrdiff_t>(operands);
+    const std::vector<Formula> parts(first, stack.end());
+    stack.erase(first, stack.end());
+    if (token == kNot) {
+      stack.push_back(~parts.front());
+    } else {
+      stack.push_back(token % 2 == 0 ? conjunction(parts) : disjunction(parts));
+    }
+  }
+  if (stack.size() != 1) throw std::invalid_argument("the tokens are not one formula");
+  return stack.front();
+}
+
+std::vector<int> FormulaPool::to_postfix(Formula f) const {
+  std::vector<int> reversed;  // operator before operands, last operand first
+  std::vector<Formula> stack{f};
+  while (!stack.empty()) {
+    const Formula g = stack.back();
+    stack.pop_back();
+    if (kind(g) == Kind::Literal) {
+      reversed.push_back(literal(g).code());
+      continue;
+    }
+    const std::vector<Formula> operands = parts(g);
+    const int count = static_cast<int>(operands.size());
+    reversed.push_back(g.negated() ? disjunction_token(count) : conjunction_token(count));
+    stack.insert(stack.end(), operands.begin(), operands.end());
+  }
+  std::reverse(reversed.begin(), reversed.end());
+  return reversed;
+}
+
+void FormulaPool::truncate(std::size_t size) {
+  while (this->size() > size) {
+    const auto node = static_cast<std::uint32_t>(this->size() - 1);
+    const std::size_t hash = hash_parts(parts(Formula::from_code(2 * node)));
+    const auto [first, last] = nodes_by_hash_.equal_range(hash);
+    nodes_by_hash_.erase(std::find_if(first, last, [&](const auto& entry) { return entry.second == node; }));
+    begin_.pop_back();
+    parts_.resize(begin_.back(), Formula(true));
+  }
+}
+
+}  // namespace cpor
