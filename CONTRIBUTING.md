@@ -1,11 +1,58 @@
-# Development Guide
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# Contributing
 
-The engine (`up_cpor/`, `cpp/`) is a native Python/C++ implementation and needs no C#/.NET/Mono to build or run. To work on the code:
+## Rules
 
-## Environment Setup
-- **Python**: Use the provided Conda environment `environment.yml`, or a virtual environment with `pip install -e ".[dev]"`.
-- **C++**: CMake 3.15+ and a C++20 compiler, plus Z3 development headers (`libz3-dev` on Debian/Ubuntu, `z3` via Homebrew on macOS) to build `cpp/`.
-- **Testing**: Tests use the `pytest` package (`tests/`, collected by default). The meta-planner tests need the `up-tamer` and `up-pyperplan` Python packages (`up-tamer` requires Python 3.12 or earlier). The C++ test programs are run with `ctest` in `cpp/build`.
+**Code**
 
-## Development Workflow
-- **Recompilation is mandatory**: run `./build.sh` after *any* change to the code for the changes to take effect.
+* Keep it clean and straightforward, and as short as clarity and function allow. Every line has to be read and maintained.
+* Solve the general problem, not the instance that came up.
+* If a workaround needs a paragraph to justify it, fix the code instead.
+* Where the code departs from the papers, a comment that starts with `Deviation:` says what differs, why, and with what
+  effect. `git grep Deviation:` lists them all. Code that implements a step of a paper names it, for example "CPOR Alg. 3".
+
+**Documentation**
+
+* Document functions and classes, briefly.
+* Everything is documented in one place, next to its code. Do not repeat it elsewhere, not even in other words; when you
+  find copies, merge them.
+* Point to another file only if the reader needs it to use or change this code.
+* Say what this repository does, not how other packages behave. The exception is a link that explains a workaround for a
+  bug of theirs.
+
+**Tests**
+
+* Cover everything with small tests, each for one part of the code, the lowest level first. `tests/core` and
+  `tests/python` mirror the code. A line that no test reaches gets a test or is deleted.
+* Only `tests/end_to_end` tests everything together. It is there to find what the other tests missed.
+* Do not lose coverage. Of two tests that cover the same, keep the faster one.
+
+## Setting up
+
+You need a C++17 compiler and [uv](https://docs.astral.sh/uv/), which installs everything else in the versions of
+`uv.lock`:
+
+```bash
+uv sync
+source .venv/bin/activate
+```
+
+## Building and testing
+
+```bash
+cmake --workflow --preset test  # configure, build, all tests
+cmake --build --preset test     # build only
+ctest --preset test             # all tests, without building
+pytest                          # the Python tests
+build/test/core_tests           # the C++ tests; -tc="*pattern*" selects some
+pre-commit run --all-files      # the linters
+```
+
+The build puts the extension module and the FF helper into `src/up_cpor`, where the Python tests find them.
+
+## Debugging
+
+* Two more presets are built and tested like `test`, but without the end-to-end tests. `debug` has the address and
+  undefined-behaviour sanitizers. `coverage` counts what the tests execute; `gcovr` and `coverage report` print it.
+* The engine parameter `trace_path` names a file for the planner's decisions, one JSON object per line. `verbosity`, from
+  0 to 3, sends them to `logging`.
