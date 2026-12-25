@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The ways in which the driver runs a planner. `arguments` are those of `python -m harness.run`, started with the
+# interpreter `python` (by default the one of the driver) in the folder of the run. `suites` or `problems`, and `seeds`,
+# say what the configuration runs on unless the driver is told otherwise. Environment variables are expanded.
+
+[cpor]
+suites = ["problems", "conformant", "extra", "probes", "reliability", "regressions"]
+seeds = 5
+
+[cpor-repeat]
+suites = ["problems"]
+seeds = 1
+
+[cpor-unchecked]
+arguments = ["--no-support-check"]
+suites = ["probes"]
+seeds = 1
+
+[cpor-timeout-5]
+arguments = ["--timeout", "5"]
+problems = ["doors13", "wumpus10"]
+seeds = 1
+
+[cpor-timeout-20]
+arguments = ["--timeout", "20"]
+problems = ["doors13", "wumpus10"]
+seeds = 1
+
+[cpor-memory]
+arguments = ["--address-space-gb", "3"]
+problems = ["doors11", "wumpus10"]
+seeds = 1
+
+[cpor-stream]
+arguments = ["--output-stream", "output_stream.txt"]
+problems = ["blocks2"]
+seeds = 1
+
+# BASELINE_DIR is a checkout of the tag `baseline/trunk` with `libcpor_core.so` built by its `build.sh` on this machine.
+[baseline]
+arguments = ["--adapter", "baseline", "--package-dir", "$BASELINE_DIR"]
+suites = ["problems", "conformant", "extra", "probes", "reliability", "regressions"]
+seeds = 5
+
+# CSHARP_PYTHON is the interpreter of an environment in which the original C# planner (commit 6463f08) is installed.
+[csharp]
+python = "$CSHARP_PYTHON"
+arguments = ["--adapter", "csharp"]
+suites = ["problems", "conformant", "probes"]
+seeds = 5

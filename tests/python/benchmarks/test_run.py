@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Complete runs by the driver: real processes, unified-planning and the validator, with a planner made up here."""
+
+import json
+import sys
+from typing import Any
+
+import pytest
+
+from harness import driver
+
+PLANNER = '''
+import os
+from unified_planning.engines import Engine, MetaEngine, PlanGenerationResult, PlanGenerationResultStatus as Status
+from unified_planning.engines.mixins import OneshotPlannerMixin
+from unified_planning.model import ProblemKind
+from unified_planning.plans import ActionInstance, ContingentPlan, ContingentPlanNode
+
+
+class CPORImpl(Engine, OneshotPlannerMixin):
+    """Returns the action named by the parameter `plan` as the plan, or does what `fail` says."""
+
+    def __init__(self, plan="reach", fail=None, random_seed=None):
+        Engine.__init__(self)
+        OneshotPlannerMixin.__init__(self)
+        self.plan, self.fail, self.random_seed = plan, fail, random_seed
+
+    name = "CPORPlanning"
+
+    @staticmethod
+    def supported_kind():
+        return ProblemKind(["ACTION_BASED"])
+
+    @staticmethod
+    def supports(problem_kind):
+        return problem_kind <= CPORImpl.supported_kind()
+
+    def _solve(self, problem, heuristic=None, timeout=None, output_stream=None):
+        if self.fail == "signal":
+            os.abort()
+        if self.fail == "memory":
+            bytearray(2**40)
+        if output_stream:
+            output_stream.write("solving")
+        metrics = {"seed": str(self.random_seed), "timeout": str(timeout), "checked": str(not self.skip_checks)}
+        root = ContingentPlanNode(ActionInstance(problem.action(self.plan)))
+        return PlanGenerationResult(Status.SOLVED_SATISFICING, ContingentPlan(root), self.name, metrics)
+
+
+class CPORMetaEngineImpl(MetaEngine, OneshotPlannerMixin):
+    """Like the earlier planners, it checks the kind itself and calls an unsupported problem unsolvable."""
+
+    def __init__(self, *args, random_seed=None, **kwargs):
+        MetaEngine.__init__(self, *args, **kwargs)
+        OneshotPlannerMixin.__init__(self)
+
+    name = "MetaCPORPlanning"
+
+    @staticmethod
+    def is_compatible_engine(engine):
+        return engine.is_oneshot_planner()
+
+    @staticmethod
+    def _supported_kind(engine):
+        return ProblemKind(["ACTION_BASED"])
+
+    @staticmethod
+    def _supports(problem_kind, engine):
+        return False
+
+    def _solve(self, problem, heuristic=None, timeout=None, output_stream=None):
+        if not self._supports(problem.kind, self.engine):
+            return PlanGenerationResult(Status.UNSOLVABLE_PROVEN, None, self.name)
+        return CPORImpl()._solve(problem)
+'''
+
+DOMAIN = """(define (domain line) (:requirements :strips :contingent) (:predicates (far) (lit))
+ (:action reach :parameters () :precondition () :effect (far))
+ (:action stay :parameters () :precondition () :effect (lit)))"""
+PROBLEM = "(define (problem line) (:domain line) (:init (unknown (lit))) (:goal (far)))"
+MANIFEST = """
+[domains.line]
+dead_ends = false
+[[problem]]
+name = "line"
+suite = "problems"
+family = "line"
+domain = "domain.pddl"
+problem = "problem.pddl"
+solvable = true
+expected = ["SOLVED_SATISFICING"]
+"""
+
+
+@pytest.fixture(scope="module")
+def results(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]]:
+    """The result of each configuration, with the verdict on its plan."""
+    folder = tmp_path_factory.mktemp("run")
+    (folder / "planner" / "up_cpor").mkdir(parents=True)
+    (folder / "planner" / "up_cpor" / "__init__.py").touch()
+    (folder / "planner" / "up_cpor" / "engine.py").write_text(PLANNER)
+    for name, content in {"domain.pddl": DOMAIN, "problem.pddl": PROBLEM, "manifest.toml": MANIFEST}.items():
+        (folder / name).write_text(content)
+    arguments = {
+        "plain": ["--timeout", "2.5", "--output-stream", "stream.txt"],
+        "invalid": ["--param", "plan=stay", "--no-support-check"],
+        "signal": ["--param", "fail=signal"],
+        "memory": ["--param", "fail=memory", "--address-space-gb", "4"],
+        "baseline": ["--adapter", "baseline", "--no-support-check"],
+        "csharp": ["--adapter", "csharp"],
+    }
+    tables = [
+        f"[{name}]\nproblems = ['line']\narguments = {[*options, '--package-dir', '$PLANNER_DIR']}"
+        for name, options in arguments.items()
+    ]
+    (folder / "configurations.toml").write_text("\n".join(tables))
+    command = [str(folder / "results"), *arguments, "--benchmarks", str(folder)]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PLANNER_DIR", str(folder / "planner"))
+        patch.setattr(sys, "argv", ["driver", *command, "--configuration-file", str(folder / "configurations.toml")])
+        driver.main()
+    found = {}
+    for name in arguments:
+        run = folder / "results" / name / "line" / "seed0"
+        verdict = run / "verdict.json"
+        found[name] = json.loads((run / "run.json").read_text())
+        found[name]["verdict"] = json.loads(verdict.read_text())["result"] if verdict.exists() else None
+    return found
+
+
+def test_solved_run(results: dict[str, dict[str, Any]]) -> None:
+    run = results["plain"]
+    assert (run["status"], run["set_by"], run["error"], run["verdict"]) == (
+        "SOLVED_SATISFICING",
+        "planner",
+        None,
+        "valid",
+    )
+    assert run["plan"] == [{"action": "reach", "parameters": [], "edges": []}]
+    assert run["metrics"] == {"seed": "0", "timeout": "2.5", "checked": "True"}
+    assert run["declared_supported"] is False
+    assert run["output_stream_chars"] == len("solving")
+    assert {"import_planner", "parse", "engine_setup", "solve", "total"} <= run["phases"].keys()
+    assert run["peak_rss_mb"] > 10
+
+
+def test_invalid_plan_without_the_support_check(results: dict[str, dict[str, Any]]) -> None:
+    assert (results["invalid"]["verdict"], results["invalid"]["metrics"]["checked"]) == ("invalid", "False")
+
+
+def test_failures(results: dict[str, dict[str, Any]]) -> None:
+    assert (results["signal"]["status"], results["signal"]["returncode"]) == ("CRASH", -6)
+    assert (results["memory"]["status"], results["memory"]["error"]) == ("EXCEPTION", "MemoryError: ")
+    assert "in _solve" in results["memory"]["traceback"]
+
+
+def test_earlier_planners(results: dict[str, dict[str, Any]]) -> None:
+    assert (results["baseline"]["status"], results["baseline"]["verdict"]) == ("SOLVED_SATISFICING", "valid")
+    assert (results["csharp"]["status"], results["csharp"]["set_by"]) == ("UNSUPPORTED_PROBLEM", "planner")
