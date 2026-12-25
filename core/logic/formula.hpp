@@ -100,6 +100,9 @@ class FormulaPool {
   /// every formula that was built since. It also repairs a pool in which building a formula ran out of memory.
   std::size_t size() const { return atoms_ + begin_.size() - 1; }
   void truncate(std::size_t size);
+  /// Forgets the nodes after the first `size` that do not occur in the formulas of `used`, and with them every other
+  /// formula that was built since. The remaining nodes move together, and the formulas of `used` are changed to match.
+  void keep_only(std::size_t size, const std::vector<std::vector<Formula>*>& used);
 
  private:
   /// Whether `f` is the result of as_one_part(). Its node has a single part, the conjunction it stands for.

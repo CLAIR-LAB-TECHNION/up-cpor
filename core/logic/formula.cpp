@@ -248,4 +248,35 @@ void FormulaPool::truncate(std::size_t size) {
   parts_.resize(begin_.back(), Formula(true));
 }
 
+void FormulaPool::keep_only(std::size_t size, const std::vector<std::vector<Formula>*>& used) {
+  const auto for_each_operand = [&](std::size_t node, auto&& visit) {
+    for (std::uint32_t i = begin_[node - atoms_]; i < begin_[node - atoms_ + 1]; ++i) visit(parts_[i]);
+  };
+  std::vector<bool> stays(this->size());
+  std::fill(stays.begin(), stays.begin() + static_cast<std::ptrdiff_t>(size), true);
+  for (const std::vector<Formula>* formulas : used) {
+    for (Formula f : *formulas) stays[f.node()] = true;
+  }
+  for (std::size_t node = this->size(); node-- > size;) {  // the parts of a node are numbered before it
+    if (stays[node]) for_each_operand(node, [&](Formula part) { stays[part.node()] = true; });
+  }
+
+  FormulaPool kept(facts());
+  std::vector<std::uint32_t> new_node(this->size());
+  const auto moved = [&](Formula f) { return Formula::from_code(2 * new_node[f.node()] + (f.negated() ? 1 : 0)); };
+  for (std::uint32_t node = 0; node < this->size(); ++node) {
+    if (node < atoms_) {
+      new_node[node] = node;
+    } else if (stays[node]) {
+      std::vector<Formula> parts;
+      for_each_operand(node, [&](Formula part) { parts.push_back(moved(part)); });
+      new_node[node] = kept.node_of(parts).node();
+    }
+  }
+  *this = std::move(kept);
+  for (std::vector<Formula>* formulas : used) {
+    for (Formula& f : *formulas) f = moved(f);
+  }
+}
+
 }  // namespace cpor

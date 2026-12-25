@@ -166,6 +166,26 @@ TEST_CASE("truncating forgets the newer formulas only") {
   CHECK(pool.parts(dropped) == std::vector<Formula>{q, r});
 }
 
+TEST_CASE("dropping the formulas that are not used") {
+  FormulaPool pool(3);
+  const Formula fixed = pool.conjunction({p, q});
+  const std::size_t size = pool.size();
+  const Formula unused = pool.conjunction({p, r});
+  const Formula inner = pool.conjunction({~p, r});
+  const Formula f = pool.disjunction({fixed, inner});
+  pool.disjunction({unused, inner});
+  std::vector<Formula> some{f, ~inner, Formula(q)}, others{Formula(true), ~f};
+  pool.keep_only(size, {&some, &others});
+  CHECK(pool.size() == size + 2);
+  CHECK(some ==
+        std::vector<Formula>{pool.disjunction({fixed, pool.conjunction({~p, r})}), pool.disjunction({p, ~r}), q});
+  CHECK(others == std::vector<Formula>{Formula(true), ~some[0]});
+  CHECK(pool.size() == size + 2);  // nothing had to be built again
+  pool.keep_only(size, {});
+  CHECK(pool.size() == size);
+  CHECK(pool.conjunction({p, q}) == fixed);
+}
+
 TEST_CASE("a formula with many parts can be one part of others") {
   constexpr int kFacts = 40;
   FormulaPool pool(kFacts);
