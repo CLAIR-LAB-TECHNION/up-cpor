@@ -149,7 +149,6 @@ BfsNode *new_BfsNode( void )
 
   result->father = NULL;
   result->next = NULL;
-  result->prev = NULL;
 
   return result;
 

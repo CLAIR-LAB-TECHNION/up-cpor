@@ -130,9 +130,18 @@ StoredState **lplan_states;
 
 
 
-/* search space
+/* the open nodes of the search space by h value, up to lbfs_num_queues; none
+ * has a value below lbfs_min_h
  */
-BfsNode *lbfs_space_head, *lbfs_space_had;
+BfsQueue *lbfs_open;
+int lbfs_num_queues;
+int lbfs_min_h;
+
+
+
+/* the nodes that are not open any more
+ */
+BfsNode *lbfs_space_had;
 
 
 
@@ -677,19 +686,11 @@ Bool do_best_first_search( void )
   make_state( &S, gnum_ft_conn );
   make_state( &S_, gnum_ft_conn );
 
-  lbfs_space_head = new_BfsNode();
-  lbfs_space_had = NULL;
-
   add_to_bfs_space( &ginitial_state, -1, NULL );
 
   while ( TRUE ) {
-    if ( (first = lbfs_space_head->next) == NULL ) {
+    if ( (first = take_first_bfs_node()) == NULL ) {
       return FALSE;
-    }
-
-    lbfs_space_head->next = first->next;
-    if ( first->next ) {
-      first->next->prev = lbfs_space_head;
     }
 
     if ( first->h == 0 ) {
@@ -702,9 +703,6 @@ Bool do_best_first_search( void )
       result_to_dest( &S_, &S, gA[i] );
       add_to_bfs_space( &S_, gA[i], first );
     }
-
-    first->next = lbfs_space_had;
-    lbfs_space_had = first;
   }
 
   extract_plan( first );
@@ -718,7 +716,8 @@ void add_to_bfs_space( State *S, int op, BfsNode *father )
 
 {
 
-  BfsNode *new, *i;
+  BfsNode *new;
+  BfsQueue *q;
   StoredState *stored;
   int h;
 
@@ -734,22 +733,57 @@ void add_to_bfs_space( State *S, int op, BfsNode *father )
     return;
   }
 
-  for ( i = lbfs_space_head; i->next; i = i->next ) {
-    if ( i->next->h > h ) break;
-  }
-
   new = new_BfsNode();
   new->S = stored;
   new->op = op;
   new->h = h;
   new->father = father;
-  
-  new->next = i->next;
-  new->prev = i;
-  i->next = new;
-  if ( new->next ) {
-    new->next->prev = new;
+
+  if ( h >= lbfs_num_queues ) {
+    lbfs_open = ( BfsQueue * ) 
+      checked_realloc( lbfs_open, 2 * ( size_t ) h + 1, sizeof( BfsQueue ) );
+    while ( lbfs_num_queues < 2 * h + 1 ) {
+      lbfs_open[lbfs_num_queues++].first = NULL;
+    }
   }
+  q = &(lbfs_open[h]);
+  if ( q->first ) {
+    q->last->next = new;
+  } else {
+    q->first = new;
+  }
+  q->last = new;
+  if ( h < lbfs_min_h ) {
+    lbfs_min_h = h;
+  }
+
+}
+
+
+
+/* closes and returns the node that was found first among those with the lowest
+ * h value; NULL if there is no open node
+ */
+BfsNode *take_first_bfs_node( void )
+
+{
+
+  BfsNode *first;
+
+  while ( lbfs_min_h < lbfs_num_queues && !lbfs_open[lbfs_min_h].first ) {
+    lbfs_min_h++;
+  }
+  if ( lbfs_min_h == lbfs_num_queues ) {
+    return NULL;
+  }
+
+  first = lbfs_open[lbfs_min_h].first;
+  lbfs_open[lbfs_min_h].first = first->next;
+
+  first->next = lbfs_space_had;
+  lbfs_space_had = first;
+
+  return first;
 
 }
 

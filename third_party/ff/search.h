@@ -100,6 +100,7 @@ Bool new_goal_gets_deleted( EhcNode *n );
 
 Bool do_best_first_search( void );
 void add_to_bfs_space( State *S, int op, BfsNode *father );
+BfsNode *take_first_bfs_node( void );
 void extract_plan( BfsNode *last );
 
 

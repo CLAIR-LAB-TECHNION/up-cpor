@@ -378,9 +378,19 @@ typedef struct _BfsNode {
   struct _BfsNode *father;
 
   struct _BfsNode *next;
-  struct _BfsNode *prev;
 
 } BfsNode;
+
+
+
+/* the open nodes with one h value, in the order in which they were found
+ */
+typedef struct _BfsQueue {
+
+  BfsNode *first;
+  BfsNode *last;
+
+} BfsQueue;
 
 
 
