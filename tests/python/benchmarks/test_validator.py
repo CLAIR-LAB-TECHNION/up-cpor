@@ -3,7 +3,7 @@ import itertools
 import json
 import random
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -71,7 +71,7 @@ def flat(*fluents: str, goal: FNode | None = None) -> tuple[ContingentProblem, l
     return problem, atoms
 
 
-Node = tuple[str, list[tuple[dict[str, bool], int]]]
+Node = tuple[str, list[tuple[Mapping[str, bool | str], int]]]
 
 
 def graph(*nodes: Node) -> PlanGraph:
@@ -115,6 +115,7 @@ def test_branching_plan_is_valid(sensing: str) -> None:
         (graph(("look r2", [(YES, 1), (NO, 2)]), *ENTER_BOTH), "not keyed by what the action observes"),
         (graph(("look r1", [(YES | {"open r2": False}, 1)]), *ENTER_BOTH), "not keyed by what the action observes"),
         (graph(("look r1", [(YES, 1), (NO, 2), (NO, 1)]), *ENTER_BOTH), "two children for the same outcome"),
+        (graph(("look r1", [(YES, 1), ({"open r1": "lit"}, 2)]), *ENTER_BOTH), "a value that is not a Boolean"),
         (graph(("leave", [({}, 1)]), ("leave", [({}, 0)])), "is on a cycle"),
     ],
 )
@@ -223,6 +224,16 @@ def test_constraint_members_can_be_conjunctions() -> None:
     assert worlds(problem, [p, q]) == {frozenset({"p", "q"}), frozenset({"q"}), frozenset()}
 
 
+def test_constraint_members_can_be_quantified() -> None:
+    problem, _ = flat()
+    problem.add_objects([R1, R2])
+    problem.add_fluent(OPEN, default_initial_value=False)
+    room = Variable("room", ROOM)
+    problem.add_oneof_initial_constraint([Forall(OPEN(room), room), Not(OPEN(R1))])
+    both = frozenset({"open(r1)", "open(r2)"})
+    assert worlds(problem, [OPEN(R1), OPEN(R2)]) == {both, frozenset({"open(r2)"}), frozenset()}
+
+
 def test_atom_that_occurs_only_negated_is_hidden() -> None:
     problem, (p, q) = flat("p", "q")
     problem.add_or_initial_constraint([Not(p), Not(q)])
@@ -320,6 +331,13 @@ def unsupported_problems() -> Iterator[tuple[ContingentProblem, str, str]]:
     sensing.add_observed_fluent(Or(p, q))
     problem.add_action(sensing)
     yield problem, "sense", "sense observes (p or q), which is not a literal"
+
+    problem, _ = flat()
+    level = problem.add_fluent("level", IntType(), default_initial_value=0)
+    sensing = SensingAction("sense")
+    sensing.add_observed_fluent(level())
+    problem.add_action(sensing)
+    yield problem, "sense", "sense observes level, which is not a literal"
 
     problem, (p,) = flat("p")
     sensing = SensingAction("sense")

@@ -2,7 +2,7 @@
 from unified_planning.model import Fluent
 from unified_planning.model.contingent import SensingAction
 from unified_planning.plans import ActionInstance, ContingentPlan, ContingentPlanNode
-from unified_planning.shortcuts import FALSE, TRUE, Not
+from unified_planning.shortcuts import FALSE, TRUE, Int, IntType, Not
 
 from harness.plan_graph import Edge, PlanGraph, PlanNode
 
@@ -24,10 +24,13 @@ def test_shared_nodes_stay_shared_and_json_keeps_everything() -> None:
     assert PlanGraph.from_json(graph.to_json()) == graph
 
 
-def test_child_that_is_not_keyed_by_a_fluent() -> None:
+def test_child_that_is_not_keyed_by_a_fluent_with_a_boolean() -> None:
     root = ContingentPlanNode(ActionInstance(SensingAction("a")))
-    root.add_child({Not(Fluent("seen")): TRUE()}, ContingentPlanNode(ActionInstance(SensingAction("b"))))
-    assert PlanGraph.from_plan(ContingentPlan(root)).nodes[0].edges == [Edge(((("(not seen)",), True),), 1)]
+    observation = {Not(Fluent("seen")): TRUE(), Fluent("level", IntType())(): Int(3)}
+    root.add_child(observation, ContingentPlanNode(ActionInstance(SensingAction("b"))))
+    graph = PlanGraph.from_plan(ContingentPlan(root))
+    assert graph.nodes[0].edges == [Edge(((("(not seen)",), True), (("level",), "3")), 1)]
+    assert PlanGraph.from_json(graph.to_json()) == graph
 
 
 def test_plan_without_actions() -> None:

@@ -16,9 +16,12 @@ Atom = tuple[str, ...]
 
 @dataclass(frozen=True, slots=True)
 class Edge:
-    """An edge to the node `target`, taken when every atom of `observation` has the given value."""
+    """An edge to the node `target`, taken when every atom of `observation` has the given value.
 
-    observation: tuple[tuple[Atom, bool], ...]
+    A value that is not a Boolean constant is kept as text.
+    """
+
+    observation: tuple[tuple[Atom, bool | str], ...]
     target: int
 
 
@@ -50,8 +53,8 @@ class PlanGraph:
                 if id(child) not in index:
                     index[id(child)] = len(order)
                     order.append(child)
-                literals = tuple((_atom(fluent), value.is_true()) for fluent, value in observation.items())
-                node.edges.append(Edge(literals, index[id(child)]))
+                values = tuple((_atom(fluent), _value(value)) for fluent, value in observation.items())
+                node.edges.append(Edge(values, index[id(child)]))
             nodes.append(node)
         return cls(nodes)
 
@@ -84,3 +87,7 @@ def _atom(expression: FNode) -> Atom:
     if not expression.is_fluent_exp():
         return (str(expression),)
     return (expression.fluent().name, *(str(argument) for argument in expression.args))
+
+
+def _value(expression: FNode) -> bool | str:
+    return expression.bool_constant_value() if expression.is_bool_constant() else str(expression)

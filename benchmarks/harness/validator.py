@@ -13,6 +13,7 @@ import argparse
 import itertools
 import json
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, TypeAlias
 
@@ -123,8 +124,8 @@ class _GroundSemantics:
             self.actions[action.name] = action
         self._objects: dict[Type, tuple[str, ...]] = {}
         constraints = itertools.chain(problem.or_constraints, problem.oneof_constraints)
-        hidden = [self.atom(fluent, {}) for constraint in constraints for fluent in _fluents(constraint)]
-        self.hidden = {atom: z3.Bool(repr(atom)) for atom in hidden}
+        members = itertools.chain.from_iterable(constraints)
+        self.hidden = {atom: z3.Bool(repr(atom)) for member in members for atom in self._atoms(member, {})}
         self.initial: State = dict(self.hidden)
         for fluent in problem.fluents:
             if not fluent.type.is_bool_type():
@@ -169,6 +170,16 @@ class _GroundSemantics:
         variables = list(variables)
         for objects in itertools.product(*(self.objects(v.type) for v in variables)):
             yield {**binding, **{("variable", v.name): o for v, o in zip(variables, objects, strict=True)}}
+
+    def _atoms(self, expression: FNode, binding: Binding) -> Iterator[Atom]:
+        """The atoms that occur in `expression`."""
+        if expression.is_fluent_exp():
+            yield self.atom(expression, binding)
+            return
+        quantified = expression.is_forall() or expression.is_exists()
+        for instance in self._instances(expression.variables(), binding) if quantified else [binding]:
+            for argument in expression.args:
+                yield from self._atoms(argument, instance)
 
     def value(self, atom: Atom, state: State) -> Formula:
         return state[atom] if atom in state else self.initial.get(atom, False)
@@ -228,18 +239,9 @@ class _GroundSemantics:
             raise _Inconclusive(f"the sensing action {action.name} has effects")
         fluents = [e.arg(0) if e.is_not() else e for e in action.observed_fluents]
         for fluent in fluents:
-            if not fluent.is_fluent_exp():
+            if not fluent.is_fluent_exp() or not fluent.fluent().type.is_bool_type():
                 raise _Inconclusive(f"{action.name} observes {fluent}, which is not a literal")
         return {self.atom(fluent, binding) for fluent in fluents}
-
-
-def _fluents(expressions: Iterable[FNode]) -> Iterator[FNode]:
-    """The fluent expressions that occur in `expressions`."""
-    for expression in expressions:
-        if expression.is_fluent_exp():
-            yield expression
-        else:
-            yield from _fluents(expression.args)
 
 
 class _Validation:
@@ -297,6 +299,8 @@ class _Validation:
         outcomes = [dict(edge.observation) for edge in node.edges]
         if any(outcome.keys() != observed for outcome in outcomes):
             raise _Malformed(f"{self._describe(index)}: a child is not keyed by what the action observes")
+        if any(not isinstance(value, bool) for outcome in outcomes for value in outcome.values()):
+            raise _Malformed(f"{self._describe(index)}: a child is keyed by a value that is not a Boolean constant")
         if any(a == b for a, b in itertools.combinations(outcomes, 2)):
             raise _Malformed(f"{self._describe(index)}: two children for the same outcome")
         return action, binding
@@ -345,28 +349,34 @@ class _Validation:
     def _require(self, expression: FNode, binding: Binding, worlds: Formula, state: State, context: str) -> None:
         """Check that `expression` holds in all of `worlds`."""
         exceptions = _and([worlds, _not(self._semantics.evaluate(expression, state, binding))])
-        if self._possible(exceptions):
-            raise _Invalid(f"{context} {expression} can be false", self._world(exceptions))
+        with self._restricted_to(exceptions) as possible:
+            if possible:
+                raise _Invalid(f"{context} {expression} can be false", self._world())
 
     def _possible(self, worlds: Formula) -> bool:
         """Whether an initial world satisfies `worlds`."""
-        if worlds is False:
-            return False
-        self._solver.push()
-        self._solver.add(_term(worlds))
-        answer = self._solver.check()
-        reason = self._solver.reason_unknown()
-        self._solver.pop()
-        if answer == z3.unknown:
-            raise _Inconclusive(f"the solver gave up: {reason}")
-        return bool(answer == z3.sat)
+        with self._restricted_to(worlds) as possible:
+            return possible
 
-    def _world(self, worlds: Formula) -> tuple[str, ...]:
-        """The hidden atoms that are true in one of `worlds`."""
-        solver = z3.Solver()
-        solver.add(*self._semantics.initial_constraints(), _term(worlds))
-        solver.check()
-        model = solver.model()
+    @contextmanager
+    def _restricted_to(self, worlds: Formula) -> Iterator[bool]:
+        """Let the solver consider only `worlds` during the context. The value tells whether there is one."""
+        if worlds is False:
+            yield False
+            return
+        self._solver.push()
+        try:
+            self._solver.add(_term(worlds))
+            answer = self._solver.check()
+            if answer == z3.unknown:
+                raise _Inconclusive(f"the solver gave up: {self._solver.reason_unknown()}")
+            yield answer == z3.sat
+        finally:
+            self._solver.pop()
+
+    def _world(self) -> tuple[str, ...]:
+        """The hidden atoms that are true in the initial world that the solver has just found."""
+        model = self._solver.model()
         return tuple(
             " ".join(atom)
             for atom, variable in self._semantics.hidden.items()
