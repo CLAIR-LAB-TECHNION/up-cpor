@@ -65,6 +65,7 @@
 
 
 
+#include <stdint.h>
 #include <stdlib.h>
 
 
@@ -82,48 +83,6 @@
 
 
 
-
-
-
-
-
-
-
-/***************************
- * SOME ARBITRARY SETTINGS *
- ***************************/
-
-
-
-
-
-
-
-/* size of hash table for repeated states checking
- * during EHC breadth first search
- */
-#define EHC_HASH_SIZE 8192
-#define EHC_HASH_BITS 8191
-
-
-/* size of hash table for repeated states checking
- * in plan construction
- */
-#define PLAN_HASH_SIZE 1024
-#define PLAN_HASH_BITS 1023
-
-
-/* size of hash table for repeated states checking
- * during BFS search
- */
-#define BFS_HASH_SIZE 65536
-#define BFS_HASH_BITS 65535
-
-
-/* cut random values of facts off modulo this value,
- * to make state sums fit into a single integer
- */
-#define BIG_INT 1500000
 
 
 
@@ -320,7 +279,6 @@ typedef struct _FtConn {
 
   /* search
    */
-  int rand;/* for hashing */
   Bool is_global_goal;/* fast goal add finding */
 
 } FtConn;
@@ -353,15 +311,46 @@ typedef struct _State {
   int *F;
   int num_F;
 
-  int max_F;
+} State;
 
-} State, *State_pointer;
+
+
+/* a state in a hash table
+ */
+typedef struct _StoredState {
+
+  struct _StoredState *next;
+
+  uint64_t hash;
+
+  /* only for the states of the plan: step is number of op that is EXECUTED in
+   * the state; -1 means that this state is not contained in plan
+   */
+  int step;
+
+  /* the facts of the state, one bit for each
+   */
+  uint64_t bits[];
+
+} StoredState;
+
+
+
+/* all entries are 0 in an empty table
+ */
+typedef struct _StateTable {
+
+  StoredState **buckets;
+  size_t num_buckets;
+  size_t num_states;
+
+} StateTable;
 
 
 
 typedef struct _EhcNode {
   
-  State S;
+  StoredState *S;
 
   int op;
 
@@ -379,37 +368,9 @@ typedef struct _EhcNode {
 
 
 
-typedef struct _EhcHashEntry {
-
-  int sum;
-
-  EhcNode *ehc_node;
-
-  struct _EhcHashEntry *next;
-
-} EhcHashEntry, *EhcHashEntry_pointer;
-
-
-
-typedef struct _PlanHashEntry {
-
-  int sum;
-  State S;
-
-  /* step is number of op that is EXECUTED in S;
-   * -1 means that this state is no longer contained in plan
-   */
-  int step;
-
-  struct _PlanHashEntry *next;
-
-} PlanHashEntry, *PlanHashEntry_pointer;
-
-
-
 typedef struct _BfsNode {
   
-  State S;
+  StoredState *S;
 
   int op;
   int h;
@@ -420,18 +381,6 @@ typedef struct _BfsNode {
   struct _BfsNode *prev;
 
 } BfsNode;
-
-
-
-typedef struct _BfsHashEntry {
-
-  int sum;
-
-  BfsNode *bfs_node;
-
-  struct _BfsHashEntry *next;
-
-} BfsHashEntry, *BfsHashEntry_pointer;
 
 
 

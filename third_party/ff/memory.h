@@ -70,10 +70,7 @@ void *checked_calloc( size_t n, size_t size );
 void *checked_realloc( void *p, size_t n, size_t size );
 void make_state( State *S, int n );
 EhcNode *new_EhcNode( void );
-EhcHashEntry *new_EhcHashEntry( void );
-PlanHashEntry *new_PlanHashEntry( void );
 BfsNode *new_BfsNode( void );
-BfsHashEntry *new_BfsHashEntry( void );
 
 
 

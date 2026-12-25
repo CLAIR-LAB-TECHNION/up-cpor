@@ -135,40 +135,6 @@ EhcNode *new_EhcNode( void )
 
   result->new_goal = -1;
 
-  result->S.max_F = 0;
-
-  return result;
-
-}
-
-
-
-EhcHashEntry *new_EhcHashEntry( void )
-
-{
-
-  EhcHashEntry *result = ( EhcHashEntry * ) checked_calloc( 1, sizeof( EhcHashEntry ) );
-
-  result->ehc_node = NULL;
-
-  result->next = NULL;
-
-  return result;
-
-}
-
-
-
-PlanHashEntry *new_PlanHashEntry( void )
-
-{
-
-  PlanHashEntry *result = ( PlanHashEntry * ) checked_calloc( 1, sizeof( PlanHashEntry ) );
-
-  result->next = NULL;
-
-  result->S.max_F = 0;
-
   return result;
 
 }
@@ -184,24 +150,6 @@ BfsNode *new_BfsNode( void )
   result->father = NULL;
   result->next = NULL;
   result->prev = NULL;
-
-  result->S.max_F = 0;
-
-  return result;
-
-}
-
-
-
-BfsHashEntry *new_BfsHashEntry( void )
-
-{
-
-  BfsHashEntry *result = ( BfsHashEntry * ) checked_calloc( 1, sizeof( BfsHashEntry ) );
-
-  result->bfs_node = NULL;
-
-  result->next = NULL;
 
   return result;
 

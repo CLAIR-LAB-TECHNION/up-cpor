@@ -82,18 +82,15 @@ int expand_first_node( int h );
 
 
 
-void hash_ehc_node( EhcNode *n );
-Bool ehc_state_hashed( State *S );
-Bool same_state( State *S1, State *S2 ) ;
-int state_sum( State *S );
-void reset_ehc_hash_entrys( void );
+Bool store_state( StateTable *t, State *S, StoredState **stored );
+void enlarge_table( StateTable *t );
+void clear_table( StateTable *t );
+void load_state( State *dest, StoredState *source );
 
 
 
 void extract_plan_fragment( void );
 void make_space_in_plan( int num_ops );
-PlanHashEntry *hash_plan_state( State *S, int step );
-PlanHashEntry *plan_state_hashed( State *S );
 
 
 
@@ -107,14 +104,11 @@ void extract_plan( BfsNode *last );
 
 
 
-void hash_bfs_node( BfsNode *n );
-Bool bfs_state_hashed( State *S );
 
 
 
 int result_to_dest( State *dest, State *source, int op );
 void source_to_dest( State *dest, State *source );
-void copy_source_to_dest( State *dest, State *source );
 
 
 

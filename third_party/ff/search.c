@@ -72,6 +72,8 @@
 
 
 
+#include <string.h>
+
 #include "ff.h"
 
 #include "memory.h"
@@ -110,27 +112,21 @@ EhcNode *lehc_space_head, *lehc_space_end, *lehc_current_start, *lehc_current_en
 
 
 
-/* memory (hash table) for states that are already members
- * of the breadth - first search space in EHC
+/* states that are already members of the breadth - first search space in EHC
  */
-EhcHashEntry_pointer lehc_hash_entry[EHC_HASH_SIZE];
-int lnum_ehc_hash_entry[EHC_HASH_SIZE];
-int lchanged_ehc_entrys[EHC_HASH_SIZE];
-int lnum_changed_ehc_entrys;
-Bool lchanged_ehc_entry[EHC_HASH_SIZE];
+StateTable lehc_states;
 
 
 
-/* memory (hash table) for states that are already 
- * encountered by current serial plan
+/* states that are already encountered by current serial plan
  */
-PlanHashEntry_pointer lplan_hash_entry[PLAN_HASH_SIZE];
+StateTable lencountered_states;
 
 
 
 /* the states that the current serial plan goes through, by step
  */
-PlanHashEntry_pointer *lplan_states;
+StoredState **lplan_states;
 
 
 
@@ -140,10 +136,10 @@ BfsNode *lbfs_space_head, *lbfs_space_had;
 
 
 
-/* memory (hash table) for states that are already members
- * of the best first search space
+/* states that are already members of the best first search space, or that
+ * cannot reach the goal
  */
-BfsHashEntry_pointer lbfs_hash_entry[BFS_HASH_SIZE];
+StateTable lbfs_states;
 
 
 
@@ -174,36 +170,20 @@ Bool do_enforced_hill_climbing( void )
 
 {
 
-  static Bool first_call = TRUE;
   static State S, S_;
-  int i, h, h_;
+  int h, h_;
 
-  if ( first_call ) {
-    /* on first call, initialize plan hash table, search space, search hash table
-     */
-    for ( i = 0; i < PLAN_HASH_SIZE; i++ ) {
-      lplan_hash_entry[i] = NULL;
-    }
-    make_space_in_plan( 0 );
-    lplan_states[0] = hash_plan_state( &ginitial_state, 0 );
-    
-    lehc_space_head = new_EhcNode();
-    lehc_space_end = lehc_space_head;
-    
-    for ( i = 0; i < EHC_HASH_SIZE; i++ ) {
-      lehc_hash_entry[i] = NULL;
-      lnum_ehc_hash_entry[i] = 0;
-      lchanged_ehc_entry[i] = FALSE;
-    }
-    lnum_changed_ehc_entrys = 0;
+  /* initialize plan and search space
+   */
+  make_space_in_plan( 0 );
+  store_state( &lencountered_states, &ginitial_state, &(lplan_states[0]) );
+  lplan_states[0]->step = 0;
 
-    make_state( &S, gnum_ft_conn ); 
-    S.max_F = gnum_ft_conn;
-    make_state( &S_, gnum_ft_conn );
-    S_.max_F = gnum_ft_conn;
+  lehc_space_head = new_EhcNode();
+  lehc_space_end = lehc_space_head;
 
-    first_call = FALSE;
-  }
+  make_state( &S, gnum_ft_conn ); 
+  make_state( &S_, gnum_ft_conn );
   
   /* start enforced Hill-climbing
    */
@@ -261,20 +241,14 @@ Bool search_for_better_state( State *S, int h, State *S_, int *h_ )
   static State S__;
 
   int i, h__, g;
-  EhcNode *tmp;
+  StoredState *stored;
 
   if ( first_call ) {
     make_state( &S__, gnum_ft_conn );
-    S__.max_F = gnum_ft_conn;
     first_call = FALSE;
   }
 
-  /* don't hash states, but search nodes.
-   * this way, don't need to keep states twice in memory
-   */
-  tmp = new_EhcNode();
-  copy_source_to_dest( &(tmp->S), S);
-  hash_ehc_node( tmp );
+  store_state( &lehc_states, S, &stored );
 
   lehc_current_end = lehc_space_head->next;
   for ( i = 0; i < gnum_H; i++ ) {
@@ -285,8 +259,7 @@ Bool search_for_better_state( State *S, int h, State *S_, int *h_ )
 
   while ( TRUE ) {  
     if ( lehc_current_start == lehc_current_end ) {
-      reset_ehc_hash_entrys();
-      free( tmp );
+      clear_table( &lehc_states );
       return FALSE;
     }
     h__ = expand_first_node( h );
@@ -295,13 +268,12 @@ Bool search_for_better_state( State *S, int h, State *S_, int *h_ )
     }
   }
 
-  reset_ehc_hash_entrys();
-  free( tmp );
+  load_state( S_, lehc_current_start->S );
+  *h_ = h__;
 
   extract_plan_fragment();
 
-  source_to_dest( S_, &(lehc_current_start->S) );
-  *h_ = h__;
+  clear_table( &lehc_states );
 
   return TRUE;
 
@@ -313,9 +285,11 @@ void add_to_ehc_space( State *S, int op, EhcNode *father, int new_goal )
 
 {
 
+  StoredState *stored;
+
   /* see if state is already a part of this search space
    */
-  if ( ehc_state_hashed( S ) ) {
+  if ( !store_state( &lehc_states, S, &stored ) ) {
     return;
   }
 
@@ -325,12 +299,10 @@ void add_to_ehc_space( State *S, int op, EhcNode *father, int new_goal )
     lehc_space_end = lehc_current_end;
   }
 
-  copy_source_to_dest( &(lehc_current_end->S), S );
+  lehc_current_end->S = stored;
   lehc_current_end->op = op;
   lehc_current_end->father = father;
   lehc_current_end->new_goal = new_goal;
-
-  hash_ehc_node( lehc_current_end );
 
   lehc_current_end = lehc_current_end->next;
 
@@ -343,17 +315,18 @@ int expand_first_node( int h )
 {
 
   static Bool fc = TRUE;
-  static State S_;
+  static State S, S_;
 
   int h_, i, g;
 
   if ( fc ) {
+    make_state( &S, gnum_ft_conn );
     make_state( &S_, gnum_ft_conn );
-    S_.max_F = gnum_ft_conn;
     fc = FALSE;
   }
 
-  h_ = get_1P_and_H( &(lehc_current_start->S) );
+  load_state( &S, lehc_current_start->S );
+  h_ = get_1P_and_H( &S );
     
   if ( h_ == INFINITY ) {
     lehc_current_start = lehc_current_start->next;
@@ -371,7 +344,7 @@ int expand_first_node( int h )
   }
 
   for ( i = 0; i < gnum_H; i++ ) {
-    g = result_to_dest( &S_, &(lehc_current_start->S), gH[i] );
+    g = result_to_dest( &S_, &S, gH[i] );
     add_to_ehc_space( &S_, gH[i], lehc_current_start, g );
   }
     
@@ -391,10 +364,9 @@ int expand_first_node( int h )
 
 
 
-/********************************************************
- * HASHING ALGORITHM FOR RECOGNIZING REPEATED STATES IN *
- * EHC BREADTH FIRST SEARCH                             *
- ********************************************************/
+/*****************************************************
+ * HASH TABLES FOR RECOGNIZING REPEATED STATES       *
+ *****************************************************/
 
 
 
@@ -407,152 +379,123 @@ int expand_first_node( int h )
 
 
 
-void hash_ehc_node( EhcNode *n )
-
-{
-
-  int i, sum, index;
-  EhcHashEntry *h, *prev = NULL;
-
-  sum = state_sum( &(n->S) );
-  index = sum & EHC_HASH_BITS;
-
-  h = lehc_hash_entry[index];
-  if ( !h ) {
-    h = new_EhcHashEntry();
-    h->sum = sum;
-    h->ehc_node = n;
-    lehc_hash_entry[index] = h;
-    lnum_ehc_hash_entry[index]++;
-    if ( !lchanged_ehc_entry[index] ) {
-      lchanged_ehc_entrys[lnum_changed_ehc_entrys++] = index;
-      lchanged_ehc_entry[index] = TRUE;
-    }
-    return;
-  }
-  i = 0;
-  while ( h ) {
-    if ( i == lnum_ehc_hash_entry[index] ) {
-      break;
-    }
-    i++;
-    prev = h;
-    h = h->next;
-  }
-
-  if ( h ) {
-    /* current list end is still in allocated list of hash entrys
-     */
-    h->sum = sum;
-    h->ehc_node = n;
-    lnum_ehc_hash_entry[index]++;
-    if ( !lchanged_ehc_entry[index] ) {
-      lchanged_ehc_entrys[lnum_changed_ehc_entrys++] = index;
-      lchanged_ehc_entry[index] = TRUE;
-    }
-    return;
-  }
-  /* allocated list ended; connect a new hash entry to it.
-   */
-  h = new_EhcHashEntry();
-  h->sum = sum;
-  h->ehc_node = n;
-  prev->next = h;
-  lnum_ehc_hash_entry[index]++;
-  if ( !lchanged_ehc_entry[index] ) {
-    lchanged_ehc_entrys[lnum_changed_ehc_entrys++] = index;
-    lchanged_ehc_entry[index] = TRUE;
-  }
-  return;
-      
-}
-
-
-
-Bool ehc_state_hashed( State *S )
+/* finds the entry of the state S, and says whether it had to be made; its step
+ * is -1 then
+ */
+Bool store_state( StateTable *t, State *S, StoredState **stored )
 
 {
 
-  int i, sum, index;
-  EhcHashEntry *h;
+  static uint64_t *bits = NULL;
 
-  sum = state_sum( S );
-  index = sum & EHC_HASH_BITS;
+  int i, num_words = gnum_ft_conn / 64 + 1;
+  uint64_t hash = 0;
+  StoredState *s;
 
-  h = lehc_hash_entry[index];
-  for ( i = 0; i < lnum_ehc_hash_entry[index]; i++ ) {
-    if ( h->sum != sum ) {
-      h = h->next;
-      continue;
-    }
-    if ( same_state( &(h->ehc_node->S), S ) ) {
-      return TRUE;
-    }
-    h = h->next;
+  if ( !bits ) {
+    bits = ( uint64_t * ) checked_calloc( num_words, sizeof( uint64_t ) );
   }
 
-  return FALSE;
-
-}
-
-
-
-Bool same_state( State *S1, State *S2 ) 
-
-{
-
-  int i, j;
-
-  if ( S2->num_F != S1->num_F ) {
-    return FALSE;
+  memset( bits, 0, num_words * sizeof( uint64_t ) );
+  for ( i = 0; i < S->num_F; i++ ) {
+    bits[S->F[i] / 64] |= ( uint64_t ) 1 << ( S->F[i] % 64 );
+  }
+  for ( i = 0; i < num_words; i++ ) {
+    hash = ( hash ^ bits[i] ) * 0x9E3779B97F4A7C15u;
+    hash ^= hash >> 32;
   }
 
-  for ( i = 0; i < S2->num_F; i++ ) {
-    for ( j = 0; j < S1->num_F; j++ ) {
-      if ( S1->F[j] == S2->F[i] ) {
-	break;
-      }
-    }
-    if ( j == S1->num_F ) {
+  if ( t->num_states == t->num_buckets ) {
+    enlarge_table( t );
+  }
+  for ( s = t->buckets[hash % t->num_buckets]; s; s = s->next ) {
+    if ( s->hash == hash &&
+	 memcmp( s->bits, bits, num_words * sizeof( uint64_t ) ) == 0 ) {
+      *stored = s;
       return FALSE;
     }
   }
 
+  s = ( StoredState * ) 
+    checked_calloc( 1, sizeof( StoredState ) + num_words * sizeof( uint64_t ) );
+  s->hash = hash;
+  s->step = -1;
+  memcpy( s->bits, bits, num_words * sizeof( uint64_t ) );
+  s->next = t->buckets[hash % t->num_buckets];
+  t->buckets[hash % t->num_buckets] = s;
+  t->num_states++;
+
+  *stored = s;
   return TRUE;
 
 }
 
 
 
-int state_sum( State *S )
+void enlarge_table( StateTable *t )
 
 {
 
-  int i, sum = 0;
+  size_t i, num_buckets = t->num_buckets ? 2 * t->num_buckets : 256;
+  StoredState **buckets, *s, *next;
 
-  for ( i = 0; i < S->num_F; i++ ) {
-    sum += gft_conn[S->F[i]].rand;
+  buckets = ( StoredState ** ) 
+    checked_calloc( num_buckets, sizeof( StoredState * ) );
+  for ( i = 0; i < t->num_buckets; i++ ) {
+    for ( s = t->buckets[i]; s; s = next ) {
+      next = s->next;
+      s->next = buckets[s->hash % num_buckets];
+      buckets[s->hash % num_buckets] = s;
+    }
   }
 
-  return sum;
+  free( t->buckets );
+  t->buckets = buckets;
+  t->num_buckets = num_buckets;
 
 }
 
 
 
-void reset_ehc_hash_entrys( void )
+void clear_table( StateTable *t )
+
+{
+
+  size_t i;
+  StoredState *s, *next;
+
+  for ( i = 0; i < t->num_buckets; i++ ) {
+    for ( s = t->buckets[i]; s; s = next ) {
+      next = s->next;
+      free( s );
+    }
+  }
+
+  free( t->buckets );
+  t->buckets = NULL;
+  t->num_buckets = 0;
+  t->num_states = 0;
+
+}
+
+
+
+void load_state( State *dest, StoredState *source )
 
 {
 
   int i;
+  uint64_t bits;
 
-  for ( i = 0; i < lnum_changed_ehc_entrys; i++ ) {
-    lnum_ehc_hash_entry[lchanged_ehc_entrys[i]] = 0;
-    lchanged_ehc_entry[lchanged_ehc_entrys[i]] = FALSE;
+  dest->num_F = 0;
+  for ( i = 0; i < gnum_ft_conn; i += 64 ) {
+    for ( bits = source->bits[i / 64]; bits; bits &= bits - 1 ) {
+      dest->F[dest->num_F++] = i + __builtin_ctzll( bits );
+    }
   }
-  lnum_changed_ehc_entrys = 0;
 
 }
+
 
 
 
@@ -587,32 +530,40 @@ void extract_plan_fragment( void )
 
 {
 
+  static State S;
+
   EhcNode *i;
-  PlanHashEntry *start = NULL;
   int j, num_ops = 0;
+
+  if ( !S.F ) {
+    make_state( &S, gnum_ft_conn );
+  }
 
   /* the new part of the plan starts in the last state that the plan already
    * goes through; what the plan did after that state is dropped
    */
   for ( i = lehc_current_start; i; i = i->father ) {
-    if ( (start = plan_state_hashed( &(i->S) )) != NULL ) {
-      for ( j = start->step + 1; j <= gnum_plan_ops; j++ ) {
+    load_state( &S, i->S );
+    store_state( &lencountered_states, &S, &(i->S) );
+    if ( i->S->step != -1 ) {
+      for ( j = i->S->step + 1; j <= gnum_plan_ops; j++ ) {
 	lplan_states[j]->step = -1;
       }
-      gnum_plan_ops = start->step;
+      gnum_plan_ops = i->S->step;
       break;
     }
     num_ops++;
   }
 
-  make_space_in_plan( gnum_plan_ops + num_ops );
-  j = gnum_plan_ops + num_ops;
-  for ( i = lehc_current_start; j > gnum_plan_ops; i = i->father ) {
-    gplan_ops[j-1] = i->op;
-    lplan_states[j] = hash_plan_state( &(i->S), j );
-    j--;
-  }
   gnum_plan_ops += num_ops;
+  make_space_in_plan( gnum_plan_ops );
+  i = lehc_current_start;
+  for ( j = gnum_plan_ops; j > gnum_plan_ops - num_ops; j-- ) {
+    gplan_ops[j-1] = i->op;
+    lplan_states[j] = i->S;
+    i->S->step = j;
+    i = i->father;
+  }
 
 }
 
@@ -632,76 +583,10 @@ void make_space_in_plan( int num_ops )
 
   max_ops = 2 * num_ops + 1;
   gplan_ops = ( int * ) checked_realloc( gplan_ops, max_ops, sizeof( int ) );
-  lplan_states = ( PlanHashEntry_pointer * )
-    checked_realloc( lplan_states, max_ops, sizeof( PlanHashEntry_pointer ) );
+  lplan_states = ( StoredState ** )
+    checked_realloc( lplan_states, max_ops, sizeof( StoredState * ) );
 
 }
-
-
-
-PlanHashEntry *hash_plan_state( State *S, int step )
-
-{
-
-  int sum, index;
-  PlanHashEntry *h, *tmp;
-
-  sum = state_sum( S );
-  index = sum & PLAN_HASH_BITS;
-
-  for ( h = lplan_hash_entry[index]; h; h = h->next ) {
-    if ( h->sum != sum ) continue;
-    if ( same_state( S, &(h->S) ) ) break;
-  }
-
-  if ( h ) {
-    h->step = step;
-    return h;
-  }
-
-  for ( h = lplan_hash_entry[index]; h && h->next; h = h->next );
-
-  tmp = new_PlanHashEntry();
-  tmp->sum = sum;
-  copy_source_to_dest( &(tmp->S), S );
-  tmp->step = step;
-
-  if ( h ) {
-    h->next = tmp;
-  } else {
-    lplan_hash_entry[index] = tmp;
-  }
-
-  return tmp;
-
-}
-  
-
- 
-PlanHashEntry *plan_state_hashed( State *S )
-
-{
-
-  int sum, index;
-  PlanHashEntry *h;
-
-  sum = state_sum( S );
-  index = sum & PLAN_HASH_BITS;
-
-  for ( h = lplan_hash_entry[index]; h; h = h->next ) {
-    if ( h->sum != sum ) continue;
-    if ( same_state( S, &(h->S) ) ) break;
-  }
-
-  if ( h && h->step != -1 ) {
-    return h;
-  }
-
-  return NULL;
-
-}
-
-
 
 
 
@@ -784,24 +669,16 @@ Bool do_best_first_search( void )
 
 {
 
-  static Bool fc = TRUE;
-  static State S;
+  static State S, S_;
 
   BfsNode *first;
   int i;
 
-  if ( fc ) {
-    make_state( &S, gnum_ft_conn );
-    S.max_F = gnum_ft_conn;
-    fc = FALSE;
-  }
+  make_state( &S, gnum_ft_conn );
+  make_state( &S_, gnum_ft_conn );
 
   lbfs_space_head = new_BfsNode();
   lbfs_space_had = NULL;
-
-  for ( i = 0; i < BFS_HASH_SIZE; i++ ) {
-    lbfs_hash_entry[i] = NULL;
-  }
 
   add_to_bfs_space( &ginitial_state, -1, NULL );
 
@@ -819,10 +696,11 @@ Bool do_best_first_search( void )
       break;
     }
 
-    get_A( &(first->S) );
+    load_state( &S, first->S );
+    get_A( &S );
     for ( i = 0; i < gnum_A; i++ ) {
-      result_to_dest( &S, &(first->S), gA[i] );
-      add_to_bfs_space( &S, gA[i], first );
+      result_to_dest( &S_, &S, gA[i] );
+      add_to_bfs_space( &S_, gA[i], first );
     }
 
     first->next = lbfs_space_had;
@@ -841,11 +719,12 @@ void add_to_bfs_space( State *S, int op, BfsNode *father )
 {
 
   BfsNode *new, *i;
+  StoredState *stored;
   int h;
 
   /* see if state is already a part of this search space
    */
-  if ( bfs_state_hashed( S ) ) {
+  if ( !store_state( &lbfs_states, S, &stored ) ) {
     return;
   }
 
@@ -860,7 +739,7 @@ void add_to_bfs_space( State *S, int op, BfsNode *father )
   }
 
   new = new_BfsNode();
-  copy_source_to_dest( &(new->S), S );
+  new->S = stored;
   new->op = op;
   new->h = h;
   new->father = father;
@@ -871,8 +750,6 @@ void add_to_bfs_space( State *S, int op, BfsNode *father )
   if ( new->next ) {
     new->next->prev = new;
   }
-  
-  hash_bfs_node( new );
 
 }
 
@@ -895,85 +772,6 @@ void extract_plan( BfsNode *last )
   for ( i = last; i->father; i = i->father ) {
     gplan_ops[--j] = i->op;
   }
-
-}
-
-
-
-
-
-
-
-
-
-
-
-
-/************************************************************
- * HASHING ALGORITHM FOR RECOGNIZING REPEATED STATES IN BFS *
- ************************************************************/
-
-
-
-
-
-
-
-
-
-
-
-
-void hash_bfs_node( BfsNode *n )
-
-{
-
-  int sum, index;
-  BfsHashEntry *h, *tmp;
-
-  sum = state_sum( &(n->S) );
-  index = sum & BFS_HASH_BITS;
-
-  h = lbfs_hash_entry[index];
-  if ( !h ) {
-    h = new_BfsHashEntry();
-    h->sum = sum;
-    h->bfs_node = n;
-    lbfs_hash_entry[index] = h;
-    return;
-  }
-  for ( ; h->next; h = h->next );
-
-  tmp = new_BfsHashEntry();
-  tmp->sum = sum;
-  tmp->bfs_node = n;
-  h->next = tmp;
-      
-}
-
-
-
-Bool bfs_state_hashed( State *S )
-
-{
-
-  int sum, index;
-  BfsHashEntry *h;
-
-  sum = state_sum( S );
-  index = sum & BFS_HASH_BITS;
-
-  h = lbfs_hash_entry[index];
-  for ( h = lbfs_hash_entry[index]; h; h = h->next ) {
-    if ( h->sum != sum ) {
-      continue;
-    }
-    if ( same_state( &(h->bfs_node->S), S ) ) {
-      return TRUE;
-    }
-  }
-
-  return FALSE;
 
 }
 
@@ -1119,34 +917,6 @@ void source_to_dest( State *dest, State *source )
 {
 
   int i;
-
-  for ( i = 0; i < source->num_F; i++ ) {
-    dest->F[i] = source->F[i];
-  }
-  dest->num_F = source->num_F;
-
-}
-
-
-
-void copy_source_to_dest( State *dest, State *source )
-
-{
-
-  int i, m;
-
-  if ( dest->max_F < source->num_F ) {
-    if ( dest->F ) {
-      free( dest->F );
-    }
-    if ( source->num_F + 50 > gnum_ft_conn ) {
-      m = gnum_ft_conn;
-    } else {
-      m = source->num_F + 50;
-    }
-    dest->F = ( int * ) checked_calloc( m, sizeof( int ) );
-    dest->max_F = m;
-  }
 
   for ( i = 0; i < source->num_F; i++ ) {
     dest->F[i] = source->F[i];

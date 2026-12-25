@@ -177,8 +177,6 @@ void build_connectivity_graph( void )
     ft->num_PC = 0;
     ft->A = ( int * ) checked_calloc( ft->num_A, sizeof( int ) );
     ft->num_A = 0;
-
-    ft->rand = random() % BIG_INT;
   }
 
   for ( i = 0; i < gnum_ef_conn; i++ ) {
