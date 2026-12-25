@@ -18,6 +18,7 @@ from unified_planning.exceptions import UPUsageError
 from unified_planning.io import PDDLReader
 from unified_planning.model import UPState
 from unified_planning.model.contingent import ContingentProblem, SensingAction
+from unified_planning.plans import ActionInstance
 from unified_planning.shortcuts import (
     FALSE,
     LE,
@@ -318,6 +319,35 @@ def test_sensing_actions_observe_the_fact(observation):
     assert result.core.postfix(result.core.actions[3].precondition) == [Literal(result.facts[Q(B)], True).code]
 
 
+def test_an_action_that_observes_what_is_known_can_be_kept():
+    problem = small(ContingentProblem())
+    look = SensingAction("look", x=THING)
+    look.add_precondition(MARK(look.x))
+    look.add_observed_fluent(LINK(look.x, B))
+    problem.add_action(look)
+    assert [a.name for a in ground(problem).core.actions] == ["reset(a)", "reset(b)"]
+    result = grounding.ground(problem, keep_known_observations=True)
+    assert result.core.actions[-1].name == "look(a)"
+    fact = result.core.actions[-1].observed
+    assert result.fluents[fact] is LINK(A, B)
+    assert Literal(fact, True) in result.core.known
+
+
+def test_an_observation_gives_the_value_of_the_fluent():
+    look = SensingAction("look", x=THING)
+    look.add_observed_fluent(Not(P(look.x)))
+    sensing, moving = ActionInstance(look, [A]), ActionInstance(InstantaneousAction("move"))
+    for action, value, observation in (
+        (sensing, True, {P(A): TRUE()}),
+        (sensing, False, {P(A): FALSE()}),
+        (moving, None, {}),
+    ):
+        assert grounding.observation(action, value) == observation
+        assert grounding.observed_value(action, observation) is value
+    with pytest.raises(UPUsageError, match="look"):
+        grounding.observed_value(sensing, {Not(P(A)): FALSE()})
+
+
 def add_sensing_action(problem: Problem, *observations, effect=None) -> None:
     look = SensingAction("look")
     look.add_observed_fluents(observations)
@@ -408,6 +438,9 @@ def test_numbers_lead_back_to_the_original_problem():
     assert [str(instance) for instance in result.actions] == [a.name for a in result.core.actions]
     first = result.actions[0]
     assert first.action is problem.action("move")
+    assert result.number_of(ActionInstance(first.action, first.actual_parameters)) == 0
+    toy, start, _ = first.actual_parameters
+    assert result.number_of(ActionInstance(first.action, [toy, start, start])) is None
     small, den, hall = [parameter.object() for parameter in first.actual_parameters]
     assert small is problem.object("small") and den is problem.object("den") and hall is problem.object("hall")
 

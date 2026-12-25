@@ -7,10 +7,12 @@ The package grounds problems itself because it keeps the actions whose precondit
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import chain, product
 from typing import NamedTuple
 
-from unified_planning.model import Action, FNode, OperatorKind, Problem, ProblemKind, Type
+from unified_planning.exceptions import UPUsageError
+from unified_planning.model import AbstractProblem, FNode, InstantaneousAction, OperatorKind, Problem, ProblemKind, Type
 from unified_planning.model.contingent import ContingentProblem, SensingAction
 from unified_planning.model.problem_kind_versioning import LATEST_PROBLEM_KIND_VERSION
 from unified_planning.plans import ActionInstance
@@ -42,8 +44,9 @@ SUPPORTED_KIND = ProblemKind(
 
 @dataclass(frozen=True)
 class GroundProblem:
-    """A problem of the core, and what its facts and actions are in the problem it was made from."""
+    """A problem of the core, the problem it was made from, and what its facts and actions are there."""
 
+    original: Problem
     core: _core.Problem
     fluents: Sequence[FNode]
     """The fluent expression of every fact."""
@@ -52,13 +55,24 @@ class GroundProblem:
     facts: Mapping[FNode, int]
     """The inverse of `fluents`."""
 
+    @cached_property
+    def _numbers(self) -> dict[tuple[str, tuple[FNode, ...]], int]:
+        return {(a.action.name, a.actual_parameters): number for number, a in enumerate(self.actions)}
 
-def ground(problem: Problem, deadline: _core.Deadline) -> GroundProblem:
+    def number_of(self, action: ActionInstance) -> int | None:
+        """The number of an action, or nothing if the ground problem does not have it."""
+        return self._numbers.get((action.action.name, action.actual_parameters))
+
+
+def ground(
+    problem: AbstractProblem, deadline: _core.Deadline | None = None, *, keep_known_observations: bool = False
+) -> GroundProblem:
     """Grounds `problem`. The models of the result's initial condition are the initial states of `problem`.
 
     The facts are the atoms that an action writes or that are not known initially. Facts and actions are numbered in the
     order in which fluents, actions and objects were declared. An action is left out if its precondition is false
-    because of the other atoms, or if it observes one of them.
+    because of the other atoms. An action that observes one of them tells nothing; it is left out too, unless
+    `keep_known_observations` asks for it, which makes a fact of the atom.
 
     Raises UnsupportedProblem, naming the feature, for a problem that the core cannot represent exactly, and Interrupted
     when the deadline has passed.
@@ -66,7 +80,8 @@ def ground(problem: Problem, deadline: _core.Deadline) -> GroundProblem:
     features = problem.kind.features - SUPPORTED_KIND.features
     if features:
         raise UnsupportedProblem(f"unsupported features: {', '.join(sorted(features))}")
-    return _Grounder(problem, deadline).ground()
+    assert isinstance(problem, Problem)
+    return _Grounder(problem, deadline or _core.Run().deadline, keep_known_observations).ground()
 
 
 Atom = tuple[int, ...]
@@ -116,7 +131,7 @@ class _Effect(NamedTuple):
 class _Schema(NamedTuple):
     """An action whose parameters are not bound yet."""
 
-    action: Action
+    action: InstantaneousAction
     parameters: list[FNode]
     precondition: FNode
     effects: list[_Effect]
@@ -163,9 +178,10 @@ class _Operator(NamedTuple):
 
 
 class _Grounder:
-    def __init__(self, problem: Problem, deadline: _core.Deadline):
+    def __init__(self, problem: Problem, deadline: _core.Deadline, keep_known_observations: bool):
         self._problem = problem
         self._deadline = deadline
+        self._keep_known_observations = keep_known_observations
         self._ors = problem.or_constraints if isinstance(problem, ContingentProblem) else []
         self._oneofs = problem.oneof_constraints if isinstance(problem, ContingentProblem) else []
         self._manager = problem.environment.expression_manager
@@ -187,7 +203,7 @@ class _Grounder:
 
     def ground(self) -> GroundProblem:
         instances, written = self._instances()
-        atoms = sorted(self._hidden | written)
+        atoms = sorted(self._hidden | written | {i.observed for i in instances if i.observed is not None})
         facts: dict[Atom, int] = {atom: fact for fact, atom in enumerate(atoms)}
 
         def encode(tokens: list[Token]) -> list[int]:
@@ -223,7 +239,9 @@ class _Grounder:
                 core.add_sensing_action(str(action), encode(precondition), facts[observed])
             actions.append(action)
         core.set_goal(encode(self._formula(self._manager.And(self._problem.goals), {})))
-        return GroundProblem(core, fluents, actions, {fluent: fact for fact, fluent in enumerate(fluents)})
+        return GroundProblem(
+            self._problem, core, fluents, actions, {fluent: fact for fact, fluent in enumerate(fluents)}
+        )
 
     def _instances(self) -> tuple[list[_Instance], set[Atom]]:
         """The instances of the actions and the atoms that they write."""
@@ -250,10 +268,12 @@ class _Grounder:
         return atom in self._hidden or atom in self._written
 
     def _instance(self, schema: _Schema, binding: Binding) -> _Instance | None:
-        """The instance, or nothing if its precondition is false or the atom that it observes does not vary."""
+        """The instance, or nothing if it is left out."""
         precondition = self._formula(schema.precondition, binding)
+        if precondition == _FALSE:
+            return None
         observed = None if schema.observed is None else self._atom(schema.observed, binding)
-        if precondition == _FALSE or (observed is not None and not self._varies(observed)):
+        if observed is not None and not self._varies(observed) and not self._keep_known_observations:
             return None
         effects = []
         for effect in schema.effects:
@@ -263,7 +283,7 @@ class _Grounder:
                     effects.append((condition, self._atom(effect.atom, extended), effect.value))
         return _Instance(schema, binding, precondition, effects, observed)
 
-    def _schema(self, action: Action) -> _Schema:
+    def _schema(self, action: InstantaneousAction) -> _Schema:
         """Has two effects for each effect of `action`, one for each value that it can give."""
         effects = []
         for effect in action.effects:
@@ -272,7 +292,7 @@ class _Grounder:
                 condition = self._manager.And(effect.condition, source)
                 effects.append(_Effect(variables, condition, effect.fluent, value))
         parameters = [self._manager.ParameterExp(parameter) for parameter in action.parameters]
-        observed = _observed_atom(action) if isinstance(action, SensingAction) else None
+        observed = observed_atom(action) if isinstance(action, SensingAction) else None
         return _Schema(action, parameters, self._manager.And(action.preconditions), effects, observed)
 
     def _hidden_atoms(self) -> set[Atom]:
@@ -438,7 +458,11 @@ def _atom_of(literal: FNode, role: str) -> FNode:
     return atom
 
 
-def _observed_atom(action: SensingAction) -> FNode:
+def observed_atom(action: SensingAction) -> FNode:
+    """The fluent expression whose value the action reports, also if the action is declared to observe its negation.
+
+    Raises UnsupportedProblem if it is not exactly one or if the action has effects.
+    """
     if len(action.observed_fluents) != 1:
         raise UnsupportedProblem(
             f"sensing action {action.name} observes {len(action.observed_fluents)} fluents, not one"
@@ -446,3 +470,32 @@ def _observed_atom(action: SensingAction) -> FNode:
     if action.effects:
         raise UnsupportedProblem(f"sensing action {action.name} has effects")
     return _atom_of(action.observed_fluents[0], f"the observation of sensing action {action.name}")
+
+
+def possible_values(action: ActionInstance) -> tuple[bool, bool] | tuple[None]:
+    """The values that an action may observe, or None alone if it observes nothing."""
+    return (False, True) if isinstance(action.action, SensingAction) else (None,)
+
+
+def observation(action: ActionInstance, value: bool | None) -> dict[FNode, FNode]:
+    """What unified-planning is told about an action that observed `value`: the observed fluent with its value, or
+    nothing for None."""
+    if value is None:
+        return {}
+    assert isinstance(action.action, SensingAction)
+    manager = action.action.environment.expression_manager
+    parameters = map(manager.ParameterExp, action.action.parameters)
+    fluent = observed_atom(action.action).substitute(dict(zip(parameters, action.actual_parameters, strict=True)))
+    return {fluent: manager.Bool(value)}
+
+
+def observed_value(action: ActionInstance, reported: Mapping[FNode, FNode]) -> bool | None:
+    """The value for which `observation` gives what was reported.
+
+    Raises UPUsageError if there is none.
+    """
+    possible = {value: observation(action, value) for value in possible_values(action)}
+    for value, expected in possible.items():
+        if reported == expected:
+            return value
+    raise UPUsageError(f"{action} is answered by {' or '.join(map(str, possible.values()))}, not by {reported}")
