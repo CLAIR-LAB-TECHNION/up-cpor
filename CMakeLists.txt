@@ -48,20 +48,40 @@ if(NOT SKBUILD)  # a build for development makes the package importable from src
 endif()
 
 if(UP_CPOR_TEST_COMPONENTS)
-  file(GLOB_RECURSE oracle_sources CONFIGURE_DEPENDS tests/oracles/*.cpp)
-  file(GLOB_RECURSE test_sources CONFIGURE_DEPENDS tests/core/*.cpp)
+  file(GLOB oracle_sources CONFIGURE_DEPENDS tests/oracles/*.cpp)
+  list(FILTER oracle_sources EXCLUDE REGEX "/bindings\\.cpp$")
+  add_library(oracles STATIC ${oracle_sources})
+  target_include_directories(oracles PUBLIC tests)
+  target_link_libraries(oracles PUBLIC cpor)
 
   target_compile_definitions(_core PRIVATE UP_CPOR_TEST_COMPONENTS)
-  target_include_directories(_core PRIVATE tests)
-  target_sources(_core PRIVATE ${oracle_sources})
+  target_sources(_core PRIVATE tests/oracles/bindings.cpp)
+  target_link_libraries(_core PRIVATE oracles)
 
-  list(FILTER oracle_sources EXCLUDE REGEX "/bindings\\.cpp$")
-  add_executable(core_tests ${test_sources} ${oracle_sources})
-  target_include_directories(core_tests PRIVATE tests)
+  file(GLOB_RECURSE test_sources CONFIGURE_DEPENDS tests/core/*.cpp)
+  add_executable(core_tests ${test_sources})
   target_include_directories(core_tests SYSTEM PRIVATE third_party)
-  target_link_libraries(core_tests PRIVATE cpor)
+  target_link_libraries(core_tests PRIVATE oracles)
   target_compile_definitions(core_tests PRIVATE UP_CPOR_FF_HELPER="$<TARGET_FILE:up-cpor-ff>")
   add_dependencies(core_tests up-cpor-ff)
   enable_testing()
   add_test(NAME core_tests COMMAND core_tests)
+  add_test(NAME python_tests COMMAND ${Python_EXECUTABLE} -m pytest -n auto WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  if(UP_CPOR_SANITIZE)
+    # Tests throw tens of thousands of exceptions. Each is slow while uses of a stack frame after its end are looked for.
+    set(asan_options detect_stack_use_after_return=0)
+    set_tests_properties(core_tests PROPERTIES ENVIRONMENT ASAN_OPTIONS=${asan_options})
+    # The interpreter is built without the sanitizers. The library that intercepts its calls and those of libstdc++ has
+    # to come first, and what it leaks is not ours. The benchmark harness has no native code and limits its memory, and
+    # the end-to-end tests take too long.
+    foreach(library asan stdc++)
+      execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=lib${library}.so
+                      OUTPUT_VARIABLE path OUTPUT_STRIP_TRAILING_WHITESPACE)
+      list(APPEND preload ${path})
+    endforeach()
+    list(JOIN preload ":" preload)
+    set(environment LD_PRELOAD=${preload} ASAN_OPTIONS=${asan_options}:detect_leaks=0
+                    "PYTEST_ADDOPTS=tests/python --ignore=tests/python/benchmarks")
+    set_tests_properties(python_tests PROPERTIES ENVIRONMENT "${environment}")
+  endif()
 endif()

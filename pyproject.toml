@@ -57,6 +57,17 @@ pythonpath = ["src", "tests", "benchmarks"]
 addopts = ["--import-mode=importlib"]
 markers = ["engines: needs an installed planning engine and takes more than a second"]
 
+[tool.coverage.run]
+branch = true
+source = ["src", "benchmarks/harness"]
+patch = ["subprocess"]
+
+[tool.gcovr]
+search-path = ["build/coverage"]
+exclude-directory = [".*/CompilerId"]
+filter = ["core/", "ff_helper/"]
+exclude-throw-branches = true
+
 [tool.ruff]
 line-length = 120
 target-version = "py311"

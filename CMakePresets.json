@@ -1,11 +1,11 @@
 {
-  "version": 4,
+  "version": 6,
   "configurePresets": [
     {
       "name": "test",
       "description": "Optimised, with assertions, the C++ tests and the test oracles",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/test",
+      "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g",
@@ -15,18 +15,60 @@
     },
     {
       "name": "debug",
-      "description": "No optimisation, debug symbols, address and undefined-behaviour sanitizers",
+      "description": "Optimised as far as it does not hinder debugging, address and undefined-behaviour sanitizers",
       "inherits": "test",
-      "binaryDir": "${sourceDir}/build/debug",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "UP_CPOR_SANITIZE": "ON" }
+      "cacheVariables": { "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-Og -g", "UP_CPOR_SANITIZE": "ON" }
+    },
+    {
+      "name": "coverage",
+      "description": "No optimisation, counts the lines and branches that the dedicated tests execute",
+      "inherits": "test",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS": "--coverage -fprofile-update=atomic",
+        "CMAKE_CXX_FLAGS": "--coverage -fprofile-update=atomic"
+      }
     }
   ],
   "buildPresets": [
     { "name": "test", "configurePreset": "test" },
-    { "name": "debug", "configurePreset": "debug" }
+    { "name": "debug", "configurePreset": "debug" },
+    { "name": "coverage", "configurePreset": "coverage" }
   ],
   "testPresets": [
     { "name": "test", "configurePreset": "test", "output": { "outputOnFailure": true } },
-    { "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true } }
+    { "name": "debug", "inherits": "test", "configurePreset": "debug", "execution": { "jobs": 2 } },
+    {
+      "name": "coverage",
+      "inherits": "test",
+      "configurePreset": "coverage",
+      "environment": { "PYTEST_ADDOPTS": "tests/python --cov" }
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "test",
+      "steps": [
+        { "type": "configure", "name": "test" },
+        { "type": "build", "name": "test" },
+        { "type": "test", "name": "test" }
+      ]
+    },
+    {
+      "name": "debug",
+      "steps": [
+        { "type": "configure", "name": "debug" },
+        { "type": "build", "name": "debug" },
+        { "type": "test", "name": "debug" }
+      ]
+    },
+    {
+      "name": "coverage",
+      "steps": [
+        { "type": "configure", "name": "coverage" },
+        { "type": "build", "name": "coverage" },
+        { "type": "test", "name": "coverage" }
+      ]
+    }
   ]
 }
