@@ -5,11 +5,12 @@ from itertools import product
 from typing import Any
 
 import pytest
-from states_problem import make_contingent_problem_from_possible_initial_states
 from unified_planning.exceptions import UPUsageError
 from unified_planning.model import Fluent, FNode, InstantaneousAction, Object, Problem
 from unified_planning.model.contingent import ContingentProblem
 from unified_planning.shortcuts import IntType, UserType
+
+from states_problem import make_contingent_problem_from_possible_initial_states
 
 
 def _problem() -> Problem:

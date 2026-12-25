@@ -228,7 +228,7 @@ def initial_states_by_definition(problem: ContingentProblem) -> set[frozenset]:
             return sum((m.arg(0) not in true) if m.is_not() else (m in true) for m in members)
 
         return (
-            all((atom in true) == problem.initial_value(atom).is_true() for atom in ATOMS if atom not in hidden)
+            all((atom in true) == (problem.initial_value(atom) == TRUE()) for atom in ATOMS if atom not in hidden)
             and all(holding(members) >= 1 for members in problem.or_constraints)
             and all(holding(members) == 1 for members in problem.oneof_constraints)
         )
@@ -392,7 +392,9 @@ def test_undeclared_fluents_are_an_error():
 
 def pddl_problem(domain: str, problem: str) -> ContingentProblem:
     domain = f"(define (domain d) (:requirements :adl :contingent) {domain})"
-    return PDDLReader(Environment()).parse_problem_string(domain, f"(define (problem p) (:domain d) {problem})")
+    parsed = PDDLReader(Environment()).parse_problem_string(domain, f"(define (problem p) (:domain d) {problem})")
+    assert isinstance(parsed, ContingentProblem)
+    return parsed
 
 
 def toys() -> ContingentProblem:

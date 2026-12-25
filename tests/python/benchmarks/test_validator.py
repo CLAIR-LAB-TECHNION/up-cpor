@@ -202,7 +202,7 @@ def worlds(problem: ContingentProblem, atoms: Iterable[FNode]) -> set[frozenset[
     atoms = list(atoms)
     found = set()
     for values in itertools.product([True, False], repeat=len(atoms)):
-        excluding = problem.clone()  # type: ignore[no-untyped-call]
+        excluding = problem.clone()
         excluding.clear_goals()
         excluding.add_goal(Or(Not(atom) if value else atom for atom, value in zip(atoms, values, strict=True)))
         if validate(excluding, chain("wait")).result == "invalid":
@@ -302,7 +302,7 @@ def test_quantifiers_and_equality_range_over_the_objects_of_a_type() -> None:
     action.add_precondition(Not(Forall(OPEN(room), room)))
     action.add_effect(OPEN(room), True, Not(Equals(room, kept)), forall=[room])
     problem.add_action(action)
-    problem.clear_goals()  # type: ignore[no-untyped-call]
+    problem.clear_goals()
     problem.add_goal(OPEN(R2))
     assert validate(problem, chain("open-the-others r1")).result == "valid"
     problem.add_goal(Forall(Or(Equals(room, other), OPEN(room)), room, other))

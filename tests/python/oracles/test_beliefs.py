@@ -95,7 +95,7 @@ def test_an_observation_settles_its_own_branch_only(belief_of):
 def test_worlds_are_enumerated_by_excluding_the_ones_already_found(belief_of):
     problem, (_, room1, room2, room3, free_a, _) = rooms()
     belief = belief_of(problem).apply(0).observe(free_a)
-    found = []
+    found: list[World] = []
     for _ in range(8):
         world = belief.world([], [world.initial for world in found])
         assert world.current == problem.progress(0, world.initial)
@@ -266,7 +266,7 @@ def test_the_two_beliefs_agree_on_random_histories(seed):
             assert bmc.entails(formula) == explicit.entails(formula)
             assert bmc.entails(formula, assumptions) == explicit.entails(formula, assumptions)
             assert bmc.witness(formula) == explicit.witness(formula)
-        excluded = []
+        excluded: list[State] = []
         for _ in range(3):
             preferences = random_literals(4)
             world = explicit.world(preferences, excluded)

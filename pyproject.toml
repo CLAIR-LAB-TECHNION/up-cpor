@@ -35,23 +35,39 @@ markers = ["engines: needs an installed planning engine and takes more than a se
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-src = ["src", "benchmarks"]
-include = ["src/**/*.py", "benchmarks/**/*.py", "tests/core/**/*.py", "tests/python/**/*.py", "tests/oracles/**/*.py", "tests/end_to_end/**/*.py"]
+src = ["src", "benchmarks", "tests"]
+include = ["src/**/*.py", "benchmarks/**/*.py", "tests/python/**/*.py", "tests/oracles/**/*.py", "tests/end_to_end/**/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["up_cpor"]
+
 [tool.mypy]
 strict = true
-files = ["benchmarks", "tests/python"]
+files = ["src", "benchmarks", "tests"]
+exclude = ['^tests/(test_\w+|domains|plan_validation|up_test_utils)\.py$', "^tests/viplan_hh/"]  # of earlier planners
 mypy_path = "src:benchmarks:tests"
 python_version = "3.11"
 explicit_package_bases = true
+untyped_calls_exclude = ["unified_planning"]
 
 [[tool.mypy.overrides]]
 module = "unified_planning.*"
 implicit_reexport = true
 
 [[tool.mypy.overrides]]
-module = "z3.*"
+module = ["up_cpor._core.*", "z3.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["python.*", "oracles.*", "end_to_end.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+disallow_untyped_decorators = false
+disallow_subclassing_any = false
+disallow_any_generics = false
+warn_return_any = false
+strict_optional = false  # a None in the wrong place fails the test anyway

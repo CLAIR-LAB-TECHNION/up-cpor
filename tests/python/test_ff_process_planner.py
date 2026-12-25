@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""FfProcessPlanner and its helper program: every way in which a call can end. Whether FF's answers are right is tested in
-C++."""
+"""FfProcessPlanner and its helper program: every way in which a call can end. FF's answers are checked in C++."""
 
 import json
 import os
@@ -39,7 +38,7 @@ ONE_STEP = (2, [0], [1], [([1], [0], []), ([0], [1], [0])])
 def endless(facts: int = 82):
     """A goal of two facts that exclude each other, and 40 switches: a complete search looks at 3 * 2**40 states."""
     a, b = 80, 81
-    operators = [([], [a], [b]), ([], [b], [a])]
+    operators: list[tuple[list[int], ...]] = [([], [a], [b]), ([], [b], [a])]
     for on in range(0, 80, 2):
         operators += [([on], [on + 1], [on]), ([on + 1], [on], [on + 1])]
     return facts, list(range(0, 80, 2)), [a, b], operators
@@ -233,7 +232,7 @@ def start_helper(connection: socket.socket) -> subprocess.Popen:
     """The helper inherits a signal mask and dispositions that must not matter."""
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])
     try:
-        return subprocess.Popen([HELPER], stdin=connection, restore_signals=False)
+        return subprocess.Popen([HELPER], stdin=connection.fileno(), restore_signals=False)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
@@ -276,7 +275,7 @@ def test_the_helper_does_not_outlive_its_caller(missing):
     """Also not if some other process, here this one, still has the caller's end of the connection."""
     ours, theirs = socket.socketpair()
     call = "import subprocess, sys; subprocess.run([sys.argv[1]])"
-    with ours, theirs, subprocess.Popen([sys.executable, "-c", call, HELPER], stdin=theirs) as caller:
+    with ours, theirs, subprocess.Popen([sys.executable, "-c", call, HELPER], stdin=theirs.fileno()) as caller:
         theirs.close()
         task_message = message(endless(), padding=1 << 18)  # does not fit in the connection
         ours.sendall(task_message[: len(task_message) - missing])  # returns when the helper has started
