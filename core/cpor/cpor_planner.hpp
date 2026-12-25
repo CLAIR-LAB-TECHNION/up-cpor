@@ -13,6 +13,10 @@ namespace cpor {
 
 /// The offline planner CPOR (Maliah, Komarnitski & Shani 2022, Alg. 2): builds a plan graph by simulating the
 /// online planner on every observation.
+///
+/// Deviation: Alg. 2 looks for a closed node only when it takes a node from the stack. Here every node is tested, also
+/// those within a plan, which makes the graphs smaller. And when a closed node takes the place of a node, Alg. 2
+/// updates the replaced node; here its parent is updated, because otherwise its ancestors would never close.
 class CporPlanner {
  public:
   struct Options {
