@@ -90,9 +90,9 @@ struct Descriptor {
 };
 
 #ifdef __APPLE__
-constexpr int kSendFlags = MSG_DONTWAIT;  // SO_NOSIGPIPE does the rest
+constexpr int kSendFlags = 0;  // SO_NOSIGPIPE does it
 #else
-constexpr int kSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
+constexpr int kSendFlags = MSG_NOSIGNAL;
 #endif
 
 /// A run of the helper. The process ends with this object at the latest.
@@ -114,6 +114,7 @@ class Helper {
     Descriptor helper_end;
     socket_.number = ends[0];
     helper_end.number = ends[1];
+    ::fcntl(socket_.number, F_SETFL, O_NONBLOCK);
     start(path, helper_end.number);
   }
   Helper(const Helper&) = delete;
@@ -142,7 +143,7 @@ class Helper {
       }
       if (events.revents & ~POLLOUT) {
         std::array<char, 65536> buffer;
-        const ssize_t count = ::recv(socket_.number, buffer.data(), buffer.size(), MSG_DONTWAIT);
+        const ssize_t count = ::recv(socket_.number, buffer.data(), buffer.size(), 0);
         if (count > 0) reply.insert(reply.end(), buffer.data(), buffer.data() + count);
         if (count == 0 || (count < 0 && errno == ECONNRESET)) return reply;
       }

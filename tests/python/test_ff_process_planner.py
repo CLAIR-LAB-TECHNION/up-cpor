@@ -244,6 +244,7 @@ def start_helper(connection: socket.socket) -> subprocess.Popen:
         pytest.param(struct.pack("=qq3i", 3, 0, 1, 5, 0), 11, id="a list is longer than the task"),
         pytest.param(struct.pack("=qq3i", 3, 0, 1, 0, 0), 11, id="the number of operators is missing"),
         pytest.param(message(endless()), 12, id="the caller leaves during the search"),
+        pytest.param(message(ONE_STEP), 13, id="nobody reads the answer"),
     ],
 )
 def test_the_exit_status_tells_what_went_wrong(sent, status):
@@ -252,14 +253,6 @@ def test_the_exit_status_tells_what_went_wrong(sent, status):
         with ours:
             ours.sendall(sent)
         assert helper.wait(10) == status
-
-
-def test_an_answer_that_nobody_reads():
-    ours, theirs = socket.socketpair()
-    with ours, theirs, start_helper(theirs) as helper:
-        ours.shutdown(socket.SHUT_RD)
-        ours.sendall(message(ONE_STEP))
-        assert helper.wait(10) == 13
 
 
 def test_the_number_of_effects_has_a_limit():
