@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import ctypes
 import os
 import signal
 import subprocess
@@ -7,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,18 +16,12 @@ import pytest
 from harness import process
 from harness.process import Execution, descendants, resident_bytes, run_limited
 
-# Starts a child in a session of its own, writes its process number to the file `child`, and sleeps for {seconds}.
-WITH_CHILD = """
-import subprocess, time
-child = subprocess.Popen(["sleep", "60"], start_new_session=True)
-open("child", "w").write(str(child.pid))
-time.sleep({seconds})
-"""
+# Starts a child in a session of its own, writes its process number to the file `child`, and sleeps for some seconds.
+WITH_CHILD = ["sh", "-c", "setsid sleep 60 & echo $! > child; sleep $0"]
 
 
-def run(code: str, directory: Path, python: str = sys.executable, **limits: Any) -> Execution:
+def run(directory: Path, *command: str, **limits: Any) -> Execution:
     options: dict[str, Any] = {"seconds": 30, "memory_gb": 1, "stop": threading.Event()} | limits
-    command = [python, "-c", code]
     return run_limited(command, directory=directory, log=directory / "log", environment=os.environ, **options)
 
 
@@ -37,47 +33,60 @@ def has_ended(pid: int) -> bool:
     return state in "XZ"  # dead, or waiting for its parent to notice
 
 
+def wait_until(condition: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + 30
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+def child_was_started(directory: Path) -> bool:
+    return (directory / "child").exists() and (directory / "child").read_text() != ""
+
+
 def child_was_killed(directory: Path) -> bool:
     return has_ended(int((directory / "child").read_text()))
 
 
 def test_command_that_ends(tmp_path: Path) -> None:
-    execution = run("import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)", tmp_path)
+    execution = run(tmp_path, "sh", "-c", "echo out; echo err >&2; exit 3")
     assert (execution.returncode, execution.exceeded) == (3, None)
     assert sorted((tmp_path / "log").read_text().split()) == ["err", "out"]
 
 
 def test_command_that_does_not_exist(tmp_path: Path) -> None:
     with pytest.raises(subprocess.CalledProcessError):
-        run("", tmp_path, python="no-such-command")
+        run(tmp_path, "no-such-command")
 
 
 def test_process_left_behind_is_killed(tmp_path: Path) -> None:
-    assert run(WITH_CHILD.format(seconds=0), tmp_path).returncode == 0
+    assert run(tmp_path, *WITH_CHILD, "0").returncode == 0
     assert child_was_killed(tmp_path)
 
 
 def test_time_limit_kills_all_processes(tmp_path: Path) -> None:
-    execution = run(WITH_CHILD.format(seconds=60), tmp_path, seconds=1)
+    execution = run(tmp_path, *WITH_CHILD, "60", seconds=1)
     assert (execution.returncode, execution.exceeded) == (-9, "TIMEOUT")
     assert 1 <= execution.seconds < 10
     assert child_was_killed(tmp_path)
 
 
 def test_memory_limit_counts_a_process_whose_parent_has_ended(tmp_path: Path) -> None:
-    grandchild = "import time; block = b'x' * 200 * 2**20; time.sleep(60)"
-    child = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {grandchild!r}], start_new_session=True)"
-    code = f"import subprocess, sys, time; subprocess.run([sys.executable, '-c', {child!r}]); time.sleep(60)"
-    execution = run(code, tmp_path, memory_gb=0.15)
+    code = "import time; block = b'x' * 200 * 2**20; time.sleep(60)"
+    execution = run(tmp_path, "sh", "-c", '(setsid "$@" &); sleep 60', "sh", sys.executable, "-c", code, memory_gb=0.15)
     assert execution.exceeded == "MEMOUT"
     assert execution.peak_rss_mb > 150
 
 
 def test_stop_kills_all_processes(tmp_path: Path) -> None:
     stop = threading.Event()
-    timer = threading.Timer(1, stop.set)
-    timer.start()
-    execution = run(WITH_CHILD.format(seconds=60), tmp_path, stop=stop)
+
+    def stop_when_started() -> None:
+        wait_until(lambda: child_was_started(tmp_path))
+        stop.set()
+
+    threading.Thread(target=stop_when_started).start()
+    execution = run(tmp_path, *WITH_CHILD, "60", stop=stop)
     assert (execution.returncode, execution.exceeded) == (-9, None)
     assert child_was_killed(tmp_path)
 
@@ -85,27 +94,28 @@ def test_stop_kills_all_processes(tmp_path: Path) -> None:
 @pytest.mark.parametrize("ending", [signal.SIGHUP, signal.SIGKILL])
 def test_death_of_the_caller_kills_all_processes(tmp_path: Path, ending: signal.Signals) -> None:
     code = f"""
-import os, sys, threading
+import os, threading
 from pathlib import Path
 from harness.process import run_limited
-here, command = Path({str(tmp_path)!r}), [sys.executable, "-c", {WITH_CHILD.format(seconds=60)!r}]
-run_limited(command, directory=here, log=here / "log", environment=os.environ, seconds=60, memory_gb=1,
+here = Path({str(tmp_path)!r})
+run_limited({[*WITH_CHILD, "60"]}, directory=here, log=here / "log", environment=os.environ, seconds=60, memory_gb=1,
             stop=threading.Event())
 """
     benchmarks = Path(process.__file__).parent.parent
     caller = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(benchmarks)})
-    assert wait_until(lambda: (tmp_path / "child").exists() and (tmp_path / "child").read_text() != "")
+    assert wait_until(lambda: child_was_started(tmp_path))
     assert not child_was_killed(tmp_path)
     caller.send_signal(ending)
     caller.wait()
     assert wait_until(lambda: child_was_killed(tmp_path))
 
 
-def wait_until(condition: Callable[[], bool]) -> bool:
-    deadline = time.monotonic() + 10
-    while not condition() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    return condition()
+def test_supervisor_that_cannot_adopt_processes_starts_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ctypes, "CDLL", lambda name: SimpleNamespace(prctl=lambda *arguments: -1))
+    monkeypatch.setattr(sys, "argv", ["process", str(tmp_path / "log"), "30", "1", "true"])
+    with pytest.raises(OSError, match="cannot adopt"):
+        process.main()
+    assert not (tmp_path / "log").exists()
 
 
 def test_process_that_has_just_ended_is_ignored() -> None:

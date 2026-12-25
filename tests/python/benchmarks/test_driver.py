@@ -50,7 +50,7 @@ def stub(tmp_path: Path) -> str:
     not end after its final result. The others return a timeout or, with "plan", a plan.
     """
     script = tmp_path / "stub"
-    script.write_text(f"""#!{sys.executable}
+    script.write_text(f"""#!{sys.executable} -IS
 import json, os, sys, time
 open({str(tmp_path / "calls")!r}, "a").write("x")
 def write(**result): open(sys.argv[sys.argv.index("--out") + 1], "w").write(json.dumps(result))
@@ -197,6 +197,14 @@ def test_error_stops_the_other_runs_which_can_be_resumed(tmp_path: Path, stub: s
     assert not (running.folder(tmp_path) / "run.json").exists()
     assert drive(tmp_path, Job(Configuration("a", python=stub), problem("p"), 0)) == 0
     assert result_of(tmp_path, running)["set_by"] == "planner"
+
+
+def test_error_stops_a_validation(tmp_path: Path, stub: str) -> None:
+    job = Job(Configuration("a", python=stub, arguments=["plan"]), problem("p"), 0)
+    drive(tmp_path, job, validate=False)
+    with pytest.raises(KeyError):
+        drive(tmp_path, job, Job(Configuration("b", python="$NO_SUCH_VARIABLE"), problem("p"), 0))
+    assert not (job.folder(tmp_path) / "verdict.json").exists()
 
 
 def test_two_drivers_share_the_runs(tmp_path: Path, stub: str) -> None:
