@@ -29,8 +29,8 @@ class Belief {
   /// Whether `f` holds in every possible state in which the literals `assuming` hold. True if there is none.
   virtual bool entails(Formula f, const std::vector<Literal>& assuming = {}) const = 0;
 
-  /// Literals that hold in every possible state: F(n) of CPOR §5.2. Some that hold may be missing; every literal
-  /// that a call of entails() without assumptions proved is included from then on.
+  /// Literals that hold in every possible state: F(n) of CPOR §5.2. Some that hold may be missing; the
+  /// literals of a conjunction that entails(), without assumptions, or witness() proved are included from then on.
   virtual LiteralSet known() const = 0;
 
   /// The belief after an action of the problem, whose precondition must be entailed.

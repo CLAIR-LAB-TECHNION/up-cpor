@@ -23,7 +23,6 @@ void poll_signals() {
 void bind_util(py::module_& m) {
   py::register_exception<Interrupted>(m, "Interrupted", PyExc_RuntimeError);
   py::register_exception<UnsupportedProblem>(m, "UnsupportedProblem", PyExc_ValueError);
-  py::register_exception<InconsistentObservation>(m, "InconsistentObservation", PyExc_ValueError);
 
   py::enum_<TraceLevel>(m, "TraceLevel")
       .value("OFF", TraceLevel::Off)

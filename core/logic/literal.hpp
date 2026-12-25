@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <vector>
 
 #include "util/bitset.hpp"
 
@@ -35,6 +36,14 @@ class LiteralSet {
   bool contains(Literal l) const { return codes_.test(l.code()); }
   void insert(Literal l) { codes_.set(l.code(), true); }
   void erase(Literal l) { codes_.set(l.code(), false); }
+  /// The members in ascending order.
+  std::vector<Literal> literals() const {
+    std::vector<Literal> result;
+    for (int code = 0; code < 2 * facts(); ++code) {
+      if (codes_.test(code)) result.push_back(Literal::from_code(code));
+    }
+    return result;
+  }
   bool is_subset_of(const LiteralSet& other) const { return codes_.is_subset_of(other.codes_); }
 
   friend bool operator==(const LiteralSet& a, const LiteralSet& b) { return a.codes_ == b.codes_; }
