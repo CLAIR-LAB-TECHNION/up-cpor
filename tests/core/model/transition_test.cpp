@@ -5,6 +5,7 @@
 
 #include "model/problem.hpp"
 #include "model/state.hpp"
+#include "oracles/random_problems.hpp"
 #include "util/rng.hpp"
 
 using namespace cpor;
@@ -33,13 +34,6 @@ State apply_by_definition(const Problem& problem, const std::vector<Effect>& eff
     }
   }
   return after;
-}
-
-Formula random_formula(FormulaPool& pool, Rng& rng, int depth) {
-  if (depth == 0 || rng.below(3) == 0) return Literal(static_cast<int>(rng.below(kFacts)), rng.coin());
-  std::vector<Formula> parts;
-  for (int i = 0; i < 2; ++i) parts.push_back(random_formula(pool, rng, depth - 1));
-  return rng.coin() ? pool.conjunction(parts) : pool.disjunction(parts);
 }
 
 }  // namespace
@@ -99,11 +93,11 @@ TEST_CASE("random actions: progression, regression and known literals agree with
     std::vector<Effect> effects;
     for (std::uint64_t i = 0, n = 1 + rng.below(5); i < n; ++i) {
       effects.push_back(
-          {random_formula(pr.formulas, rng, 2), Literal(static_cast<int>(rng.below(kFacts)), rng.coin())});
+          {random_formula(pr.formulas, 2, rng), Literal(static_cast<int>(rng.below(kFacts)), rng.coin())});
     }
     pr.add_action("a", Formula(true), effects);
     const Action& a = pr.actions[0];
-    const Formula f = random_formula(pr.formulas, rng, 3);
+    const Formula f = random_formula(pr.formulas, 3, rng);
     FormulaPool::Memo memo;
     const Formula before = regress(pr.formulas, a, f, memo);
     const Formula not_before = regress(pr.formulas, a, ~f, memo);
