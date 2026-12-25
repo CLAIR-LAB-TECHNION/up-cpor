@@ -10,6 +10,7 @@ from math import isinf
 from unified_planning.engines import (
     CompilationKind,
     Engine,
+    MetaEngine,
     PlanGenerationResult,
     PlanGenerationResultStatus,
 )
@@ -47,14 +48,17 @@ _OUTCOMES = {
 
 
 def can_wrap(engine: type[Engine]) -> bool:
-    """Whether WrappedPlanner accepts engines of this class: oneshot planners for classical problems.
-
-    Planners for contingent problems, among them those of this package, are not accepted.
-    """
+    """Whether WrappedPlanner accepts engines of this class: oneshot planners for classical problems, but not those of
+    this package."""
     return (
-        issubclass(engine, OneshotPlannerMixin)
-        and engine.supports(basic_classical_kind)
-        and not engine.supports(ProblemKind({"ACTION_BASED", "CONTINGENT"}, version=LATEST_PROBLEM_KIND_VERSION))
+        issubclass(engine, OneshotPlannerMixin) and engine.supports(basic_classical_kind) and not _is_of_package(engine)
+    )
+
+
+def _is_of_package(engine: type[Engine]) -> bool:
+    """Whether this package defines the class, one of its bases, or the engine that it is a meta-engine over."""
+    return any(base.__module__.partition(".")[0] == __package__ for base in engine.__mro__) or (
+        issubclass(engine, MetaEngine) and _is_of_package(engine._engine_class)  # type: ignore[attr-defined]
     )
 
 

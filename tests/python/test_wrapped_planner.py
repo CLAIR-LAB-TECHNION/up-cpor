@@ -67,6 +67,7 @@ def operator(precondition, *effects):
     return ClassicalTask.Operator(precondition, [ClassicalTask.Effect(*effect) for effect in effects])
 
 
+OF_PACKAGE = type("Derived", (type("Base", (engine_class(CLASSICAL),), {"__module__": "up_cpor.engine"}),), {})
 ONE_STEP = ClassicalTask(2, [0], [1], [operator([0], ([], [], [])), operator([0], ([], [1], []))])
 
 
@@ -91,8 +92,10 @@ def steps(problem):
     [
         (engine_class({"ACTION_BASED", "FLAT_TYPING"}), True),
         (engine_class({"ACTION_BASED"}), False),
-        (engine_class({*CLASSICAL, "CONTINGENT"}), False),
+        (engine_class({*CLASSICAL, "CONTINGENT"}), True),
         (OversubscriptionPlanner[engine_class(CLASSICAL)], True),
+        (OF_PACKAGE, False),
+        (OversubscriptionPlanner[OF_PACKAGE], False),
         (Grounder, False),
     ],
 )
