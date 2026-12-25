@@ -178,22 +178,32 @@ std::vector<int> FormulaPool::facts_of(Formula f) const {
 
 Formula FormulaPool::from_postfix(const std::vector<int>& tokens) {
   std::vector<Formula> stack;
+  std::vector<Formula> completed;  // by each token
+  completed.reserve(tokens.size());
   for (int token : tokens) {
     if (token >= 0) {
-      if (token / 2 >= facts()) throw std::invalid_argument("a formula names a fact that does not exist");
-      stack.emplace_back(Literal::from_code(token));
-      continue;
-    }
-    const std::size_t operands = token == kNot ? 1 : static_cast<std::size_t>((-2 - token) / 2);
-    if (stack.size() < operands) throw std::invalid_argument("an operator of a formula lacks an operand");
-    const auto first = stack.end() - static_cast<std::ptrdiff_t>(operands);
-    const std::vector<Formula> parts(first, stack.end());
-    stack.erase(first, stack.end());
-    if (token == kNot) {
-      stack.push_back(~parts.front());
+      const int part = token / 2 - facts();
+      if (part >= static_cast<int>(completed.size())) {
+        throw std::invalid_argument("a formula names a fact that does not exist");
+      }
+      if (part < 0) {
+        stack.emplace_back(Literal::from_code(token));
+      } else {
+        stack.push_back(token % 2 == 0 ? completed[part] : ~completed[part]);
+      }
     } else {
-      stack.push_back(token % 2 == 0 ? conjunction(parts) : disjunction(parts));
+      const std::size_t operands = token == kNot ? 1 : static_cast<std::size_t>((-2 - token) / 2);
+      if (stack.size() < operands) throw std::invalid_argument("an operator of a formula lacks an operand");
+      const auto first = stack.end() - static_cast<std::ptrdiff_t>(operands);
+      const std::vector<Formula> parts(first, stack.end());
+      stack.erase(first, stack.end());
+      if (token == kNot) {
+        stack.push_back(~parts.front());
+      } else {
+        stack.push_back(token % 2 == 0 ? conjunction(parts) : disjunction(parts));
+      }
     }
+    completed.push_back(stack.back());
   }
   if (stack.size() != 1) throw std::invalid_argument("the tokens are not one formula");
   return stack.front();

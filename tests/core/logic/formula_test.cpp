@@ -140,6 +140,19 @@ TEST_CASE("postfix notation") {
   CHECK_THROWS_AS(pool.from_postfix({6}), std::invalid_argument);
 }
 
+TEST_CASE("postfix notation names the parts that earlier tokens completed") {
+  FormulaPool pool(3);
+  const auto AND = &FormulaPool::conjunction_token, OR = &FormulaPool::disjunction_token;
+  const auto part = [](int token, bool value) { return Literal(3 + token, value).code(); };
+  const int P = p.code(), Q = q.code(), R = r.code();
+  const Formula both = pool.conjunction({p, q});
+  // (p and q) if and only if r, with p and q written once
+  CHECK(pool.from_postfix({P, Q, AND(2), (~r).code(), OR(2), part(2, false), R, OR(2), AND(2)}) ==
+        pool.conjunction({pool.disjunction({both, ~r}), pool.disjunction({~both, r})}));
+  CHECK(pool.from_postfix({P, part(0, true), AND(2)}) == Formula(p));
+  CHECK_THROWS_AS(pool.from_postfix({P, part(1, true), AND(2)}), std::invalid_argument);
+}
+
 TEST_CASE("truncating forgets the newer formulas only") {
   FormulaPool pool(3);
   const Formula kept = pool.conjunction({p, q});

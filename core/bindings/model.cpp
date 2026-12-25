@@ -116,8 +116,8 @@ void bind_model(py::module_& m) {
 
   py::class_<Problem, std::shared_ptr<Problem>>(
       m, "Problem",
-      "A ground problem. Formulas are passed in postfix notation: a list of literal codes, NOT, and n-ary "
-      "conjunction and disjunction tokens.")
+      "A ground problem. Formulas are passed in the postfix notation of FormulaPool: a list of literal codes, NOT, and "
+      "n-ary conjunction and disjunction tokens.")
       .def(py::init<std::vector<std::string>>(), py::arg("fact_names"))
       .def(
           "set_known",

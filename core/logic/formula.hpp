@@ -76,12 +76,15 @@ class FormulaPool {
   /// The facts that occur in `f`, in ascending order.
   std::vector<int> facts_of(Formula f) const;
 
-  /// Postfix notation: a non-negative token is a literal's code, the others are operators.
+  /// Postfix notation: a non-negative token is a literal's code, the others are operators. The numbers after the last
+  /// fact name the formulas that the tokens before this one completed, in their order, so that a part that occurs
+  /// several times is written once.
   static constexpr int kNot = -1;
   static constexpr int conjunction_token(int operands) { return -2 - 2 * operands; }
   static constexpr int disjunction_token(int operands) { return -3 - 2 * operands; }
   /// Throws std::invalid_argument if the tokens are not one formula over the facts of the pool.
   Formula from_postfix(const std::vector<int>& tokens);
+  /// Writes a part every time it occurs.
   std::vector<int> to_postfix(Formula f) const;
 
   /// The number of nodes. truncate() forgets the nodes added after the pool had `size` nodes, and with them
