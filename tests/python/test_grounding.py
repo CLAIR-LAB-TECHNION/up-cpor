@@ -364,6 +364,8 @@ UNSUPPORTED = {
     ),
     "comparison of numbers": (lambda pr: pr.add_goal(LE(Int(1), Int(2))), "operator LE"),
     "equality of numbers": (lambda pr: pr.add_goal(Equals(Int(1), Int(2))), "1 is used as an object|2 is used as"),
+    "quantifier over numbers": (lambda pr: pr.add_goal(Exists(P(A), Variable("i", IntType(0, 2)))), "type integer"),
+    "quantifier over truth values": (lambda pr: pr.add_goal(Forall(P(A), Variable("b", BoolType()))), "type bool"),
     "foreign object": (lambda pr: pr.add_goal(P(Object("c", THING))), "c is used as an object"),
     "missing initial value": (lambda pr: pr.add_fluent(Fluent("s", x=THING)), r"s\(a\) has no constant initial value"),
     "initial value that is an expression": (lambda pr: pr.set_initial_value(P(A), R()), r"p\(a\) has no constant"),

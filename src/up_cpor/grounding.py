@@ -342,6 +342,8 @@ class _Grounder:
     def _objects_of(self, object_type: Type) -> _Relation:
         """The objects of a type, as rows with one column."""
         if object_type not in self._types:
+            if not object_type.is_user_type():
+                raise UnsupportedProblem(f"a parameter or variable of the type {object_type}")
             objects = [self._manager.ObjectExp(o) for o in self._problem.objects(object_type)]
             self._types[object_type] = _Relation([(self._numbers[o],) for o in objects])
         return self._types[object_type]
