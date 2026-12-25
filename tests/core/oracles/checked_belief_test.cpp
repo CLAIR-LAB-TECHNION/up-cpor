@@ -21,9 +21,10 @@ struct Example {
     problem->initial.known.insert(~r);
     problem->initial.oneofs.push_back({p, q});
     problem->add_action("copy", Formula(true), {{p, r}, {~p, ~r}, {Formula(true), ~p}});
+    p_or_q = problem->formulas.disjunction({p, q});
     p_or_r = problem->formulas.disjunction({p, r});
     q_and_not_r = problem->formulas.conjunction({q, ~r});
-    not_r_and_p_or_q = problem->formulas.conjunction({~r, problem->formulas.disjunction({p, q})});
+    not_r_and_p_or_q = problem->formulas.conjunction({~r, p_or_q});
   }
 
   /// The check of a belief of type Tested.
@@ -34,7 +35,7 @@ struct Example {
   }
 
   std::shared_ptr<Problem> problem = std::make_shared<Problem>(std::vector<std::string>{"p", "q", "r"});
-  Formula p_or_r{true}, q_and_not_r{true}, not_r_and_p_or_q{true};
+  Formula p_or_q{true}, p_or_r{true}, q_and_not_r{true}, not_r_and_p_or_q{true};
 };
 
 struct Contradictory : ExplicitBelief {
@@ -67,12 +68,12 @@ struct Inattentive : ExplicitBelief {
   Ptr observe(Literal) const override { return std::make_shared<Inattentive>(*this); }
 };
 
-struct AnyWorld : ExplicitBelief {
+struct FirstWorld : ExplicitBelief {
   using ExplicitBelief::ExplicitBelief;
   std::optional<World> world(const std::vector<Literal>&, const std::vector<State>&) const override {
-    return worlds().back();
+    return worlds().front();
   }
-  std::optional<World> witness(Formula) const override { return worlds().back(); }
+  std::optional<World> witness(Formula) const override { return worlds().front(); }
 };
 
 struct NoWorld : ExplicitBelief {
@@ -95,14 +96,16 @@ TEST_CASE("right answers of a belief pass") {
   CHECK(start.entails(~r));
   CHECK(start.entails(example.q_and_not_r, {~p}));
   CHECK(start.known().contains(~r));
+  State only_p(3), only_r(3);
+  only_p.assign(p);
+  only_r.assign(r);
+  CHECK(start.world({p}) == World{only_p, only_p});
   const auto now = start.apply(0)->observe(r);
   CHECK(now->entails(~p));
   CHECK(now->known().contains(r));
-  World world{State(3), State(3)};
-  world.initial.assign(p);
-  world.current.assign(r);
+  const World world{only_p, only_r};
   CHECK(now->world({q}) == world);
-  CHECK_FALSE(now->world({}, {world.initial}));
+  CHECK_FALSE(now->world({}, {only_p}));
   CHECK(now->witness(q) == world);
   CHECK_FALSE(now->witness(r));
 }
@@ -128,7 +131,8 @@ TEST_CASE("known literals may be missing until a query without assumptions has p
   const CheckedBelief belief = example.check<Forgetful>();
   belief.entails(q, {~p});
   belief.entails(q);
-  CHECK_NOTHROW(belief.known());
+  belief.entails(example.p_or_q);
+  CHECK_FALSE(belief.known().contains(~r));
   belief.entails(~r);
   CHECK_THROWS_WITH_AS(belief.known(), "known() lacks not r, which entails() has proved; history: none",
                        std::logic_error);
@@ -140,16 +144,25 @@ TEST_CASE("known literals may be missing until a query without assumptions has p
 
 TEST_CASE("a world other than the determined one is caught") {
   const Example example;
-  const State only_p = ExplicitBelief(example.problem, 8, std::make_shared<Run>()).worlds().back().initial;
-  CHECK_THROWS_WITH_AS(example.check<AnyWorld>().world({~r, q}, {}),
-                       "world([not r, q]) is [p], now [p], but should be [q], now [q]; history: none",
+  const auto worlds = ExplicitBelief(example.problem, 8, std::make_shared<Run>()).worlds();
+  const State only_q = worlds.front().initial, only_p = worlds.back().initial;
+  CHECK_THROWS_WITH_AS(example.check<FirstWorld>().world({~r, p}),
+                       "world([not r, p]) is [q], now [q], but should be [p], now [p]; history: none",
                        std::logic_error);
-  CHECK_THROWS_WITH_AS(example.check<AnyWorld>().witness(r),
-                       "witness(r) is [p], now [p], but should be [q], now [q]; history: none", std::logic_error);
+  CHECK_THROWS_WITH_AS(example.check<FirstWorld>().witness(q),
+                       "witness(q) is [q], now [q], but should be [p], now [p]; history: none", std::logic_error);
+  CHECK_THROWS_WITH_AS(example.check<FirstWorld>().world({}, {only_p, only_q}),
+                       "world([], not [p], not [q]) is [q], now [q], but should be none; history: none",
+                       std::logic_error);
+  CHECK_THROWS_AS(example.check<FirstWorld>().witness(~r), std::logic_error);
   CHECK_THROWS_WITH_AS(example.check<NoWorld>().world({}, {only_p}),
                        "world([], not [p]) is none, but should be [q], now [q]; history: none", std::logic_error);
   CHECK_THROWS_AS(example.check<NoWorld>().witness(q), std::logic_error);
-  CHECK_THROWS_AS(example.check<AnyWorld>().witness(~r), std::logic_error);
+
+  const auto copied = example.check<Inattentive>().apply(0);
+  CHECK_THROWS_WITH_AS(copied->world({p}), "world([p]) is [p], now [p], but should be [p], now [r]; history: (copy)",
+                       std::logic_error);
+  CHECK_THROWS_AS(copied->witness(q), std::logic_error);
 }
 
 TEST_CASE("an exception of the belief passes through its check") {

@@ -53,6 +53,8 @@ TEST_CASE("wrong plans are caught") {
 TEST_CASE("a search that is wrongly said to be exhausted is caught") {
   CHECK_THROWS_WITH_AS(check({Outcome::Exhausted, {}, ""}),
                        "the planner found that there is no plan, but the oracle found the plan 0 1", std::logic_error);
+  const ClassicalTask goal_holds_already{2, {1}, {1}, {}};
+  CHECK_THROWS_AS(check({Outcome::Exhausted, {}, ""}, goal_holds_already), std::logic_error);
 }
 
 TEST_CASE("inconclusive answers are not compared") {
