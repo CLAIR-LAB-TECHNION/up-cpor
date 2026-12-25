@@ -7,11 +7,12 @@ from unified_planning.engines import PlanGenerationResultStatus as Status
 from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.engines.sequential_simulator import UPSequentialSimulator
 from unified_planning.environment import Environment
-from unified_planning.model import Fluent, InstantaneousAction
+from unified_planning.model import Fluent, InstantaneousAction, State
 from unified_planning.model.contingent import ContingentProblem, SensingAction
 from unified_planning.model.problem_kind import classical_kind
 from unified_planning.plans import ActionInstance, SequentialPlan
 
+from up_cpor import CREDITS
 from up_cpor.engine import ActionSelectionError, CPORImpl, CPORMetaEngineImpl, SDRMetaEngineImpl
 from up_cpor.simulator import SDRSimulator
 
@@ -44,7 +45,7 @@ class Search(Engine, OneshotPlannerMixin):
         if self.answer is not None:
             return PlanGenerationResult(self.answer, None, self.name)
         with UPSequentialSimulator(problem) as simulator:
-            paths = [(simulator.get_initial_state(), [])]
+            paths: list[tuple[State, list[ActionInstance]]] = [(simulator.get_initial_state(), [])]
             for state, path in paths:
                 if simulator.is_goal(state):
                     return PlanGenerationResult(Status.SOLVED_SATISFICING, SequentialPlan(path), self.name)
@@ -117,6 +118,17 @@ def test_a_problem_without_uncertainty_takes_one_classical_plan(factory):
     assert len(planner.engine.problems) == 1
     assert plan.root_node.action_instance.action is problem.action("go_left")
     assert plan.root_node.children == []
+
+
+@pytest.mark.parametrize("engine", [CPORMetaEngineImpl, SDRMetaEngineImpl])
+def test_the_credits(engine):
+    assert engine[Search].get_credits() is CREDITS
+
+
+def test_the_online_engine_closes_its_trace(tmp_path):
+    planner = SDRMetaEngineImpl[Search](two_doors(Environment()), trace_path=tmp_path / "trace")
+    planner.destroy()
+    assert planner._work.reporter._file.closed
 
 
 def test_parameters_that_are_not_ours_go_to_the_wrapped_engine():

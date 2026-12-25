@@ -241,7 +241,9 @@ def _explain(error: Exception) -> tuple[Status, str]:
 class _ContingentPlanner:
     """What the engines say about themselves."""
 
-    name: str
+    @property
+    def name(self) -> str:
+        raise NotImplementedError
 
     @staticmethod
     def supported_kind() -> ProblemKind:
@@ -400,8 +402,8 @@ class CPORImpl(_OfflinePlanner, Engine):
     name = "CPORPlanning"
 
     def __init__(self, *, _components: Components = DEFAULT_COMPONENTS, **parameters: Any):
-        Engine.__init__(self)  # type: ignore[no-untyped-call]
-        OneshotPlannerMixin.__init__(self)  # type: ignore[no-untyped-call]
+        Engine.__init__(self)
+        OneshotPlannerMixin.__init__(self)
         self.error_on_failed_checks = False  # solve() has a status for a problem that is not supported
         self._parameters = OfflineParameters.of(parameters)
         self._components = _components
@@ -423,7 +425,7 @@ class SDRImpl(_OnlinePlanner, Engine):
         _components: Components = DEFAULT_COMPONENTS,
         **parameters: Any,
     ):
-        Engine.__init__(self)  # type: ignore[no-untyped-call]
+        Engine.__init__(self)
         self.error_on_failed_checks = error_on_failed_checks
         ActionSelectorMixin.__init__(self, problem)
         self._start(problem, OnlineParameters.of(parameters), _components)
@@ -441,6 +443,10 @@ class _OverAnyEngine(MetaEngine):
     @staticmethod
     def is_compatible_engine(engine: type[Engine]) -> bool:
         return can_wrap(engine)
+
+    @staticmethod
+    def get_credits(**kwargs: Any) -> Credits:
+        return _ContingentPlanner.get_credits()
 
     @staticmethod
     def _supported_kind(engine: type[Engine]) -> ProblemKind:
@@ -465,7 +471,7 @@ class CPORMetaEngineImpl(_OverAnyEngine, _OfflinePlanner):
     def __init__(self, **parameters: Any):
         self._parameters, others = OfflineParameters.split(parameters)
         MetaEngine.__init__(self, **others)
-        OneshotPlannerMixin.__init__(self)  # type: ignore[no-untyped-call]
+        OneshotPlannerMixin.__init__(self)
         self.error_on_failed_checks = False  # solve() has a status for a problem that is not supported
 
     def destroy(self) -> None:
@@ -488,5 +494,5 @@ class SDRMetaEngineImpl(_OverAnyEngine, _OnlinePlanner):
         self._start(problem, own, self._components_for(problem.environment))
 
     def destroy(self) -> None:
-        super().destroy()
+        _OnlinePlanner.destroy(self)
         self.engine.destroy()
