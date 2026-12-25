@@ -1,0 +1,11 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+(define (domain medical)
+ (:requirements :strips :typing :contingent)
+ (:types dis)
+ (:predicates (ill ?d - dis) (curable ?d - dis) (healthy))
+ (:action test :parameters (?d - dis)
+   :observe (ill ?d))
+ (:action cure :parameters (?d - dis)
+   :precondition (and (ill ?d) (curable ?d))
+   :effect (healthy))
+)

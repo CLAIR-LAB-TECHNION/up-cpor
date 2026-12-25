@@ -1,8 +1,9 @@
-(define (domain doors)
+
+(define (domain doors) 
 
    (:requirements :strips :typing :contingent)
    (:types pos )
-   (:predicates (adj ?i ?j) (at ?i)  (opened ?i) )
+   (:predicates (adj ?i ?j) (at ?i)  (opened ?i)  )
 
    (:action sense-door
       :parameters (?i - pos ?j - pos )
@@ -15,3 +16,4 @@
       :effect  (and (not (at ?i)) (at ?j))
       )
 )
+
