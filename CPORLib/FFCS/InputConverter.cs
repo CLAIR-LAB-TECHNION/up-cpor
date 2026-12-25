@@ -125,7 +125,9 @@ namespace CPORLib.FFCS
                 List<PlNode> lSons = new List<PlNode>();
                 foreach (Formula fSub in cf.Operands)
                 {
-                    lSons.Add(Convert(fSub));
+                    PlNode converted = Convert(fSub);
+                    if (converted != null)
+                        lSons.Add(converted);
                 }
                 if (cf.Operator == "and")
                 {
@@ -146,14 +148,7 @@ namespace CPORLib.FFCS
                     lSons[i].next = lSons[i + 1];
 
                 if (lSons.Count > 0)
-                {
                     n.sons = lSons[0];
-                }
-                else
-                {
-                    // empty conjunction/disjunction is allowed; leave sons null so downstream treats it as TRUE/FALSE
-                    n.sons = null;
-                }
             }
             else
             { 

@@ -56,6 +56,8 @@ namespace CPORLib.Algorithms
             
             ExecutionData = new ExecutionData("", "", d, p, Options.DeadendStrategy);
 
+            GenericArraySet<Predicate>.Reset();
+            GroundedPredicateFactory.Reset();
             Problem.PrepareForPlanning();
 
             FF.ClearEfficientMemory();
@@ -261,9 +263,7 @@ namespace CPORLib.Algorithms
 
             BFSSolver solver = new BFSSolver();
 
-            // ManualSolve is disabled to avoid interactive fallback.
-            //List<Action> lActions = solver.ManualSolve(p, d, true);
-            List<Action> lActions = new List<Action>();
+            List<Action> lActions = solver.ManualSolve(p, d, true);
 
 
             List<string> lActionNames = new List<string>();

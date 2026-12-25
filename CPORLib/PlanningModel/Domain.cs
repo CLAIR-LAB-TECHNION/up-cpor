@@ -22,7 +22,7 @@ namespace CPORLib.PlanningModel
         public List<Predicate> Predicates { get; protected set; }
         public List<string> Functions { get; protected set; }
         public List<string> m_lAlwaysKnown { get; protected set; }
-        private List<string> m_lAlwaysConstant;
+        public List<string> m_lAlwaysConstant { get; private set; }
         private List<string> m_lObservable;
 
         public bool IsSimple { get; private set; }
@@ -54,10 +54,6 @@ namespace CPORLib.PlanningModel
             IsSimple = true;
             ContainsNonDeterministicActions = false;
             TypeHierarchy = new Dictionary<string, string>();
-
-            // Ensure the sentinel false predicate is part of the domain so knowledge variants
-            // generated later never reference an undeclared predicate.
-            AddPredicate(Utilities.FALSE_PREDICATE);
         }
 
 
@@ -140,36 +136,8 @@ namespace CPORLib.PlanningModel
             Constant c = new Constant(sType, sName);
             AddConstant(c);
         }
-
-        /// <summary>
-        /// Ensure that every type appearing in predicates has at least one constant.
-        /// This avoids downstream planners inventing undeclared placeholders (e.g., b1).
-        /// </summary>
-        public void EnsureConstantsForPredicateTypes()
-        {
-            HashSet<string> typesNeedingConstants = new HashSet<string>();
-            foreach (Predicate p in Predicates)
-            {
-                if (p is ParametrizedPredicate pp)
-                {
-                    foreach (Parameter param in pp.Parameters)
-                        typesNeedingConstants.Add(param.Type);
-                }
-            }
-            foreach (string t in typesNeedingConstants)
-            {
-                bool hasConstant = Constants.Any(c => c.Type == t);
-                if (!hasConstant)
-                {
-                    AddConstant(new Constant(t, t.ToLower() + "_0"));
-                }
-            }
-        }
         public void AddPredicate(Predicate p)
         {
-            // Avoid duplicating predicate declarations (by name).
-            if (ContainsPredicate(p.Name))
-                return;
             if(p is ParametrizedPredicate pp)
             {
                 ParametrizedPredicate ppNew = new ParametrizedPredicate(pp.Name);
@@ -1713,7 +1681,13 @@ namespace CPORLib.PlanningModel
                     lTaggedPredicates.Add(pRemove);
                 }
 
-                if (!AlwaysKnown(pp))
+                // Declare the knowledge-predicate family for every predicate, not
+                // only !AlwaysKnown ones: CreateTaggedProblem emits KGiven<p> for
+                // every predicate appearing in a tag state (unguarded), so later
+                // planner iterations reference KGiven atoms of AlwaysKnown
+                // predicates and FF dies on an undeclared predicate. Extra unused
+                // declarations are harmless.
+                if (true)
                 {
                     Predicate pK = pp.Clone();
                     pK.Name = "K" + pp.Name;
@@ -1823,7 +1797,12 @@ namespace CPORLib.PlanningModel
                     sw.WriteLine(")");
                 }
 
-                if (!AlwaysKnown(p))
+                // Declare the knowledge-predicate family for every predicate, not
+                // only !AlwaysKnown ones: later planner iterations (deadend/tag
+                // refinement writes) can emit KGiven<p> for predicates that were
+                // AlwaysKnown at declaration time, and FF then dies on an
+                // undeclared predicate. Extra unused declarations are harmless.
+                if (true)
                 {
                     /*
                     sw.Write("(K" + pp.Name);//write know predicate
@@ -1970,7 +1949,6 @@ namespace CPORLib.PlanningModel
 
         private void WriteConstants(StreamWriter sw)
         {
-            EnsureConstantsForPredicateTypes();
             sw.WriteLine("(:constants");
             foreach (Constant c in Constants)
                 sw.WriteLine(" " + c.FullString());
@@ -1979,7 +1957,6 @@ namespace CPORLib.PlanningModel
 
         private void WriteConstants(StreamWriter sw, int cMinMishaps, int cMishaps)
         {
-            EnsureConstantsForPredicateTypes();
             sw.WriteLine("(:constants");
             foreach (Constant c in Constants)
                 sw.WriteLine(" " + c.FullString());
@@ -2012,7 +1989,6 @@ namespace CPORLib.PlanningModel
 
         private void WriteConstants(StreamWriter sw, Dictionary<string, ISet<Predicate>> dTags)
         {
-            EnsureConstantsForPredicateTypes();
             sw.WriteLine("(:constants");
             foreach (Constant c in Constants)
                 sw.WriteLine(" " + c.FullString());
@@ -2121,22 +2097,26 @@ namespace CPORLib.PlanningModel
             }
             return aBestMatch;
         }
+        private Constant ResolveBindingConstant(string sParameterType, string sConstantName)
+        {
+            foreach (Constant c in Constants)
+            {
+                if (c.Name == sConstantName && (sParameterType == "" || ParentOf(sParameterType, c.Type)))
+                    return c;
+            }
+            return null;
+        }
+
         private Dictionary<Parameter, Constant> GetBindings(ParametrizedAction pa, string[] asAction)
         {
-            // Bind each parameter to a constant, allowing subtype constants (e.g., parameter type object_, constant type container).
             if (pa.Parameters.Count > asAction.Length - 1)//last parameter can be theUtilities.TAG of a KW action
                 return null;
             Dictionary<Parameter, Constant> dBindings = new Dictionary<Parameter, Constant>();
             for (int iParameter = 0; iParameter < pa.Parameters.Count; iParameter++)
             {
-                string sParameterType = pa.Parameters[iParameter].Type;
-                string sConstantName = asAction[iParameter + 1];
-
-                // Find an existing constant whose type is compatible (subtype) with the parameter type.
-                Constant c = Constants.FirstOrDefault(k => k.Name == sConstantName && ParentOf(sParameterType, k.Type));
+                Constant c = ResolveBindingConstant(pa.Parameters[iParameter].Type, asAction[iParameter + 1]);
                 if (c == null)
                     return null;
-
                 dBindings[pa.Parameters[iParameter]] = c;
             }
             return dBindings;

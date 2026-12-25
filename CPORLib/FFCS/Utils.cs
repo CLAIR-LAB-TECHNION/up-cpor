@@ -17,8 +17,15 @@ namespace CPORLib.FFCS
     {
 
         public static int MAX_CONSTANTS = 20000;
-        public static int MAX_PREDICATES = 50;
-        public static int MAX_TYPES = 50;
+        // The original FF port uses a very small fixed predicate table. The
+        // tagged contingent compilation easily exceeds that on the complex test
+        // domains, especially once negative-precondition translation introduces
+        // additional auxiliary predicates.
+        public static int MAX_PREDICATES = 65536;
+        // Same story as MAX_PREDICATES: FF infers one "type" per predicate
+        // inertia class, and declaring the full knowledge-predicate family
+        // (K/KN/KGiven per predicate) overflows the original bound of 50.
+        public static int MAX_TYPES = 512;
         public static int MAX_ARITY = 5;
         public static int MAX_VARS = 15;
 
@@ -26,7 +33,7 @@ namespace CPORLib.FFCS
         public static int MAX_TYPE = 20000;
 
 
-        public static  int MAX_OPERATORS = 50;
+        public static int MAX_OPERATORS = 16384;
 
 
         /* in DNF: AND with OR - sons - collect 'hitting set':
@@ -41,7 +48,7 @@ namespace CPORLib.FFCS
         public static  int MAX_TYPE_INTERSECTIONS = 10;
 
 
-        public static  int MAX_RELEVANT_FACTS = 100000;
+        public static  int MAX_RELEVANT_FACTS = 500000;
 
 
         public static int MAX_PLAN_LENGTH = 2000;
@@ -128,10 +135,9 @@ namespace CPORLib.FFCS
         }
         //public static int  GET_CONSTANT( val, pointer ) ( val >= 0 ) ? val : pointer.inst_table[DECODE_VAR( val )]
 
-        static Random rnd = new Random();
         public static int random(int max)
         {
-            return rnd.Next(max);
+            return Tools.RandomGenerator.Next(max);
         }
 
         public static void Exit(int iCode)
@@ -1700,7 +1706,7 @@ namespace CPORLib.FFCS
         public void Init(int i, int iSize, T tInit)
         {
             if (iSize < 1000)
-                Array[i] = new DenseArray<T>(iSize);
+                Array[i] = new DenseArray<T>(iSize, tInit);
             else
                 Array[i] = new SparseArray<T>(iSize, tInit);
         }
@@ -1762,6 +1768,8 @@ namespace CPORLib.FFCS
         public SparseArray(int iSize)
         {
             Size = iSize;
+            Values = new Dictionary<int, T>();
+            InitValue = default(T);
         }
         public SparseArray(int iSize, T vInit)
         {
