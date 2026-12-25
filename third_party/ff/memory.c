@@ -97,6 +97,22 @@ void *checked_calloc( size_t n, size_t size )
 
 
 
+void *checked_realloc( void *p, size_t n, size_t size )
+
+{
+
+  void *result = realloc( p, n * size );
+
+  if ( !result ) {
+    out_of_memory();
+  }
+
+  return result;
+
+}
+
+
+
 void make_state( State *S, int n )
 
 {
@@ -148,8 +164,6 @@ PlanHashEntry *new_PlanHashEntry( void )
 {
 
   PlanHashEntry *result = ( PlanHashEntry * ) checked_calloc( 1, sizeof( PlanHashEntry ) );
-
-  result->next_step = NULL;
 
   result->next = NULL;
 

@@ -128,6 +128,12 @@ PlanHashEntry_pointer lplan_hash_entry[PLAN_HASH_SIZE];
 
 
 
+/* the states that the current serial plan goes through, by step
+ */
+PlanHashEntry_pointer *lplan_states;
+
+
+
 /* search space
  */
 BfsNode *lbfs_space_head, *lbfs_space_had;
@@ -178,7 +184,8 @@ Bool do_enforced_hill_climbing( void )
     for ( i = 0; i < PLAN_HASH_SIZE; i++ ) {
       lplan_hash_entry[i] = NULL;
     }
-    hash_plan_state( &ginitial_state, 0 );
+    make_space_in_plan( 0 );
+    lplan_states[0] = hash_plan_state( &ginitial_state, 0 );
     
     lehc_space_head = new_EhcNode();
     lehc_space_end = lehc_space_head;
@@ -291,7 +298,7 @@ Bool search_for_better_state( State *S, int h, State *S_, int *h_ )
   reset_ehc_hash_entrys();
   free( tmp );
 
-  extract_plan_fragment( S );
+  extract_plan_fragment();
 
   source_to_dest( S_, &(lehc_current_start->S) );
   *h_ = h__;
@@ -576,58 +583,59 @@ void reset_ehc_hash_entrys( void )
 
 
 
-void extract_plan_fragment( State *S )
+void extract_plan_fragment( void )
 
 {
 
   EhcNode *i;
-  int ops[MAX_PLAN_LENGTH], num_ops;
-  State_pointer states[MAX_PLAN_LENGTH];
-  int j;
-  PlanHashEntry *start = NULL, *i_ph;
+  PlanHashEntry *start = NULL;
+  int j, num_ops = 0;
 
-  num_ops = 0;
+  /* the new part of the plan starts in the last state that the plan already
+   * goes through; what the plan did after that state is dropped
+   */
   for ( i = lehc_current_start; i; i = i->father ) {
     if ( (start = plan_state_hashed( &(i->S) )) != NULL ) {
-      for ( i_ph = start->next_step; i_ph; i_ph = i_ph->next_step ) {
-	i_ph->step = -1;
+      for ( j = start->step + 1; j <= gnum_plan_ops; j++ ) {
+	lplan_states[j]->step = -1;
       }
       gnum_plan_ops = start->step;
       break;
     }
-    if ( num_ops == MAX_PLAN_LENGTH ) {
-      printf("\nincrease MAX_PLAN_LENGTH! currently %d\n\n",
-	     MAX_PLAN_LENGTH);
-      exit( 1 );
-    }
-    states[num_ops] = &(i->S);
-    ops[num_ops++] = i->op;
-  }
-  if ( !start ) {
-    start = plan_state_hashed( S );
-    if ( !start ) {
-      printf("\n\ncurrent start state not hashed! debug me!\n\n");
-      exit( 1 );
-    }
-    if ( start->step == -1 ) {
-      printf("\n\ncurrent start state marked removed from plan! debug me!\n\n");
-      exit( 1 );
-    }
+    num_ops++;
   }
 
-  for ( j = num_ops - 1; j > -1; j-- ) {
-    if ( gnum_plan_ops == MAX_PLAN_LENGTH ) {
-      printf("\nincrease MAX_PLAN_LENGTH! currently %d\n\n",
-	     MAX_PLAN_LENGTH);
-      exit( 1 );
-    }
-    start->next_step = hash_plan_state( states[j], gnum_plan_ops + 1 );
-    start = start->next_step;
-    gplan_ops[gnum_plan_ops++] = ops[j];
+  make_space_in_plan( gnum_plan_ops + num_ops );
+  j = gnum_plan_ops + num_ops;
+  for ( i = lehc_current_start; j > gnum_plan_ops; i = i->father ) {
+    gplan_ops[j-1] = i->op;
+    lplan_states[j] = hash_plan_state( &(i->S), j );
+    j--;
   }
+  gnum_plan_ops += num_ops;
 
 }
 
+
+
+/* makes gplan_ops and lplan_states large enough for a plan of this length
+ */
+void make_space_in_plan( int num_ops )
+
+{
+
+  static int max_ops = 0;
+
+  if ( num_ops < max_ops ) {
+    return;
+  }
+
+  max_ops = 2 * num_ops + 1;
+  gplan_ops = ( int * ) checked_realloc( gplan_ops, max_ops, sizeof( int ) );
+  lplan_states = ( PlanHashEntry_pointer * )
+    checked_realloc( lplan_states, max_ops, sizeof( PlanHashEntry_pointer ) );
+
+}
 
 
 
@@ -647,10 +655,6 @@ PlanHashEntry *hash_plan_state( State *S, int step )
   }
 
   if ( h ) {
-    if ( h->step != -1 ) {
-      printf("\n\nreencountering a state that is already in plan! debug me\n\n");
-      exit( 1 );
-    }
     h->step = step;
     return h;
   }
@@ -879,22 +883,17 @@ void extract_plan( BfsNode *last )
 {
 
   BfsNode *i;
-  int ops[MAX_PLAN_LENGTH], num_ops;
   int j;
 
-  num_ops = 0;
-  for ( i = last; i->op != -1; i = i->father ) {
-    if ( num_ops == MAX_PLAN_LENGTH ) {
-      printf("\nincrease MAX_PLAN_LENGTH! currently %d\n\n",
-	     MAX_PLAN_LENGTH);
-      exit( 1 );
-    }
-    ops[num_ops++] = i->op;
+  gnum_plan_ops = 0;
+  for ( i = last; i->father; i = i->father ) {
+    gnum_plan_ops++;
   }
 
-  gnum_plan_ops = 0;
-  for ( j = num_ops - 1; j > -1; j-- ) {
-    gplan_ops[gnum_plan_ops++] = ops[j];
+  make_space_in_plan( gnum_plan_ops );
+  j = gnum_plan_ops;
+  for ( i = last; i->father; i = i->father ) {
+    gplan_ops[--j] = i->op;
   }
 
 }

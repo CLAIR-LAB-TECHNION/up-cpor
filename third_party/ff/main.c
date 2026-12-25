@@ -193,7 +193,7 @@ int gnum_in_plan_E;
 
 /* always stores (current) serial plan
  */
-int gplan_ops[MAX_PLAN_LENGTH];
+int *gplan_ops;
 int gnum_plan_ops = 0;
 
 

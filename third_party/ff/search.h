@@ -90,7 +90,8 @@ void reset_ehc_hash_entrys( void );
 
 
 
-void extract_plan_fragment( State *S );
+void extract_plan_fragment( void );
+void make_space_in_plan( int num_ops );
 PlanHashEntry *hash_plan_state( State *S, int step );
 PlanHashEntry *plan_state_hashed( State *S );
 

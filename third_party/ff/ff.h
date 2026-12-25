@@ -66,7 +66,6 @@
 
 
 #include <stdlib.h>
-#include <stdio.h>
 
 
 
@@ -130,24 +129,6 @@
  * to make state sums fit into a single integer
  */
 #define BIG_INT 1500000
-
-
-
-
-
-
-
-/******************************************
- * DOMAIN STRUCTURE AND SEARCHING LIMITS *
- ******************************************/
-
-
-
-
-
-
-
-#define MAX_PLAN_LENGTH 2000
 
 
 
@@ -434,7 +415,6 @@ typedef struct _PlanHashEntry {
    * -1 means that this state is no longer contained in plan
    */
   int step;
-  struct _PlanHashEntry *next_step;
 
   struct _PlanHashEntry *next;
 
@@ -623,7 +603,7 @@ extern int gnum_in_plan_E;
 
 /* always stores (current) serial plan
  */
-extern int gplan_ops[MAX_PLAN_LENGTH];
+extern int *gplan_ops;
 extern int gnum_plan_ops;
 
 
