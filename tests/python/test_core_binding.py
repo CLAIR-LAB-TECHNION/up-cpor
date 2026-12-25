@@ -6,7 +6,7 @@ import gc
 import pytest
 
 from up_cpor import _core
-from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Formula, Literal, Problem, State
+from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Formula, Literal, LiteralSet, Problem, State
 
 P, Q = Literal(0, True), Literal(1, True)
 AND2, OR2 = _core.conjunction_token(2), _core.disjunction_token(2)
@@ -47,10 +47,14 @@ def test_problem_round_trip():
         lambda pr: pr.add_oneof([Literal(2, True)]),
         lambda pr: pr.add_sensing_action("s", TRUE, 2),
         lambda pr: pr.add_action("a", TRUE, [(TRUE, Literal(-1, True))]),
+        lambda pr: pr.is_hidden(2),
         lambda pr: State([True])[1],
+        lambda pr: LiteralSet(1, [Literal(1, True)]),
+        lambda pr: Literal(1, True) in LiteralSet(1, []),
+        lambda pr: pr.progress(2, State([True, True])),
     ],
 )
-def test_facts_are_checked(call):
+def test_facts_and_actions_are_checked(call):
     with pytest.raises(IndexError):
         call(problem())
 

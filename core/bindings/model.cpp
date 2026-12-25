@@ -17,27 +17,27 @@ namespace {
 
 using Postfix = std::vector<int>;
 
-void check_literal(const Problem& problem, Literal l) {
-  if (l.fact() < 0 || l.fact() >= problem.facts()) throw py::index_error("no such fact");
+void check_fact(int fact, int facts) {
+  if (fact < 0 || fact >= facts) throw py::index_error("no such fact");
 }
 
 void add_action(Problem& problem, std::string name, const Postfix& precondition,
                 const std::vector<std::pair<Postfix, Literal>>& effects) {
   std::vector<Effect> parsed;
   for (const auto& [condition, literal] : effects) {
-    check_literal(problem, literal);
+    check_fact(literal.fact(), problem.facts());
     parsed.push_back({problem.formulas.from_postfix(condition), literal});
   }
   problem.add_action(std::move(name), problem.formulas.from_postfix(precondition), parsed);
 }
 
 void add_sensing_action(Problem& problem, std::string name, const Postfix& precondition, int observed) {
-  check_literal(problem, {observed, true});
+  check_fact(observed, problem.facts());
   problem.add_sensing_action(std::move(name), problem.formulas.from_postfix(precondition), observed);
 }
 
 void add_oneof(Problem& problem, std::vector<Literal> literals) {
-  for (Literal l : literals) check_literal(problem, l);
+  for (Literal l : literals) check_fact(l.fact(), problem.facts());
   problem.initial.oneofs.push_back(std::move(literals));
 }
 
@@ -63,11 +63,17 @@ void bind_model(py::module_& m) {
   py::class_<LiteralSet>(m, "LiteralSet")
       .def(py::init([](int facts, const std::vector<Literal>& literals) {
              LiteralSet set(facts);
-             for (Literal l : literals) set.insert(l);
+             for (Literal l : literals) {
+               check_fact(l.fact(), facts);
+               set.insert(l);
+             }
              return set;
            }),
            py::arg("facts"), py::arg("literals"))
-      .def("__contains__", &LiteralSet::contains);
+      .def("__contains__", [](const LiteralSet& set, Literal l) {
+        check_fact(l.fact(), set.facts());
+        return set.contains(l);
+      });
 
   py::class_<State>(m, "State")
       .def(py::init([](const std::vector<bool>& values) {
@@ -79,7 +85,7 @@ void bind_model(py::module_& m) {
       .def("__len__", &State::facts)
       .def("__getitem__",
            [](const State& state, int fact) {
-             if (fact < 0 || fact >= state.facts()) throw py::index_error("no such fact");
+             check_fact(fact, state.facts());
              return state[fact];
            })
       .def(
@@ -116,7 +122,7 @@ void bind_model(py::module_& m) {
       .def(
           "set_known",
           [](Problem& p, Literal l) {
-            check_literal(p, l);
+            check_fact(l.fact(), p.facts());
             p.initial.known.insert(l);
           },
           py::arg("literal"), "Makes a literal true in every initial state.")
@@ -132,7 +138,13 @@ void bind_model(py::module_& m) {
           "set_goal", [](Problem& p, const Postfix& f) { p.goal = p.formulas.from_postfix(f); }, py::arg("formula"))
       .def(
           "postfix", [](const Problem& p, Formula f) { return p.formulas.to_postfix(f); }, py::arg("formula"))
-      .def("is_hidden", &Problem::is_hidden, py::arg("fact"))
+      .def(
+          "is_hidden",
+          [](const Problem& p, int fact) {
+            check_fact(fact, p.facts());
+            return p.is_hidden(fact);
+          },
+          py::arg("fact"))
       .def(
           "holds", [](const Problem& p, Formula f, const State& s) { return holds(p.formulas, f, s); },
           py::arg("formula"), py::arg("state"))
