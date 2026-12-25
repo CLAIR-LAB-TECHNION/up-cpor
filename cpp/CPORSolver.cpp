@@ -589,7 +589,7 @@ void CPORSolver::close_node_and_propagate(int node_idx) {
         // OR parent: solved with its child, or searched exhaustively if the child failed.
         if (node_pool[node_idx].is_solved) {
             node_pool[parent_idx].is_solved = true;
-            node_pool[parent_idx].history_dependent = node_pool[node_idx].history_dependent;
+            node_pool[parent_idx].history_dependent = node_pool[parent_idx].history_dependent || node_pool[node_idx].history_dependent;
             if (!node_pool[parent_idx].history_dependent) {
                 solved_cache[node_pool[parent_idx].state] = parent_idx;
             }
@@ -986,8 +986,11 @@ bool CPORSolver::solve_cpor_loop(int root_idx) {
                 // The precondition must hold for the real belief: known in the
                 // belief, or entailed by the history. Otherwise sense what
                 // blocks it, or plan to identify the world first.
-                if (!Evaluator::evaluate(action.precondition_rpn, cursor_belief, EvalMode::PESSIMISTIC) &&
-                    !wrapped_belief.is_entailed_by_history(action.precondition_rpn, problem)) {
+                bool pre_known = Evaluator::evaluate(action.precondition_rpn, cursor_belief, EvalMode::PESSIMISTIC);
+                if (!pre_known && wrapped_belief.is_entailed_by_history(action.precondition_rpn, problem)) {
+                    // Proved from this history only, so the node must not be reused by belief.
+                    node_pool[cursor_idx].history_dependent = true;
+                } else if (!pre_known) {
                     if (try_resolve_via_sensing_branch(cursor_idx, action_id, cursor_belief, problem, open_stack)) {
                         branched = true;
                     } else {
