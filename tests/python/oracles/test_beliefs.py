@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The two exact beliefs, on cases made by hand and compared with each other on random ones."""
 
+from itertools import combinations
+
 import pytest
 import z3
 
@@ -199,6 +201,22 @@ def test_queries_keep_the_deadline(belief_of):
             query(Formula(Literal(0, True)))
     with pytest.raises(_core.Interrupted):
         belief.world([])
+
+
+def test_the_deadline_stops_the_solver():
+    holes = 9
+    problem = Problem([f"pigeon {i} is in hole {j}" for i in range(holes + 1) for j in range(holes)])
+    pigeons = [[Literal(i * holes + j, True) for j in range(holes)] for i in range(holes + 1)]
+    for pigeon in pigeons:
+        problem.add_oneof(pigeon)
+    for one, other in combinations(pigeons, 2):
+        for p, q in zip(one, other, strict=True):
+            problem.add_constraint([(~p).code, (~q).code, _core.disjunction_token(2)])
+    run = Run()
+    belief = bmc_belief(problem, run)
+    run.deadline.start(0.05)
+    with pytest.raises(_core.Interrupted):
+        belief.consistent()  # takes many seconds without a deadline
 
 
 def test_a_solver_without_an_answer_proves_nothing(monkeypatch):

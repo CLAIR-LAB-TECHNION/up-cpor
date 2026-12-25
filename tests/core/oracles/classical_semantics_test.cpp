@@ -21,6 +21,9 @@ TEST_CASE("the conditions of an operator read the state before it") {
   const ClassicalTask::Operator swap{{}, {{{0}, {1}, {0}}, {{1}, {0}, {1}}}};
   CHECK(progress(swap, state_of({0})) == state_of({1}));
   CHECK(progress(swap, state_of({1})) == state_of({0}));
+
+  const ClassicalTask::Operator clear_both{{}, {{{0}, {}, {0}}, {{0}, {}, {1}}}};
+  CHECK(progress(clear_both, state_of({0, 1})) == state_of({}));
 }
 
 TEST_CASE("an operator adds after it deletes") {

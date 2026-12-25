@@ -71,6 +71,7 @@ TEST_CASE("few worlds among many hidden facts are found quickly") {
   constexpr int kDerived = 100, kOneof = 32, kFree = 3;
   const auto problem = problem_with_facts(kDerived + kOneof + kFree);
   FormulaPool& formulas = problem->formulas;
+  std::vector<Formula> definitions;
   Rng rng(1);
   const auto random_literal = [&] {
     const int fact = kDerived + static_cast<int>(rng.below(kOneof + kFree));
@@ -78,13 +79,16 @@ TEST_CASE("few worlds among many hidden facts are found quickly") {
   };
   for (int fact = 0; fact < kDerived; ++fact) {  // is the conjunction of two facts that come later
     const Literal p(fact, true), q = random_literal(), r = random_literal();
-    problem->initial.constraints.push_back(formulas.disjunction({~p, formulas.conjunction({q, r})}));
-    problem->initial.constraints.push_back(formulas.disjunction({p, ~q, ~r}));
+    definitions.push_back(formulas.disjunction({~p, formulas.conjunction({q, r})}));
+    definitions.push_back(formulas.disjunction({p, ~q, ~r}));
   }
   std::vector<Literal>& oneof = problem->initial.oneofs.emplace_back();
   for (int i = 0; i < kOneof; ++i) oneof.emplace_back(kDerived + i, true);
   const auto run = std::make_shared<Run>();
   run->deadline.start(30.0);
+  problem->initial.constraints = definitions;
+  CHECK(ExplicitBelief(problem, 256, run).worlds().size() == 32 * 8);
+  problem->initial.constraints = {formulas.conjunction(definitions)};
   CHECK(ExplicitBelief(problem, 256, run).worlds().size() == 32 * 8);
 }
 
