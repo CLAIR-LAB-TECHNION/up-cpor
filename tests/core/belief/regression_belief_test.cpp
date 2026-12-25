@@ -8,7 +8,7 @@
 #include <string>
 #include <utility>
 
-#include "core/failing_allocation.hpp"
+#include "core/allocations.hpp"
 #include "core/small_stack.hpp"
 #include "model/transition.hpp"
 #include "oracles/checked_belief.hpp"

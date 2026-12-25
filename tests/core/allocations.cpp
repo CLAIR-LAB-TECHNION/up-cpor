@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "core/failing_allocation.hpp"
+#include "core/allocations.hpp"
 
 #include <cstdlib>
 #include <new>
