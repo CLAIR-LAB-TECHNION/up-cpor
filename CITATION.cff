@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cff-version: 1.2.0
+message: If you use up-cpor, please cite the papers that describe its algorithms.
+title: up-cpor
+type: software
+license: GPL-3.0-or-later
+repository-code: https://github.com/CLAIR-LAB-TECHNION/up-cpor
+authors:
+  - {family-names: Azran, given-names: Guy, affiliation: Technion - Israel Institute of Technology}
+  - {family-names: Horen, given-names: Hallel, affiliation: Technion - Israel Institute of Technology}
+  - {family-names: Socher, given-names: Maya, affiliation: Technion - Israel Institute of Technology}
+  - {family-names: Bebin, given-names: Daria, affiliation: Technion - Israel Institute of Technology}
+  - {family-names: Adi, given-names: Shaked, affiliation: Technion - Israel Institute of Technology}
+references:
+  - type: article
+    title: Computing Contingent Plan Graphs using Online Planning
+    authors:
+      - {family-names: Maliah, given-names: Shlomi}
+      - {family-names: Komarnitski, given-names: Radimir}
+      - {family-names: Shani, given-names: Guy}
+    journal: ACM Transactions on Autonomous and Adaptive Systems
+    volume: 16
+    issue: 1
+    year: 2022
+    doi: 10.1145/3488903
+  - type: article
+    title: Replanning in Domains with Partial Information and Sensing Actions
+    authors:
+      - {family-names: Brafman, given-names: Ronen I.}
+      - {family-names: Shani, given-names: Guy}
+    journal: Journal of Artificial Intelligence Research
+    volume: 45
+    start: 565
+    end: 600
+    year: 2012
+    doi: 10.1613/jair.3711
