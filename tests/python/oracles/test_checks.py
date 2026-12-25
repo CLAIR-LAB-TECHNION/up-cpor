@@ -3,8 +3,9 @@
 
 import pytest
 
+from oracles import testing
 from oracles.bmc_belief import BmcBelief
-from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Formula, Literal, Problem, Run, testing
+from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Formula, Literal, Problem, Run
 
 
 def test_a_belief_in_python_is_checked():

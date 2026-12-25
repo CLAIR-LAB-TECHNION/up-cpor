@@ -3,8 +3,9 @@
 
 import pytest
 
+from oracles import testing
 from oracles.bmc_belief import BmcBelief
-from up_cpor._core import Formula, Literal, RegressionBelief, Run, testing
+from up_cpor._core import Formula, Literal, RegressionBelief, Run
 
 
 @pytest.mark.parametrize("seed", range(8))

@@ -6,9 +6,10 @@ from itertools import combinations
 import pytest
 import z3
 
+from oracles import testing
 from oracles.bmc_belief import BmcBelief
 from up_cpor import _core
-from up_cpor._core import Belief, Formula, Literal, LiteralSet, Problem, Run, State, World, testing
+from up_cpor._core import Belief, Formula, Literal, LiteralSet, Problem, Run, State, World
 
 TRUE = [_core.conjunction_token(0)]
 
