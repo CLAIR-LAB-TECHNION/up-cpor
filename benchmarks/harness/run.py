@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """One run: solve one problem once in this process and write the result as JSON.
 
-Fields of the result:
+What is known before solve() is written before it, for the case that the run is killed. Fields of the result:
 
-* `status`, and in `set_by` whether the "planner" returned it or the "harness" set it. The harness sets EXCEPTION here,
-  and TIMEOUT, MEMOUT and CRASH in the driver;
+* `status`, which only the final result has, and in `set_by` whether the "planner" returned it or the "harness" set it.
+  The harness sets EXCEPTION here, and TIMEOUT, MEMOUT and CRASH in the driver;
 * `plan`: the nodes of a `PlanGraph`, or null;
 * `phases`: seconds of wall time per phase;
 * `metrics`, `log_messages`: what the planner put into its result;
@@ -100,6 +100,7 @@ def _solve(arguments: argparse.Namespace, result: dict[str, Any]) -> None:
         planner: Any = adapter.planner(parameters, not arguments.no_support_check)
     supported = bool(planner.supports(problem.kind))
     result["declared_supported"] = supported
+    arguments.out.write_text(json.dumps(result))
 
     options: dict[str, Any] = {}
     if arguments.timeout is not None:

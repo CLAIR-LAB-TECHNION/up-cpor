@@ -139,7 +139,8 @@ class Driver:
         run: dict[str, Any] = {"configuration": job.configuration.name, "problem": job.problem.name, "seed": job.seed}
         first = _read(replace(job, seed=0).folder(self._results) / "run.json")
         if job.seed > 0 and first is not None and first["set_by"] == "harness" and first["status"] in LIMITS:
-            result = run | _killed(first["status"], "not run, because seed 0 ended this way")
+            error = "not run, because seed 0 ended this way"
+            result = run | _killed(first["status"], error, first["declared_supported"])
             _write(folder / "run.json", result)
             return result
 
@@ -150,8 +151,10 @@ class Driver:
         execution = self._run(job, folder, command, "log.txt")
         if self._stop.is_set():
             return None
-        written = _read(output) if execution.exceeded is None else None
-        result = written or _killed(execution.exceeded or "CRASH", f"no result; exit code {execution.returncode}")
+        result = _read(output) or {}
+        if execution.exceeded or "status" not in result:
+            error = f"no result; exit code {execution.returncode}"
+            result = _killed(execution.exceeded or "CRASH", error, result.get("declared_supported"))
         result |= run | {
             "command": command,
             "wall_seconds": execution.seconds,
@@ -189,12 +192,13 @@ class Driver:
         )
 
 
-def _killed(status: str, error: str) -> dict[str, Any]:
-    """The result of a run that wrote none."""
+def _killed(status: str, error: str, declared_supported: bool | None) -> dict[str, Any]:
+    """The result of a run that wrote none, or that was killed."""
     return {
         "status": status,
         "set_by": "harness",
         "error": error,
+        "declared_supported": declared_supported,
         "plan": None,
         "phases": {},
         "returncode": None,

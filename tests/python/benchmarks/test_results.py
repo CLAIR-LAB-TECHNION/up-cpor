@@ -109,20 +109,25 @@ def slowed(run: Run, seconds: float) -> Run:
         ("wrong_answers", [INVALID, replace(VALID, verdict="inconclusive")], None),
         ("crashes", [VALID, KILLED], 2),
         ("crashes", [SIGNAL, RAISED], 1),
+        ("crashes", [VALID, *configured("address_space", RAISED)], 2),
         ("failure_evidence", [SIGNAL], None),
         ("unsolvable_problems", [VALID], None),
         ("unsolvable_problems", [replace(GAVE_UP, problem=UNSOLVABLE)], 2),
         ("unsolvable_problems", [replace(r, problem=UNSOLVABLE) for r in (GAVE_UP, OWN_TIMEOUT)], 0),
         ("rejections", [replace(ENDED, problem=REJECTED, status="UNSUPPORTED_PROBLEM")], 1),
         ("rejections", [replace(VALID, problem=REJECTED)], 0),
+        ("rejections", [replace(VALID, problem=problem("p", expected=("UNSUPPORTED_PROBLEM", *SOLVED)))], None),
         ("timeouts", [], None),
         ("timeouts", configured("timeouts", VALID), None),
         ("timeouts", configured("timeouts", OWN_TIMEOUT), 2),
         ("timeouts", configured("timeouts", slowed(OWN_TIMEOUT, 11)), 1),
+        ("timeouts", configured("timeouts", slowed(VALID, 21)), 0),
         ("timeouts", configured("timeouts", KILLED), 0),
         ("memory_exhaustion", configured("address_space", VALID), None),
         ("memory_exhaustion", configured("address_space", RAISED, replace(ENDED, status="MEMOUT")), 1),
         ("memory_exhaustion", configured("address_space", RAISED, SIGNAL), 0),
+        ("memory_exhaustion", configured("address_space", replace(RAISED, returncode=-11)), 0),
+        ("memory_exhaustion", configured("address_space", replace(KILLED, status="MEMOUT", returncode=0)), 0),
         ("seed_evidence", [VALID, replace(VALID, plan_digest="y")], None),
         ("nondeterministic_plans", [VALID], None),
         ("nondeterministic_plans", [VALID, *configured("repeated", VALID)], 2),
@@ -149,9 +154,10 @@ def slowed(run: Run, seconds: float) -> Run:
         ("declared_support", configured("unchecked", on("a", VALID, "probes"), on("b", INVALID, "probes")), 0),
         (
             "declared_support",
-            configured("unchecked", on("a", VALID, "probes"), on("b", INVALID, "probes", declared_supported=False)),
+            configured("unchecked", on("a", VALID, "probes"), on("b", KILLED, "probes", declared_supported=False)),
             2,
         ),
+        ("declared_support", configured("unchecked", on("a", KILLED, "probes", declared_supported=None)), None),
         ("engine_parameters", [VALID], None),
         (
             "engine_parameters",
@@ -192,6 +198,8 @@ def test_rules_on_top_of_the_score() -> None:
     assert "was not solved" in rules(VALID, KILLED)[0]
     assert "needs 2.9 GB" in rules(replace(VALID, peak_rss_mb=3000.0))[0]
     assert "the baseline 0.40 s" in rules(VALID, *configured("baseline", slowed(VALID, 0.4)))[0]
+    unsolvable = replace(GAVE_UP, problem=problem("stuck", solvable=False))
+    assert rules(unsolvable, *configured("baseline", slowed(unsolvable, 0.4))) == []
     slow = rules(on(last, VALID), *configured("reference", slowed(on(last, VALID), 0.4)))
     assert ["speedup of 0.57" in slow[0], f"{last} takes 0.70 s" in slow[1]] == [True, True]
 
@@ -229,6 +237,8 @@ def store(folder: Path, seed: int, verdict: str | None, **changes: Any) -> None:
 MANIFEST = """
 [domains.line]
 dead_ends = false
+[domains.cliff]
+dead_ends = true
 [[problem]]
 name = "small"
 suite = "problems"
@@ -245,6 +255,13 @@ builder = "module:function"
 parses = false
 solvable = true
 expected = []
+[[problem]]
+name = "steep"
+suite = "extra"
+family = "cliff"
+builder = "module:function"
+solvable = true
+expected = ["SOLVED_SATISFICING"]
 """
 
 
@@ -253,7 +270,7 @@ def test_command_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     manifest = load_manifest(tmp_path)
     assert manifest["small"].source == ("--domain", f"{tmp_path}/d.pddl", "--problem", f"{tmp_path}/p.pddl")
     assert manifest["built"].source == ("--builder", "module:function")
-    assert [p.guaranteed for p in manifest.values()] == [True, False]
+    assert [p.guaranteed for p in manifest.values()] == [True, False, False]
 
     folders = tmp_path / "one", tmp_path / "two"
     store(folders[0], 0, "valid")
@@ -261,7 +278,7 @@ def test_command_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     results = Results.load(folders, manifest)
     assert [run.verdict for run in results.runs["cpor", "small"]] == ["valid", "invalid"]
     assert solve_seconds(results.runs["cpor", "small"]) == pytest.approx(0.8)
-    assert missing_runs(results, ["cpor", "cpor-stream"]) == {"cpor": 3}
+    assert missing_runs(results, ["cpor", "cpor-stream"]) == {"cpor": 8}
 
     command = [*map(str, folders), "--benchmarks", str(tmp_path)]
     monkeypatch.setattr(sys, "argv", ["results", *command])
@@ -273,5 +290,5 @@ def test_command_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     monkeypatch.setattr(sys, "argv", ["score", *command])
     score.main()
     output = capsys.readouterr().out
-    assert "Missing: 3 runs of cpor\n" in output
+    assert "Missing: 8 runs of cpor\n" in output
     assert "small is solvable and has no dead ends, but was not solved with every seed" in output

@@ -60,7 +60,8 @@ class Scorer:
         return _count(item, wrong, runs)
 
     def crashes(self, item: Item) -> Finding:
-        runs = list(self._checked_runs())
+        # What happens when the address space is exhausted has an item of its own.
+        runs = [run for run in self._checked_runs() if run.configuration != self.configurations["address_space"]]
         return _count(item, {run.problem.name for run in runs if run.crashed}, runs)
 
     def failure_evidence(self, item: Item) -> Finding:
@@ -191,6 +192,9 @@ class Scorer:
 
     def declared_support(self, item: Item) -> Finding:
         groups = self.results.of(self.configurations["unchecked"], item["suites"])
+        unknown = {name for name, runs in groups.items() if runs[0].declared_supported is None}
+        if unknown:
+            return None, f"ended before the support was known: {_names(unknown)}"
         disagreeing = {
             name for name, runs in groups.items() if runs[0].declared_supported != all(run.solved for run in runs)
         }
