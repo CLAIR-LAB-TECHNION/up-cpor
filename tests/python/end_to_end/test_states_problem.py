@@ -10,7 +10,7 @@ from unified_planning.model import Fluent, FNode, InstantaneousAction, Object, P
 from unified_planning.model.contingent import ContingentProblem
 from unified_planning.shortcuts import IntType, UserType
 
-from states_problem import make_contingent_problem_from_possible_initial_states
+from end_to_end.states_problem import make_contingent_problem_from_possible_initial_states
 
 
 def _problem() -> Problem:
@@ -56,7 +56,11 @@ def _initial_states(problem: ContingentProblem) -> set[str]:
         ([{"a": True, "b": False}, {"a": False, "b": True}], {"ac", "bc"}, 2),
         ([{"a": True, "b": False}], {"ac"}, 0),
         ([{"a": True, "b": False}, {"a": True, "b": False}], {"ac"}, 0),
-        ([{"a": True, "b": False}, {"a": True, "b": False}, {"a": False, "b": True}], {"ac", "bc"}, 2),
+        (
+            [{"a": a, "b": b} for a, b in ((False, False), (True, False), (True, False), (False, True))],
+            {"c", "ac", "bc"},
+            3,
+        ),
         ([{"a": False, "b": False}, {"a": False, "b": True}], {"c", "bc"}, 2),
         ([{"a": True}, {"b": True}], {"ac", "bc", "abc"}, 2),
         ([{"a": True, "c": False}, {"b": False, "c": False}], {"a", "ab", ""}, 2),

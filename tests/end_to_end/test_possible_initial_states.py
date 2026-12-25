@@ -8,9 +8,9 @@ from typing import Any
 from unified_planning.engines import PlanGenerationResultStatus as Status
 
 from end_to_end.executions import load
+from end_to_end.states_problem import make_contingent_problem_from_possible_initial_states
 from end_to_end.viplan_states import VIPLAN_STATES, State
 from harness.validator import validate
-from states_problem import make_contingent_problem_from_possible_initial_states
 from up_cpor.engine import CPORImpl
 
 
