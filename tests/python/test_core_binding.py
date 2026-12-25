@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The extension module: building problems, checking what crosses the binding, implementing interfaces in Python."""
+
+import gc
+
+import pytest
+
+from up_cpor import _core
+from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Formula, Literal, Problem, State
+
+P, Q = Literal(0, True), Literal(1, True)
+AND2, OR2 = _core.conjunction_token(2), _core.disjunction_token(2)
+TRUE = [_core.conjunction_token(0)]
+
+
+def problem() -> Problem:
+    result = Problem(["p", "q"])
+    result.set_known(P)
+    result.add_constraint([P.code, Q.code, OR2])
+    result.add_oneof([Q, ~P])
+    result.add_action("a", [P.code], [(TRUE, Q), ([Q.code], ~P)])
+    result.add_sensing_action("look", TRUE, 1)
+    result.set_goal([P.code, Q.code, _core.NOT, AND2])
+    return result
+
+
+def test_problem_round_trip():
+    pr = problem()
+    act, look = pr.actions
+    assert (act.name, act.observed, look.observed) == ("a", None, 1)
+    assert [(w.fact, pr.postfix(w.add_condition), pr.postfix(w.delete_condition)) for w in act.writes] == [
+        (0, [_core.disjunction_token(0)], [Q.code]),
+        (1, TRUE, [_core.disjunction_token(0)]),
+    ]
+    assert pr.postfix(pr.goal) == [P.code, (~Q).code, AND2]
+    assert [pr.postfix(f) for f in pr.constraints] == [[P.code, Q.code, OR2]]
+    assert pr.oneofs == [[Q, ~P]]
+    assert (pr.is_hidden(0), pr.is_hidden(1)) == (False, True)
+    assert pr.progress(0, State([True, True])) == State([False, True])
+    assert pr.holds(pr.goal, State([True, False]))
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda pr: pr.set_known(Literal(2, True)),
+        lambda pr: pr.add_oneof([Literal(2, True)]),
+        lambda pr: pr.add_sensing_action("s", TRUE, 2),
+        lambda pr: pr.add_action("a", TRUE, [(TRUE, Literal(-1, True))]),
+        lambda pr: State([True])[1],
+    ],
+)
+def test_facts_are_checked(call):
+    with pytest.raises(IndexError):
+        call(problem())
+
+
+def test_malformed_formulas_are_rejected():
+    with pytest.raises(ValueError, match="operand"):
+        problem().set_goal([AND2])
+
+
+class OnePlan(ClassicalPlanner):
+    def solve(self, task, deadline):
+        deadline.check()
+        return ClassicalResult(ClassicalResult.Outcome.PLAN, plan=[len(task.operators)])
+
+
+class Anything(_core.Belief):
+    """A belief of its own kind after every step."""
+
+    def __init__(self, steps=0):
+        super().__init__()
+        self.steps = steps
+
+    def entails(self, formula, assuming=()):
+        return self.steps > 0
+
+    def apply(self, action):
+        return Anything(self.steps + 1)
+
+
+def test_python_classes_implement_the_interfaces():
+    task = ClassicalTask(1, [], [0], [ClassicalTask.Operator([], [ClassicalTask.Effect([], [0], [])])])
+    result = ClassicalPlanner.solve(OnePlan(), task, _core.Run().deadline)
+    assert result.plan == [1]
+    belief = _core.Belief.apply(Anything(), 0)
+    gc.collect()
+    assert _core.Belief.entails(belief, Formula(P))
+
+
+def test_a_run_reports_its_deadline():
+    run = _core.Run(seed=3)
+    run.deadline.start(0.0)
+    with pytest.raises(_core.Interrupted):
+        run.deadline.check()
+    assert run.counts == {} and run.seconds == {}
