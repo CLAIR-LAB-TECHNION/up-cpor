@@ -16,8 +16,9 @@ class Deadline {
  public:
   using Clock = std::chrono::steady_clock;
 
-  /// `poll` is called now and then by check(); it may throw to stop the computation.
-  explicit Deadline(std::function<void()> poll = {}) : poll_(std::move(poll)) {}
+  /// check() calls `poll` when `interval` has passed since the last call; it may throw to stop the computation.
+  explicit Deadline(std::function<void()> poll = {}, Clock::duration interval = std::chrono::milliseconds(50))
+      : poll_(std::move(poll)), interval_(interval) {}
 
   /// Starts the clock; no value means no limit.
   void start(std::optional<double> seconds) {
@@ -38,13 +39,14 @@ class Deadline {
   void check() {
     if (limit_ && elapsed() >= *limit_) throw Interrupted("the time limit was reached");
     if (poll_ && Clock::now() >= next_poll_) {
-      next_poll_ = Clock::now() + std::chrono::milliseconds(50);
+      next_poll_ = Clock::now() + interval_;
       poll_();
     }
   }
 
  private:
   std::function<void()> poll_;
+  Clock::duration interval_;
   Clock::time_point start_ = Clock::now();
   Clock::time_point next_poll_ = start_;
   std::optional<double> limit_;
