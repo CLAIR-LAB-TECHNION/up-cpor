@@ -30,6 +30,7 @@ sdist.exclude = [".github"]
 testpaths = ["tests/python", "tests/end_to_end"]
 pythonpath = ["src", "tests", "benchmarks"]
 addopts = ["--import-mode=importlib"]
+markers = ["engines: needs an installed planning engine and takes more than a second"]
 
 [tool.ruff]
 line-length = 120

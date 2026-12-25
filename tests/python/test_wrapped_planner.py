@@ -1,0 +1,333 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""WrappedPlanner: what it asks an engine, how it reads the answer, and plans of the engines that are installed."""
+
+import logging
+from fractions import Fraction
+from itertools import compress, product
+from random import Random
+
+import pytest
+from unified_planning.engines import Engine, PlanGenerationResult
+from unified_planning.engines import PlanGenerationResultStatus as Status
+from unified_planning.engines.compilers import Grounder
+from unified_planning.engines.mixins import OneshotPlannerMixin
+from unified_planning.engines.oversubscription_planner import OversubscriptionPlanner
+from unified_planning.engines.results import LogLevel, LogMessage
+from unified_planning.environment import get_environment
+from unified_planning.io import PDDLReader
+from unified_planning.model import FNode, ProblemKind
+from unified_planning.model.problem_kind import classical_kind
+from unified_planning.plans import (
+    ActionInstance,
+    ContingentPlan,
+    ContingentPlanNode,
+    PartialOrderPlan,
+    SequentialPlan,
+    TimeTriggeredPlan,
+)
+
+from harness.manifest import load_manifest
+from harness.plan_graph import Edge, PlanGraph, PlanNode
+from harness.validator import validate
+from up_cpor import _core, wrapped_planner
+from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Run, State, testing
+from up_cpor.grounding import ground
+from up_cpor.wrapped_planner import WrappedPlanner, can_wrap
+
+Outcome = ClassicalResult.Outcome
+CLASSICAL = {*classical_kind.features, "CONDITIONAL_EFFECTS"}
+
+
+def engine_class(features, answer=None):
+    """A oneshot planner that supports `features` and returns what `answer` makes of the problem and the timeout."""
+
+    class Fake(Engine, OneshotPlannerMixin):
+        name = "fake"
+
+        def __init__(self):
+            Engine.__init__(self)
+            OneshotPlannerMixin.__init__(self)
+
+        @staticmethod
+        def supported_kind():
+            return ProblemKind(features, version=classical_kind.version)
+
+        @staticmethod
+        def supports(problem_kind):
+            return problem_kind <= Fake.supported_kind()
+
+        def _solve(self, problem, heuristic=None, timeout=None, output_stream=None):
+            return answer(problem, timeout)
+
+    return Fake
+
+
+def operator(precondition, *effects):
+    """The effects are given as their condition and the facts that they add and delete."""
+    return ClassicalTask.Operator(precondition, [ClassicalTask.Effect(*effect) for effect in effects])
+
+
+ONE_STEP = ClassicalTask(2, [0], [1], [operator([0], ([], [], [])), operator([0], ([], [1], []))])
+
+
+def solve(answer, task=ONE_STEP, features=CLASSICAL, run=None):
+    """The answer of the wrapped engine, as the core gets it."""
+    planner = WrappedPlanner(engine_class(features, answer)(), get_environment())
+    return ClassicalPlanner.solve(planner, task, (run or Run()).deadline)
+
+
+def result(status, plan=None, logged=()):
+    return PlanGenerationResult(
+        status, plan, "fake", log_messages=[LogMessage(LogLevel.INFO, message) for message in logged]
+    )
+
+
+def steps(problem):
+    return [ActionInstance(action) for action in problem.actions]
+
+
+@pytest.mark.parametrize(
+    ("engine", "accepted"),
+    [
+        (engine_class({"ACTION_BASED", "FLAT_TYPING"}), True),
+        (engine_class({"ACTION_BASED"}), False),
+        (engine_class({*CLASSICAL, "CONTINGENT"}), False),
+        (OversubscriptionPlanner[engine_class(CLASSICAL)], True),
+        (Grounder, False),
+    ],
+)
+def test_which_engines_can_be_wrapped(engine, accepted):
+    assert can_wrap(engine) == accepted
+
+
+@pytest.mark.parametrize("status", [Status.SOLVED_SATISFICING, Status.SOLVED_OPTIMALLY])
+@pytest.mark.parametrize("plan", [SequentialPlan, lambda actions: PartialOrderPlan({action: [] for action in actions})])
+def test_a_plan_names_the_operators(status, plan):
+    """The operator without effects is not part of the problem."""
+    answer = solve(lambda problem, _: result(status, plan(steps(problem))))
+    assert (answer.outcome, answer.plan) == (Outcome.PLAN, [1])
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        lambda actions: TimeTriggeredPlan([(Fraction(0), action, None) for action in actions]),
+        lambda actions: ContingentPlan(ContingentPlanNode(actions[0])),
+    ],
+)
+def test_a_plan_that_is_not_sequential(plan):
+    answer = solve(lambda problem, _: result(Status.SOLVED_SATISFICING, plan(steps(problem))))
+    assert answer.outcome == Outcome.INTERNAL_ERROR
+    assert answer.reason.startswith("fake raised UPUsageError: ")
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [
+        (Status.UNSOLVABLE_PROVEN, Outcome.EXHAUSTED),
+        (Status.UNSOLVABLE_INCOMPLETELY, Outcome.CUT_OFF),
+        (Status.TIMEOUT, Outcome.CUT_OFF),
+        (Status.MEMOUT, Outcome.OUT_OF_MEMORY),
+        (Status.UNSUPPORTED_PROBLEM, Outcome.UNSUPPORTED),
+        (Status.INTERNAL_ERROR, Outcome.INTERNAL_ERROR),
+        (Status.INTERMEDIATE, Outcome.INTERNAL_ERROR),
+    ],
+)
+def test_no_plan(status, outcome):
+    answer = solve(lambda *_: result(status, logged=["searching\nno luck\n", " "]))
+    assert (answer.outcome, answer.reason) == (outcome, f"fake: {status.name}: no luck")
+
+
+@pytest.mark.parametrize(
+    ("error", "outcome", "reason"),
+    [
+        (ValueError("no luck"), Outcome.INTERNAL_ERROR, "fake raised ValueError: no luck"),
+        (MemoryError(), Outcome.OUT_OF_MEMORY, "fake ran out of memory"),
+    ],
+)
+def test_an_engine_that_raises(error, outcome, reason):
+    def answer(*_):
+        raise error
+
+    failure = solve(answer)
+    assert (failure.outcome, failure.reason) == (outcome, reason)
+
+
+def test_ctrl_c_stops_the_engine():
+    def answer(*_):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        solve(answer)
+
+
+def test_the_engine_gets_the_time_that_is_left():
+    timeouts = []
+
+    def answer(_, timeout):
+        timeouts.append(timeout)
+        return result(Status.UNSOLVABLE_PROVEN)
+
+    run = Run()
+    for seconds in (None, 100.0, 0.0):
+        run.deadline.start(seconds)
+        last = solve(answer, run=run)
+    unlimited, limited = timeouts
+    assert unlimited is None
+    assert 90 < limited < 100
+    assert (last.outcome, last.reason) == (Outcome.INTERRUPTED, "the time limit was reached")
+
+
+def test_a_timeout_at_the_deadline():
+    run = Run()
+
+    def answer(*_):
+        run.deadline.start(0.0)
+        return result(Status.TIMEOUT)
+
+    assert solve(answer, run=run).outcome == Outcome.INTERRUPTED
+
+
+def test_a_goal_that_holds_needs_no_engine():
+    answer = solve(None, ClassicalTask(1, [0], [0], []))
+    assert (answer.outcome, answer.plan) == (Outcome.PLAN, [])
+
+
+def test_what_the_engine_logs_goes_to_the_logger(caplog):
+    with caplog.at_level(logging.DEBUG, "up_cpor"):
+        solve(lambda *_: result(Status.UNSOLVABLE_PROVEN, logged=["no luck"]))
+    assert [(record.levelname, record.message) for record in caplog.records] == [("DEBUG", "fake: [INFO] no luck")]
+
+
+def test_features_that_are_not_compiled_away(monkeypatch):
+    """First there is no compiler; then removing the conditional effects brings in negative conditions."""
+    task = ClassicalTask(2, [0], [1], [operator([], ([0], [1], []), ([], [0], []))])
+    monkeypatch.setattr(wrapped_planner, "_COMPILATIONS", wrapped_planner._COMPILATIONS[:1])
+    with monkeypatch.context() as context:
+        context.setattr(get_environment().factory, "preference_list", [])
+        first = solve(None, task, {"ACTION_BASED", "FLAT_TYPING"})
+    second = solve(None, task, {"ACTION_BASED", "FLAT_TYPING"})
+    assert first.outcome == second.outcome == Outcome.UNSUPPORTED
+    assert first.reason == "fake does not support CONDITIONAL_EFFECTS"
+    assert second.reason == "fake does not support NEGATIVE_CONDITIONS"
+
+
+def holds(expression, state):
+    if expression.is_fluent_exp():
+        return expression in state
+    if expression.is_not():
+        return not holds(expression.arg(0), state)
+    if expression.is_and() or expression.is_or():
+        return (all if expression.is_and() else any)(holds(argument, state) for argument in expression.args)
+    return expression.is_true()
+
+
+def successor(action, state):
+    """The atoms that are true after the action. Its effects must not contradict each other."""
+    changes: dict[FNode, FNode] = {}
+    for effect in action.effects:
+        if holds(effect.condition, state):
+            assert changes.setdefault(effect.fluent, effect.value) == effect.value
+    return state.difference(changes) | {atom for atom, value in changes.items() if value.is_true()}
+
+
+def random_operators(random, count):
+    """Over four facts. Many of them delete a fact under one condition and add it under another."""
+
+    def some(most):
+        return random.sample(range(4), random.randint(0, most))
+
+    return [operator(some(1), *[(some(2), some(2), some(2)) for _ in range(2)]) for _ in range(count)]
+
+
+def test_an_action_has_the_effects_of_its_operator():
+    operators = [op for op in random_operators(Random(0), 200) if any(e.add or e.delete for e in op.effects)]
+    problems = []
+
+    def answer(problem, _):
+        problems.append(problem)
+        return result(Status.UNSOLVABLE_PROVEN)
+
+    solve(answer, ClassicalTask(4, [], [0], operators))
+    [problem] = problems
+    atoms = list(problem.initial_values)
+    for op, action in zip(operators, problem.actions, strict=True):
+        assert set(action.preconditions) == {atoms[fact] for fact in op.precondition}
+        for values in product([False, True], repeat=4):
+            state = frozenset(compress(atoms, values))
+            if holds(action.environment.expression_manager.And(action.preconditions), state):
+                after = testing.progress(op, State(values))
+                assert successor(action, state) == set(compress(atoms, [after[fact] for fact in range(4)]))
+
+
+def search(problem, _):
+    """The answer of an engine that finds a shortest plan or proves that there is none."""
+    initial = frozenset(atom for atom, value in problem.initial_values.items() if value.is_true())
+    plans: dict[frozenset, list[ActionInstance]] = {initial: []}
+    states = [initial]
+    for state in states:  # `states` grows while it is visited
+        if all(holds(goal, state) for goal in problem.goals):
+            return result(Status.SOLVED_OPTIMALLY, SequentialPlan(plans[state], problem.environment))
+        for step in steps(problem):
+            if all(holds(condition, state) for condition in step.action.preconditions):
+                after = successor(step.action, state)
+                if after not in plans:
+                    plans[after] = [*plans[state], step]
+                    states.append(after)
+    return result(Status.UNSOLVABLE_PROVEN)
+
+
+@pytest.mark.parametrize(
+    "lacking",
+    [
+        {"CONDITIONAL_EFFECTS", "NEGATIVE_CONDITIONS", "DISJUNCTIVE_CONDITIONS"},
+        {"CONDITIONAL_EFFECTS"},
+        {"NEGATIVE_CONDITIONS"},
+        {"DISJUNCTIVE_CONDITIONS"},
+        set(),
+    ],
+    ids=lambda lacking: "lacks " + (", ".join(sorted(lacking)) or "nothing"),
+)
+def test_features_are_compiled_away(lacking):
+    """The checked planner carries out the plans on the task and searches for one where the engine has found none."""
+    planner = WrappedPlanner(engine_class(CLASSICAL - lacking, search)(), get_environment())
+    checked = testing.CheckedPlanner(planner, testing.BfsPlanner(1000))
+    random = Random(0)
+    outcomes = set()
+    for _ in range(50):
+        initial, goal = random.sample(range(4), 2), random.sample(range(4), 3)
+        task = ClassicalTask(4, initial, goal, random_operators(random, 3))
+        outcomes.add(checked.solve(task, Run().deadline).outcome)
+    assert outcomes == {Outcome.PLAN, Outcome.EXHAUSTED}
+
+
+@pytest.mark.engines
+@pytest.mark.parametrize(
+    ("engine", "name"),
+    [("fast-downward", "unix1"), ("enhsp", "blocks3"), ("tamer", "blocks2"), ("pyperplan", "blocks2")],
+)
+def test_plans_of_installed_engines(engine, name):
+    """The problems have conditional effects, which tamer and pyperplan do not support."""
+    source = load_manifest()[name].source
+    problem = PDDLReader().parse_problem(source[1], source[3])
+    if engine not in problem.environment.factory.engines:
+        pytest.skip(f"{engine} is not installed")
+    run = Run()
+    grounded = ground(problem, run.deadline)
+    classical = WrappedPlanner(problem.environment.factory.engine(engine)(), problem.environment)
+    online = _core.OnlinePlanner(grounded.core, classical, _core.RandomSampler(grounded.core), 2, run)
+    planner = _core.CporPlanner(online, _core.RegressionBelief(grounded.core, run))
+    planner.solve()
+
+    nodes = []
+    for node in planner.graph.nodes:
+        action = grounded.actions[node.action]
+        fact = grounded.core.actions[node.action].observed
+        atom = None if fact is None else grounded.fluents[fact]
+        edges = [
+            Edge(() if atom is None else (((atom.fluent().name, *map(str, atom.args)), bool(value)),), target)
+            for value, target in enumerate(node.next)
+            if target >= 0
+        ]
+        nodes.append(PlanNode(action.action.name, tuple(map(str, action.actual_parameters)), edges))
+    assert validate(problem, PlanGraph(nodes)).result == "valid"  # type: ignore[arg-type]
