@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""WrappedPlanner: what it asks an engine, how it reads the answer, and plans of the engines that are installed."""
+"""WrappedPlanner: what it asks an engine and how it reads the answer."""
 
 import logging
 from fractions import Fraction
@@ -14,7 +14,6 @@ from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.engines.oversubscription_planner import OversubscriptionPlanner
 from unified_planning.engines.results import LogLevel, LogMessage
 from unified_planning.environment import get_environment
-from unified_planning.io import PDDLReader
 from unified_planning.model import FNode, ProblemKind
 from unified_planning.model.problem_kind import classical_kind
 from unified_planning.plans import (
@@ -25,13 +24,9 @@ from unified_planning.plans import (
     SequentialPlan,
     TimeTriggeredPlan,
 )
-
-from harness.manifest import load_manifest
-from harness.plan_graph import Edge, PlanGraph, PlanNode
-from harness.validator import validate
-from up_cpor import _core, wrapped_planner
 from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Run, State, testing
-from up_cpor.grounding import ground
+
+from up_cpor import wrapped_planner
 from up_cpor.wrapped_planner import WrappedPlanner, can_wrap
 
 Outcome = ClassicalResult.Outcome
@@ -326,35 +321,3 @@ def test_features_are_compiled_away(lacking):
         task = ClassicalTask(4, initial, goal, random_operators(random, 3))
         outcomes.add(checked.solve(task, Run().deadline).outcome)
     assert outcomes == {Outcome.PLAN, Outcome.EXHAUSTED}
-
-
-@pytest.mark.engines
-@pytest.mark.parametrize(
-    ("engine", "name"),
-    [("fast-downward", "unix1"), ("enhsp", "blocks3"), ("tamer", "blocks2"), ("pyperplan", "blocks2")],
-)
-def test_plans_of_installed_engines(engine, name):
-    """The problems have conditional effects, which tamer and pyperplan do not support."""
-    source = load_manifest()[name].source
-    problem = PDDLReader().parse_problem(source[1], source[3])
-    if engine not in problem.environment.factory.engines:
-        pytest.skip(f"{engine} is not installed")
-    run = Run()
-    grounded = ground(problem, run.deadline)
-    classical = WrappedPlanner(problem.environment.factory.engine(engine)(), problem.environment)
-    online = _core.OnlinePlanner(grounded.core, classical, _core.RandomSampler(grounded.core), 2, run)
-    planner = _core.CporPlanner(online, _core.RegressionBelief(grounded.core, run))
-    planner.solve()
-
-    nodes = []
-    for node in planner.graph.nodes:
-        action = grounded.actions[node.action]
-        fact = grounded.core.actions[node.action].observed
-        atom = None if fact is None else grounded.fluents[fact]
-        edges = [
-            Edge(() if atom is None else (((atom.fluent().name, *map(str, atom.args)), bool(value)),), target)
-            for value, target in enumerate(node.next)
-            if target >= 0
-        ]
-        nodes.append(PlanNode(action.action.name, tuple(map(str, action.actual_parameters)), edges))
-    assert validate(problem, PlanGraph(nodes)).result == "valid"  # type: ignore[arg-type]

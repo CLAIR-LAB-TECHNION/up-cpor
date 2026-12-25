@@ -2,9 +2,9 @@
 """The simulated environment on benchmark problems whose initial state is given."""
 
 import pytest
+from end_to_end.executions import load
 from unified_planning.plans import ActionInstance
 
-from end_to_end.executions import load
 from up_cpor.grounding import ground
 from up_cpor.simulator import SDRSimulator
 

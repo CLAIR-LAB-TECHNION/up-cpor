@@ -1,0 +1,149 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The meta-engines: that they plan with the engine they are given, and how parameters are shared out."""
+
+import pytest
+from unified_planning.engines import Engine, PlanGenerationResult
+from unified_planning.engines import PlanGenerationResultStatus as Status
+from unified_planning.engines.mixins import OneshotPlannerMixin
+from unified_planning.engines.sequential_simulator import UPSequentialSimulator
+from unified_planning.environment import Environment
+from unified_planning.model import Fluent, InstantaneousAction
+from unified_planning.model.contingent import ContingentProblem, SensingAction
+from unified_planning.model.problem_kind import classical_kind
+from unified_planning.plans import ActionInstance, SequentialPlan
+
+from up_cpor.engine import ActionSelectionError, CPORImpl, CPORMetaEngineImpl, SDRMetaEngineImpl
+from up_cpor.simulator import SDRSimulator
+
+
+class Search(Engine, OneshotPlannerMixin):
+    """A breadth-first search that notes how it is used."""
+
+    name = "search"
+
+    def __init__(self, answer=None):
+        Engine.__init__(self)
+        OneshotPlannerMixin.__init__(self)
+        self.answer = answer
+        self.problems = []
+        self.is_destroyed = False
+
+    @staticmethod
+    def supported_kind():
+        return classical_kind.clone()
+
+    @staticmethod
+    def supports(problem_kind):
+        return problem_kind <= classical_kind
+
+    def destroy(self):
+        self.is_destroyed = True
+
+    def _solve(self, problem, heuristic=None, timeout=None, output_stream=None):
+        self.problems.append(problem)
+        if self.answer is not None:
+            return PlanGenerationResult(self.answer, None, self.name)
+        with UPSequentialSimulator(problem) as simulator:
+            paths = [(simulator.get_initial_state(), [])]
+            for state, path in paths:
+                if simulator.is_goal(state):
+                    return PlanGenerationResult(Status.SOLVED_SATISFICING, SequentialPlan(path), self.name)
+                for action, parameters in simulator.get_applicable_actions(state):
+                    paths.append((simulator.apply(state, action, parameters), [*path, ActionInstance(action)]))
+
+
+@pytest.fixture
+def factory():
+    environment = Environment()
+    environment.credits_stream = None
+    environment.factory.add_engine("search", __name__, "Search")
+    environment.factory.add_engine("CPORPlanning", "up_cpor.engine", "CPORImpl")
+    environment.factory.add_meta_engine("MetaCPORPlanning", "up_cpor.engine", "CPORMetaEngineImpl")
+    environment.factory.add_meta_engine("MetaSDRPlanning", "up_cpor.engine", "SDRMetaEngineImpl")
+    return environment.factory
+
+
+def two_doors(environment, hidden=True):
+    """One of two doors is open, and going through it reaches the goal. If not `hidden`, the left one is known to be."""
+    problem = ContingentProblem("doors", environment)
+    left, right, through = (Fluent(name, environment=environment) for name in ("left", "right", "through"))
+    for fluent in (left, right, through):
+        problem.add_fluent(fluent, default_initial_value=False)
+    for door in (left, right):
+        go = InstantaneousAction(f"go_{door.name}", _env=environment)
+        go.add_precondition(door)
+        go.add_effect(through, True)
+        problem.add_action(go)
+    if hidden:
+        look = SensingAction("look", _env=environment)
+        look.add_observed_fluent(left())
+        problem.add_action(look)
+        problem.add_oneof_initial_constraint([left(), right()])
+    else:
+        problem.set_initial_value(left, True)
+    problem.add_goal(through)
+    return problem
+
+
+def test_offline_with_the_wrapped_engine(factory):
+    problem = two_doors(factory.environment)
+    with factory.OneshotPlanner(name="MetaCPORPlanning[search]", params={"random_seed": 1}) as planner:
+        result = planner.solve(problem)
+    root = result.plan.root_node
+    assert (result.status, result.engine_name) == (Status.SOLVED_SATISFICING, "MetaCPORPlanning[search]")
+    assert root.action_instance.action is problem.action("look")
+    assert {child.action_instance.action.name for _, child in root.children} == {"go_left", "go_right"}
+    assert len(planner.engine.problems) == int(result.metrics["classical_planner_calls"]) == 3
+    assert planner.engine.is_destroyed
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_online_with_the_wrapped_engine(factory, seed):
+    problem = two_doors(factory.environment)
+    environment = SDRSimulator(problem, seed)
+    with factory.ActionSelector(name="MetaSDRPlanning[search]", problem=problem) as planner:
+        while (action := planner.get_action()) is not None:
+            planner.update(environment.apply(action))
+        assert planner.name == "MetaSDRPlanning[search]"
+    assert environment.is_goal_reached()
+    assert planner.engine.problems
+    assert planner.engine.is_destroyed
+
+
+def test_a_problem_without_uncertainty_takes_one_classical_plan(factory):
+    problem = two_doors(factory.environment, hidden=False)
+    with factory.OneshotPlanner(name="MetaCPORPlanning[search]") as planner:
+        plan = planner.solve(problem).plan
+    assert len(planner.engine.problems) == 1
+    assert plan.root_node.action_instance.action is problem.action("go_left")
+    assert plan.root_node.children == []
+
+
+def test_parameters_that_are_not_ours_go_to_the_wrapped_engine():
+    planner = CPORMetaEngineImpl[Search](sample_size=1, answer=Status.UNSOLVABLE_INCOMPLETELY)
+    assert planner._parameters.sample_size == 1
+    assert planner.engine.answer == Status.UNSOLVABLE_INCOMPLETELY
+    with pytest.raises(TypeError, match="colour"):
+        CPORMetaEngineImpl[Search](colour="red")
+
+
+def test_a_failure_of_the_wrapped_engine_is_reported(factory):
+    problem = two_doors(factory.environment)
+    result = CPORMetaEngineImpl[Search](answer=Status.INTERNAL_ERROR).solve(problem)
+    assert result.status == Status.INTERNAL_ERROR
+    assert "search" in result.log_messages[0].message
+    with pytest.raises(ActionSelectionError, match="search") as error:
+        SDRMetaEngineImpl[Search](problem, answer=Status.UNSOLVABLE_INCOMPLETELY).get_action()
+    assert error.value.status == Status.UNSOLVABLE_INCOMPLETELY
+
+
+def test_the_problems_that_are_supported_do_not_depend_on_the_wrapped_engine():
+    for meta_engine in (CPORMetaEngineImpl, SDRMetaEngineImpl):
+        assert meta_engine[Search].supported_kind() == CPORImpl.supported_kind()
+        assert meta_engine[Search].supports(two_doors(Environment()).kind)
+
+
+def test_engines_of_this_package_are_not_wrapped(factory):
+    names = [name for name in factory.engines if name.startswith("Meta")]
+    assert "MetaSDRPlanning[search]" in names
+    assert not [name for name in names if "CPORPlanning" in name.removeprefix("MetaCPORPlanning")]

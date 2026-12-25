@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The planners as engines of unified-planning: `CPORImpl` plans offline, `SDRImpl` online.
+"""The planners as engines of unified-planning: `CPORImpl` plans offline, `SDRImpl` online, both with the classical
+planner FF. `CPORMetaEngineImpl` and `SDRMetaEngineImpl` do the same with any classical planner of unified-planning.
 
 Every way to fail has a status of unified-planning. `solve()` returns it, the online engine raises it in an
 `ActionSelectionError`:
@@ -23,11 +24,12 @@ from pathlib import Path
 from typing import IO, Any, NamedTuple, Self
 from warnings import warn
 
-from unified_planning.engines import Credits, Engine, PlanGenerationResult
+from unified_planning.engines import Credits, Engine, MetaEngine, PlanGenerationResult
 from unified_planning.engines import PlanGenerationResultStatus as Status
 from unified_planning.engines.mixins.action_selector import ActionSelectorMixin
 from unified_planning.engines.mixins.oneshot_planner import OneshotPlannerMixin, OptimalityGuarantee
 from unified_planning.engines.results import LogLevel, LogMessage
+from unified_planning.environment import Environment
 from unified_planning.exceptions import UPException, UPUsageError
 from unified_planning.model import AbstractProblem, FNode, ProblemKind, State
 from unified_planning.plans import ActionInstance, ContingentPlan, Plan
@@ -35,6 +37,7 @@ from unified_planning.plans import ActionInstance, ContingentPlan, Plan
 from up_cpor import CREDITS, _core, dump
 from up_cpor.grounding import SUPPORTED_KIND, GroundProblem, ground, observed_value
 from up_cpor.plan import contingent_plan
+from up_cpor.wrapped_planner import WrappedPlanner, can_wrap
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +81,13 @@ class Parameters:
         if unknown := given.keys() - known:
             raise UPUsageError(f"unknown parameters: {', '.join(sorted(unknown))}; there are {', '.join(known)}")
         return cls(**given)
+
+    @classmethod
+    def split(cls, given: Mapping[str, Any]) -> tuple[Self, dict[str, Any]]:
+        """The parameters among those given, and the others."""
+        own = {f.name for f in fields(cls)}
+        others = {name: value for name, value in given.items() if name not in own}
+        return cls.of({name: value for name, value in given.items() if name in own}), others
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -250,7 +260,9 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
     """The planner CPOR, with any classical planner, as a oneshot planner."""
 
     _parameters: OfflineParameters
-    _components: Components
+
+    def _components_for(self, environment: Environment) -> Components:
+        raise NotImplementedError
 
     @staticmethod
     def satisfies(optimality_guarantee: OptimalityGuarantee) -> bool:
@@ -280,7 +292,7 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
             if value is not None:
                 warn(f"{self.name} ignores {name}", stacklevel=3)
         plan = None
-        with _Work(self._parameters, self._components, output_stream) as work:
+        with _Work(self._parameters, self._components_for(problem.environment), output_stream) as work:
             work.run.deadline.start(timeout)
             try:
                 plan = self._plan(problem, work)
@@ -394,6 +406,9 @@ class CPORImpl(_OfflinePlanner, Engine):
         self._parameters = OfflineParameters.of(parameters)
         self._components = _components
 
+    def _components_for(self, environment: Environment) -> Components:
+        return self._components
+
 
 class SDRImpl(_OnlinePlanner, Engine):
     """The online planner SDR over the classical planner FF. Its parameters are those of OnlineParameters."""
@@ -412,3 +427,66 @@ class SDRImpl(_OnlinePlanner, Engine):
         self.error_on_failed_checks = error_on_failed_checks
         ActionSelectorMixin.__init__(self, problem)
         self._start(problem, OnlineParameters.of(parameters), _components)
+
+
+class _OverAnyEngine(MetaEngine):
+    """The part of a meta-engine that does not depend on whether it plans offline or online."""
+
+    _name: str
+
+    @property
+    def name(self) -> str:
+        return f"{self._name}[{self.engine.name}]"
+
+    @staticmethod
+    def is_compatible_engine(engine: type[Engine]) -> bool:
+        return can_wrap(engine)
+
+    @staticmethod
+    def _supported_kind(engine: type[Engine]) -> ProblemKind:
+        return _ContingentPlanner.supported_kind()
+
+    @staticmethod
+    def _supports(problem_kind: ProblemKind, engine: type[Engine]) -> bool:
+        return _ContingentPlanner.supports(problem_kind)
+
+    def _components_for(self, environment: Environment) -> Components:
+        return DEFAULT_COMPONENTS._replace(classical_planner=WrappedPlanner(self.engine, environment))
+
+
+class CPORMetaEngineImpl(_OverAnyEngine, _OfflinePlanner):
+    """The offline planner CPOR over a classical planner of unified-planning.
+
+    Its parameters are those of OfflineParameters; all others go to the classical planner.
+    """
+
+    _name = "MetaCPORPlanning"
+
+    def __init__(self, **parameters: Any):
+        self._parameters, others = OfflineParameters.split(parameters)
+        MetaEngine.__init__(self, **others)
+        OneshotPlannerMixin.__init__(self)  # type: ignore[no-untyped-call]
+        self.error_on_failed_checks = False  # solve() has a status for a problem that is not supported
+
+    def destroy(self) -> None:
+        self.engine.destroy()
+
+
+class SDRMetaEngineImpl(_OverAnyEngine, _OnlinePlanner):
+    """The online planner SDR over a classical planner of unified-planning.
+
+    Its parameters are those of OnlineParameters; all others go to the classical planner.
+    """
+
+    _name = "MetaSDRPlanning"
+
+    def __init__(self, problem: AbstractProblem, error_on_failed_checks: bool = False, **parameters: Any):
+        own, others = OnlineParameters.split(parameters)
+        MetaEngine.__init__(self, **others)
+        self.error_on_failed_checks = error_on_failed_checks
+        ActionSelectorMixin.__init__(self, problem)
+        self._start(problem, own, self._components_for(problem.environment))
+
+    def destroy(self) -> None:
+        super().destroy()
+        self.engine.destroy()
