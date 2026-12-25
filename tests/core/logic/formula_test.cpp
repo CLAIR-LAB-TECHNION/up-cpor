@@ -166,6 +166,37 @@ TEST_CASE("truncating forgets the newer formulas only") {
   CHECK(pool.parts(dropped) == std::vector<Formula>{q, r});
 }
 
+TEST_CASE("a formula with many parts can be one part of others") {
+  constexpr int kFacts = 40;
+  FormulaPool pool(kFacts);
+  std::vector<Formula> literals;
+  for (int fact = 1; fact < kFacts; ++fact) literals.emplace_back(Literal(fact, true));
+  const Formula all = pool.conjunction(literals);
+  const Formula one = pool.as_one_part(all);
+  CHECK(pool.kind(one) == Kind::Conjunction);
+  CHECK(pool.kind(~one) == Kind::Disjunction);
+  CHECK(pool.parts(one) == literals);
+  CHECK(pool.as_one_part(~all) == ~one);
+  CHECK(pool.as_one_part(one) == one);
+
+  CHECK(pool.conjunction({one, Formula(true)}) == one);
+  CHECK(pool.conjunction({one, ~one}) == Formula(false));
+  const Formula f = pool.conjunction({p, one});
+  CHECK(pool.parts(f) == std::vector<Formula>{p, one});
+  CHECK(pool.parts(pool.disjunction({p, ~one})) == std::vector<Formula>{p, ~one});
+
+  // It stays one part after a substitution as long as it has many parts.
+  LiteralSet known(kFacts);
+  known.insert(q);
+  literals.erase(literals.begin());
+  CHECK(pool.simplify(f, known) == pool.conjunction({p, pool.as_one_part(pool.conjunction(literals))}));
+  for (int fact = 1; fact < kFacts - 2; ++fact) known.insert({fact, true});
+  CHECK(pool.simplify(f, known) == pool.conjunction({p, Literal(kFacts - 2, true), Literal(kFacts - 1, true)}));
+
+  const Formula pair = pool.conjunction({p, q});
+  CHECK(pool.as_one_part(pair) == pair);
+}
+
 TEST_CASE("a deep formula needs no recursion") {
   FormulaPool pool(3);
   Formula f = p;

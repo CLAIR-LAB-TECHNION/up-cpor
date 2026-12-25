@@ -63,6 +63,11 @@ class FormulaPool {
   Formula conjunction(std::vector<Formula> parts);
   Formula disjunction(std::vector<Formula> parts);
 
+  /// The same as `f`, but if it has many parts, conjunction() and disjunction() take it as one part, also after a
+  /// substitution, instead of merging its parts with the others. So many formulas can contain it without a copy of its
+  /// parts in each. It has the parts of `f`, but the two are not equal.
+  Formula as_one_part(Formula f);
+
   /// Replaces every fact p by replacement(p).
   Formula substitute(Formula f, const std::function<Formula(int)>& replacement, Memo& memo);
   /// Replaces the facts whose value is in `known` by that value.
@@ -97,16 +102,22 @@ class FormulaPool {
   void truncate(std::size_t size);
 
  private:
+  /// Whether `f` is the result of as_one_part(). Its node has a single part, the conjunction it stands for.
+  bool is_one_part(Formula f) const {
+    return f.node() >= atoms_ && begin_[f.node() - atoms_ + 1] - begin_[f.node() - atoms_] == 1;
+  }
   template <class Visit>
   void for_each_part(Formula f, Visit&& visit) const {
     if (f.node() < atoms_) return;
-    const std::size_t k = f.node() - atoms_;
+    const std::size_t k = (is_one_part(f) ? parts_[begin_[f.node() - atoms_]].node() : f.node()) - atoms_;
     for (std::uint32_t i = begin_[k]; i < begin_[k + 1]; ++i) visit(f.negated() ? ~parts_[i] : parts_[i]);
   }
   /// Calls visit(node) once for every node below and including that of `f`, parts first, except where skip(node).
   template <class Skip, class Visit>
   void post_order(Formula f, Skip&& skip, Visit&& visit) const;
   std::size_t hash_parts(const Formula* first, const Formula* last) const;
+  /// The node with exactly these parts, which is added if there is none.
+  Formula node_of(const std::vector<Formula>& parts);
 
   std::uint32_t atoms_;               // the constant and the facts
   std::vector<std::uint32_t> begin_;  // the parts of conjunction k are parts_[begin_[k]] .. parts_[begin_[k + 1] - 1]

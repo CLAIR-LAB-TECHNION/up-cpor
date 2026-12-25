@@ -29,7 +29,7 @@ std::size_t FormulaPool::hash_parts(const Formula* first, const Formula* last) c
 Formula FormulaPool::conjunction(std::vector<Formula> parts) {
   std::vector<Formula> flat;
   for (Formula part : parts) {
-    if (kind(part) == Kind::Conjunction) {
+    if (kind(part) == Kind::Conjunction && !is_one_part(part)) {
       for_each_part(part, [&](Formula inner) { flat.push_back(inner); });
     } else if (part != Formula(true)) {
       flat.push_back(part);
@@ -43,19 +43,29 @@ Formula FormulaPool::conjunction(std::vector<Formula> parts) {
   if (flat.empty()) return Formula(true);
   if (flat.size() == 1) return flat.front();
 
-  const std::size_t hash = hash_parts(flat.data(), flat.data() + flat.size());
+  return node_of(flat);
+}
+
+Formula FormulaPool::node_of(const std::vector<Formula>& parts) {
+  const std::size_t hash = hash_parts(parts.data(), parts.data() + parts.size());
   const auto [first, last] = nodes_by_hash_.equal_range(hash);
   for (auto it = first; it != last; ++it) {
     const std::size_t k = it->second - atoms_;
-    if (std::equal(flat.begin(), flat.end(), parts_.begin() + begin_[k], parts_.begin() + begin_[k + 1])) {
+    if (std::equal(parts.begin(), parts.end(), parts_.begin() + begin_[k], parts_.begin() + begin_[k + 1])) {
       return Formula::from_code(2 * it->second);
     }
   }
   const auto node = static_cast<std::uint32_t>(size());
-  parts_.insert(parts_.end(), flat.begin(), flat.end());
+  parts_.insert(parts_.end(), parts.begin(), parts.end());
   begin_.push_back(static_cast<std::uint32_t>(parts_.size()));
   nodes_by_hash_.emplace(hash, node);
   return Formula::from_code(2 * node);
+}
+
+Formula FormulaPool::as_one_part(Formula f) {
+  constexpr std::size_t kCopied = 16;  // a copy of so few parts takes about as much memory as a node
+  if (is_one_part(f) || parts(f).size() <= kCopied) return f;
+  return f.negated() ? ~node_of({~f}) : node_of({f});
 }
 
 Formula FormulaPool::disjunction(std::vector<Formula> parts) {
@@ -92,6 +102,7 @@ Formula FormulaPool::substitute(Formula f, const std::function<Formula(int)>& re
           std::vector<Formula> parts;
           for_each_part(Formula::from_code(2 * node), [&](Formula part) { parts.push_back(image(part)); });
           result = conjunction(std::move(parts));
+          if (is_one_part(Formula::from_code(2 * node))) result = as_one_part(result);
         } else if (node > 0) {
           result = replacement(static_cast<int>(node) - 1);
         }
