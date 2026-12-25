@@ -663,7 +663,8 @@ void achieve_goals( int time )
 
 {
 
-  int i, j, k, ft, min_p, min_e, ef, p, op;
+  int i, j, k, ft, min_e, ef, op;
+  int64_t min_p = 0, p;
 
   for ( i = 0; i < lnum_goals_at[time]; i++ ) {
     ft = lgoals_at[time][i];
@@ -674,7 +675,6 @@ void achieve_goals( int time )
       continue;
     }
 
-    min_p = INFINITY;
     min_e = -1;
     for ( j = 0; j < gft_conn[ft].num_A; j++ ) {
       ef = gft_conn[ft].A[j];
@@ -683,7 +683,7 @@ void achieve_goals( int time )
       for ( k = 0; k < gef_conn[ef].num_PC; k++ ) {
 	p += gft_conn[gef_conn[ef].PC[k]].level;
       }
-      if ( LESS( p, min_p ) ) {
+      if ( min_e == -1 || p < min_p ) {
 	min_p = p;
 	min_e = ef;
       }
