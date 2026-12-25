@@ -24,9 +24,10 @@ from unified_planning.plans import (
     SequentialPlan,
     TimeTriggeredPlan,
 )
-from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Run, State, testing
 
+from oracles import testing
 from up_cpor import wrapped_planner
+from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Run, State
 from up_cpor.wrapped_planner import WrappedPlanner, can_wrap
 
 Outcome = ClassicalResult.Outcome

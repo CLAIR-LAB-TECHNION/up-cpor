@@ -4,6 +4,7 @@
 import re
 import shlex
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -25,7 +26,7 @@ def in_the_folder_of_the_problem(monkeypatch):
 @pytest.mark.engines
 def test_python_examples():
     pytest.importorskip("up_fast_downward")
-    names: dict[str, object] = {}
+    names: dict[str, Any] = {}
     for example in examples("python"):
         exec(example, names)
     assert names["action"] is not None

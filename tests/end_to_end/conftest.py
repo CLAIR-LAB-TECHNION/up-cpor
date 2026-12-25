@@ -29,7 +29,7 @@ def components(request: pytest.FixtureRequest) -> Components:
     """The replaceable parts of the planners."""
     if not request.config.getoption("--check-components"):
         return DEFAULT_COMPONENTS
-    exact = _core.testing
+    from oracles import testing as exact
 
     def checked_belief(problem: _core.Problem, run: _core.Run) -> _core.Belief:
         belief = DEFAULT_COMPONENTS.initial_belief(problem, run)

@@ -101,7 +101,7 @@ Formula FormulaPool::substitute(Formula f, const std::function<Formula(int)>& re
         if (node >= atoms_) {
           std::vector<Formula> parts;
           for_each_part(Formula::from_code(2 * node), [&](Formula part) { parts.push_back(image(part)); });
-          result = conjunction(std::move(parts));
+          result = conjunction(parts);
           if (is_one_part(Formula::from_code(2 * node))) result = as_one_part(result);
         } else if (node > 0) {
           result = replacement(static_cast<int>(node) - 1);

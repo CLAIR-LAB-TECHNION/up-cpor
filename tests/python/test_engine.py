@@ -342,10 +342,9 @@ resource.setrlimit(resource.RLIMIT_AS, (used + 2**28, used + 2**28))
 result = CPORImpl().solve(problem)
 print(result.status.name, result.metrics["stage"], result.log_messages[0].message)
 """
-    search_path = os.pathsep.join(sys.path)
-    run = subprocess.run(
-        [sys.executable, "-c", script], env={**os.environ, "PYTHONPATH": search_path}, capture_output=True, text=True
-    )
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    environment.pop("COVERAGE_PROCESS_CONFIG", None)  # the measurement needs memory too
+    run = subprocess.run([sys.executable, "-c", script], env=environment, capture_output=True, text=True)
     assert run.stdout.startswith("MEMOUT grounding"), run.stderr
     assert "the memory is exhausted" in run.stdout
 
@@ -645,7 +644,7 @@ def test_the_trace_file_online(tmp_path):
 def test_engines_in_one_process_do_not_disturb_each_other():
     reports = {OPEN(A): FALSE(), OPEN(B): FALSE()}
     alone = executed(SDRImpl(rooms(), random_seed=1), reports)
-    first, second = SDRImpl(rooms(), random_seed=1), SDRImpl(endless(), random_seed=1, timeout=0.1)
+    first, second = SDRImpl(rooms(), random_seed=1), SDRImpl(endless(), random_seed=1, timeout=0.5)
     actions = []
     while (action := first.get_action()) is not None:
         with pytest.raises(ActionSelectionError):

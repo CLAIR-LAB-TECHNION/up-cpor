@@ -4,8 +4,8 @@
 from typing import Any
 
 import pytest
-from end_to_end.executions import execute, load
 
+from end_to_end.executions import execute, load
 from harness.validator import validate
 from up_cpor.engine import CPORMetaEngineImpl, SDRMetaEngineImpl
 from up_cpor.simulator import SDRSimulator

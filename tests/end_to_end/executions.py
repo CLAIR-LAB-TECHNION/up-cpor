@@ -23,8 +23,10 @@ def load(name: str) -> ContingentProblem:
 
 def initial_worlds(problem: ContingentProblem) -> Iterator[dict[FNode, bool]]:
     """The values of the hidden fluents in every initial state. There may be at most 256."""
+    from oracles import testing  # skips the test on a wheel
+
     of = ground(problem)
-    for world in _core.testing.ExplicitBelief(of.core, 256, _core.Run()).worlds:
+    for world in testing.ExplicitBelief(of.core, 256, _core.Run()).worlds:
         yield {fluent: world.initial[fact] for fluent, fact in of.facts.items() if of.core.is_hidden(fact)}
 
 
