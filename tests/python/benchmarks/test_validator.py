@@ -278,6 +278,21 @@ def test_effect_conditions_read_the_state_before_the_action() -> None:
     assert validate(problem, chain("move")).witness == ()
 
 
+def test_an_effect_assigns_the_value_of_an_expression() -> None:
+    problem, (p, q) = flat("p", "q")
+    problem.add_unknown_initial_constraint(p)
+    problem.add_unknown_initial_constraint(q)
+    action = InstantaneousAction("swap")
+    action.add_effect(p, q)
+    action.add_effect(q, p)
+    problem.add_action(action)
+    problem.add_goal(Or(p, q))
+    assert validate(problem, chain("swap")).witness == ()
+    problem.add_or_initial_constraint([And(p, Not(q))])
+    problem.add_goal(And(q, Not(p)))
+    assert validate(problem, chain("swap")).result == "valid"
+
+
 def test_quantifiers_and_equality_range_over_the_objects_of_a_type() -> None:
     problem = rooms()
     room, other = Variable("room", ROOM), Variable("other", ROOM)

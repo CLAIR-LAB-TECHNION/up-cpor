@@ -218,13 +218,14 @@ class _GroundSemantics:
         added: dict[Atom, list[Formula]] = {}
         deleted: dict[Atom, list[Formula]] = {}
         for effect in action.effects:
-            if not effect.is_assignment() or not effect.value.is_bool_constant():
+            if not effect.is_assignment():
                 raise _Inconclusive(f"the effect {effect} is not supported")
-            conditions = added if effect.value.is_true() else deleted
             for instance in self._instances(effect.forall, binding):
-                condition = self.evaluate(effect.condition, state, instance)
-                if condition is not False:
-                    conditions.setdefault(self.atom(effect.fluent, instance), []).append(condition)
+                happens = self.evaluate(effect.condition, state, instance)
+                value = self.evaluate(effect.value, state, instance)
+                for conditions, condition in ((added, _and([happens, value])), (deleted, _and([happens, _not(value)]))):
+                    if condition is not False:
+                        conditions.setdefault(self.atom(effect.fluent, instance), []).append(condition)
         changes = {
             atom: _or([*added.get(atom, []), _and([self.value(atom, state), _not(_or(deleted.get(atom, [])))])])
             for atom in (*added, *deleted)
