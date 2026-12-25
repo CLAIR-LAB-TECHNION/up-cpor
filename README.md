@@ -112,25 +112,11 @@ with ActionSelector(name='SDRPlanning', problem=problem) as solver:
 ### Command line
 
 ```bash
-up-cpor-run domain.pddl problem.pddl plan.dot            # CPOR: write the plan tree as a DOT graph
-up-cpor-run domain.pddl problem.pddl plan.dot online     # SDR: 10 online episodes in a simulated environment
+up-cpor-run domain.pddl problem.pddl             # CPOR: print a complete contingent plan and statistics
+up-cpor-run domain.pddl problem.pddl --online    # SDR: act step by step in a simulated environment
 ```
 
-# Notes on semantics
-
-- A sensing action observes exactly one fluent. Effects declared on a sensing action are ignored, as unified-planning's `SimulatedExecutionEnvironment` ignores them.
-- `oneof` and `or` constraints describe the initial state; the planner stops using one as soon as an action may have falsified it.
-
-# Testing
-
-```bash
-pytest                                   # all Python tests (tests/)
-cd cpp/build && ctest --output-on-failure  # C++ test programs
-```
-
-`tests/test_plan_correctness.py` executes every returned plan in every possible initial world (a sample for the largest domains); `benchmarks/extra/` holds small domains that exercise specific features (sensing actions with effects, dead ends, disjunctive goals, `forall` effects, ...).
-
-Setting `CPOR_DEBUG_STATS=1` prints search statistics, and `CPOR_DEBUG_FALLBACK=1` prints why the CPOR loop fell back to the exhaustive search.
+`up-cpor-run --help` lists the options.
 
 # Notebooks
 
