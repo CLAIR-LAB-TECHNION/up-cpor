@@ -1,25 +1,22 @@
 from dataclasses import dataclass, field
 from itertools import product
-from pathlib import Path
 from typing import Dict, Mapping, Tuple
 
 from unified_planning.io import PDDLReader
 from unified_planning.model import UPState
 
+from domains import BENCHMARKS_DIR
+
 AtomSpec = Tuple[str, ...]
 StateSpec = Dict[AtomSpec, bool]
 StateChoice = Tuple[Mapping[AtomSpec, bool], ...]
-
-_VIPLAN_HH_DIR = Path(__file__).parent
-VIPLAN_HH_DOMAIN_FILE = _VIPLAN_HH_DIR / "domain.pddl"
 
 
 @dataclass(frozen=True)
 class ViPlanHHCase:
     """Declarative description of a ViPlan-HH test case.
 
-    Each case points to a problem file under the shared ViPlan-HH domain and
-    declares:
+    Each case names a problem of the conformant suite and declares:
     - representative_states: a small set of plausible initial states used by
       compile and end-to-end smoke tests.
     - base_state: facts shared by every generated uncertain world.
@@ -30,15 +27,10 @@ class ViPlanHHCase:
     """
 
     name: str
-    problem_file: str
     representative_states: Tuple[Mapping[AtomSpec, bool], ...]
     true_state: Mapping[AtomSpec, bool]
     base_state: Mapping[AtomSpec, bool] = field(default_factory=dict)
     uncertainty_dimensions: Tuple[StateChoice, ...] = field(default_factory=tuple)
-
-    @property
-    def problem_path(self) -> Path:
-        return _VIPLAN_HH_DIR / self.problem_file
 
     def possible_state_specs(self) -> Tuple[StateSpec, ...]:
         """Return the full set of possible states generated from the case data."""
@@ -55,8 +47,8 @@ class ViPlanHHCase:
 
 
 def parse_problem(case: ViPlanHHCase):
-    reader = PDDLReader()
-    return reader.parse_problem(str(VIPLAN_HH_DOMAIN_FILE), str(case.problem_path))
+    folder = BENCHMARKS_DIR / "conformant" / f"viplan-{case.name}-conformant"
+    return PDDLReader().parse_problem(str(folder / "domain.pddl"), str(folder / "problem.pddl"))
 
 
 def state_spec_to_upstate(problem, state_spec: Mapping[AtomSpec, bool]) -> UPState:
@@ -92,8 +84,7 @@ _CLEANING_OUT_DRAWERS_BASE_STATE = {
 }
 
 CLEANING_OUT_DRAWERS = ViPlanHHCase(
-    name="cleaning_out_drawers",
-    problem_file="cleaning_out_drawers.pddl",
+    name="cleaning-out-drawers",
     representative_states=(
         {("inside", "bowl_1", "cabinet_1"): True},
         {
@@ -136,8 +127,7 @@ _SORTING_BOOKS_BASE_STATE = {
 }
 
 SORTING_BOOKS_SIMPLE = ViPlanHHCase(
-    name="sorting_books",
-    problem_file="sorting_books.pddl",
+    name="sorting-books",
     representative_states=(
         # True initial state: only ontop(hardback_1, table_1)=True (PDDL default);
         # all relevant atoms are False.
@@ -181,8 +171,7 @@ _PUTTING_AWAY_TOYS_BASE_STATE = {
 }
 
 PUTTING_AWAY_TOYS = ViPlanHHCase(
-    name="putting_away_toys",
-    problem_file="putting_away_toys.pddl",
+    name="putting-away-toys",
     representative_states=(
         # True initial state: open(carton_1)=True from PDDL, all other relevant atoms False.
         {},
@@ -251,8 +240,7 @@ _ORGANIZING_FILE_CABINET_BASE_STATE = {
 }
 
 ORGANIZING_FILE_CABINET = ViPlanHHCase(
-    name="organizing_file_cabinet",
-    problem_file="organizing_file_cabinet.pddl",
+    name="organizing-file-cabinet",
     representative_states=(
         # True initial state: agent not near any object (empty init)
         {},
