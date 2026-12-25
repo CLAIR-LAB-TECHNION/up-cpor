@@ -502,6 +502,10 @@ class UpCporConverter:
         raise ValueError(f"Unsupported operator '{node.node_type}'.")
 
 
+# Returned instead of a root node when the goal holds initially.
+EMPTY_PLAN = object()
+
+
 def run_my_grounder_and_solve(problem, use_cpor_loop: bool = True) -> Optional[ContingentPlanNode]:
     """Ground ``problem``, build its plan tree natively, and return the UP root node.
 
@@ -526,7 +530,8 @@ def run_my_grounder_and_solve(problem, use_cpor_loop: bool = True) -> Optional[C
         return None
 
     print("[Native API] Contingent plan found. Extracting tree...")
-    return _extract_plan(problem, converter)
+    root = _extract_plan(problem, converter)
+    return EMPTY_PLAN if root is None else root
 
 
 def _extract_plan(problem, converter: UpCporConverter) -> Optional[ContingentPlanNode]:

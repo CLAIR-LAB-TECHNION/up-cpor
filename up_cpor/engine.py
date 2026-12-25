@@ -68,9 +68,11 @@ def _cpor_supported_kind() -> ProblemKind:
 
 
 def _solve_offline(problem: ContingentProblem, engine_name: str, use_cpor_loop: bool = True) -> PlanGenerationResult:
-    from up_cpor.problem_grounder import run_my_grounder_and_solve
+    from up_cpor.problem_grounder import EMPTY_PLAN, run_my_grounder_and_solve
 
     root_node = run_my_grounder_and_solve(problem, use_cpor_loop=use_cpor_loop)
+    if root_node is EMPTY_PLAN:
+        return PlanGenerationResult(PlanGenerationResultStatus.SOLVED_SATISFICING, ContingentPlan(None, problem.environment), engine_name)
     if not root_node:
         # The search is incomplete, so failing to find a plan doesn't prove there is none.
         return PlanGenerationResult(PlanGenerationResultStatus.UNSOLVABLE_INCOMPLETELY, None, engine_name)
