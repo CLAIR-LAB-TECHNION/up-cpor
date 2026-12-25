@@ -1,3 +1,5 @@
+> **The planner is being rebuilt on this branch.** The previous C# planner is the tag `archive/master-csharp`.
+
 # CPOR
 CPOR is an offline contingent planner that computes a complete plan tree (or graph) where each node is labeled by an action, and edges are labeled by observations. The leaves of the plan tree correspond to goal states. CPOR uses the SDR translation to compute actions. When a sensing action is chosen, CPOR expands both child nodes corresponding to the possible observations. CPOR contains a mechanism for reusing plan segments, resulting in a more compact graph.
 
