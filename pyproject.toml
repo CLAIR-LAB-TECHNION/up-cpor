@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "pytest-cov", "pytest-timeout", "pytest-xdist", "up-enhsp", "up-fast-downward", "up-pyperplan", "up-tamer; python_version < '3.13'", "z3-solver"]
+test = ["hypothesis", "pytest", "pytest-cov", "pytest-timeout", "pytest-xdist", "up-enhsp", "up-fast-downward", "up-pyperplan", "up-tamer; python_version < '3.13'", "z3-solver"]
 
 [tool.scikit-build]
 minimum-version = "0.11"

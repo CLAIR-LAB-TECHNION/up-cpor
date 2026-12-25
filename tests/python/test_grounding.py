@@ -1,0 +1,486 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Grounding: the ground problem means what the original one means to unified-planning."""
+
+import os
+import subprocess
+import sys
+from itertools import compress, product
+from pathlib import Path
+from typing import TypeVar
+
+import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
+from unified_planning.engines import UPSequentialSimulator
+from unified_planning.engines.compilers import Ks0Compiler
+from unified_planning.environment import Environment
+from unified_planning.exceptions import UPUsageError
+from unified_planning.io import PDDLReader
+from unified_planning.model import UPState
+from unified_planning.model.contingent import ContingentProblem, SensingAction
+from unified_planning.shortcuts import (
+    FALSE,
+    LE,
+    TRUE,
+    And,
+    BoolType,
+    Equals,
+    Exists,
+    Fluent,
+    Forall,
+    Iff,
+    Implies,
+    InstantaneousAction,
+    Int,
+    IntType,
+    MinimizeActionCosts,
+    Not,
+    Object,
+    Or,
+    Problem,
+    UserType,
+    Variable,
+)
+
+import up_cpor
+from up_cpor import _core, grounding
+from up_cpor._core import Literal, State, UnsupportedProblem
+from up_cpor.grounding import GroundProblem
+
+THING = UserType("thing")
+A, B = Object("a", THING), Object("b", THING)
+P, Q, R = Fluent("p", x=THING), Fluent("q", x=THING), Fluent("r")
+LINK, MARK = Fluent("link", x=THING, y=THING), Fluent("mark", x=THING)
+ProblemT = TypeVar("ProblemT", bound=Problem)
+ATOMS = [P(A), P(B), Q(A), Q(B), R()]
+Y, Z = Variable("y", THING), Variable("z", THING)
+GHOST = UserType("ghost")  # a type without objects
+SEEN, G = Fluent("seen", x=GHOST), Variable("g", GHOST)
+
+
+def ground(problem: Problem) -> GroundProblem:
+    return grounding.ground(problem, _core.Run().deadline)
+
+
+def small(problem: ProblemT, p_default: bool = False) -> ProblemT:
+    """An action `reset` changes the fluents p, q and r. The static atoms link(a, b), link(b, b) and mark(a) hold."""
+    problem.add_objects([A, B])
+    problem.add_fluent(P, default_initial_value=p_default)
+    problem.add_fluent(Q, default_initial_value=False)
+    problem.add_fluent(R, default_initial_value=False)
+    problem.add_fluent(SEEN, default_initial_value=False)
+    problem.add_fluent(LINK)
+    problem.add_fluent(MARK, default_initial_value=True)
+    for x, y in product((A, B), repeat=2):
+        problem.set_initial_value(LINK(x, y), y == B)
+    problem.set_initial_value(MARK(B), False)
+    reset = InstantaneousAction("reset", x=THING)
+    for atom in (P(reset.x), Q(reset.x), R()):
+        reset.add_effect(atom, False)
+    problem.add_action(reset)
+    return problem
+
+
+def assert_same_semantics(problem: Problem) -> None:
+    """In every state, the goal has the same value and the same actions are applicable and have the same successors."""
+    result = ground(problem)
+    core = result.core
+    numbers = {(a.action, a.actual_parameters): number for number, a in enumerate(result.actions)}
+    simulator = UPSequentialSimulator(problem)
+    initial_values = problem.initial_values
+    for values in product([False, True], repeat=len(result.fluents)):
+        state = State(values)
+        original = UPState(
+            initial_values | {f: TRUE() if v else FALSE() for f, v in zip(result.fluents, values, strict=True)}, problem
+        )
+        assert core.holds(core.goal, state) == simulator.is_goal(original)
+        for action in problem.actions:
+            for objects in product(*(problem.objects(p.type) for p in action.parameters)):
+                instance = action(*objects)
+                number = numbers.get((action, instance.actual_parameters))
+                applicable = simulator.is_applicable(original, instance)
+                assert (number is not None and core.holds(core.actions[number].precondition, state)) == applicable
+                if applicable:
+                    successor = simulator.apply_unsafe(original, instance)
+                    expected = State([successor.get_value(fluent).is_true() for fluent in result.fluents])
+                    assert core.progress(number, state) == expected
+
+
+CONDITIONS = {
+    "and": lambda x: And(P(x), Q(x)),
+    "or": lambda x: Or(P(x), Q(x), R()),
+    "not": lambda x: Not(P(x)),
+    "implies": lambda x: Implies(P(x), Q(x)),
+    "iff": lambda x: Iff(P(x), Q(x)),
+    "not over every connective": lambda x: Not(Iff(Implies(P(x), R()), And(Not(Q(x)), Or(R(), P(x))))),
+    "equality": lambda x: Or(Equals(x, A), P(x)),
+    "inequality": lambda x: And(Not(Equals(x, A)), P(A)),
+    "constants": lambda x: And(Or(FALSE(), P(x)), Implies(FALSE(), Q(x)), TRUE(), Or(TRUE(), Q(x))),
+    "false": lambda x: Or(FALSE(), And(P(x), FALSE())),
+    "static atoms": lambda x: Or(And(MARK(x), P(x)), And(Not(MARK(x)), Q(x))),
+    "repeated static term": lambda x: And(LINK(x, x), P(x)),
+    "exists": lambda x: Exists(And(P(Y), Not(Equals(x, Y))), Y),
+    "exists over a static atom": lambda x: Exists(And(LINK(x, Y), P(Y)), Y),
+    "forall": lambda x: Forall(Or(P(Y), Equals(x, Y)), Y),
+    "forall over a static atom": lambda x: Or(R(), Forall(And(LINK(x, Y), P(Y)), Y)),
+    "not over quantifiers": lambda x: Not(Forall(Exists(And(LINK(Y, Z), Iff(P(Z), Q(Y))), Z), Y)),
+    "two variables": lambda x: Exists(And(P(Y), Q(Z), LINK(Y, Z), LINK(x, Z)), Y, Z),
+    "shadowed variable": lambda x: Exists(And(P(Y), Exists(And(Q(Y), LINK(A, Y)), Y)), Y),
+    "type without objects": lambda x: Or(Exists(SEEN(G), G), And(P(x), Forall(SEEN(G), G))),
+}
+
+
+@pytest.mark.parametrize("condition", CONDITIONS.values(), ids=CONDITIONS)
+def test_conditions(condition):
+    problem = small(Problem())
+    action = InstantaneousAction("act", x=THING)
+    action.add_precondition(condition(action.x))
+    action.add_effect(R, True)
+    problem.add_action(action)
+    problem.add_goal(Not(R()))
+    problem.add_goal(condition(B))
+    assert_same_semantics(problem)
+
+
+EFFECTS = {
+    "conditional": lambda x: [(P(x), True, Q(x)), (Q(x), False, Or(R(), P(A)))],
+    "add and delete": lambda x: [(P(x), False), (P(A), True)],
+    "add and delete under conditions": lambda x: [(R(), True, P(x)), (R(), False, Q(x))],
+    "shared condition": lambda x: [(P(x), True, And(R(), Q(x))), (Q(x), True, And(R(), P(x)))],
+    "value": lambda x: [(P(x), P(B)), (P(B), P(x))],
+    "value under a condition": lambda x: [(R(), Iff(P(x), MARK(x)), Not(Q(x)))],
+    "static condition": lambda x: [(P(x), True, MARK(x)), (Q(x), True, Not(MARK(x)))],
+    "forall": lambda x: [(P(Y), False, Not(Equals(x, Y)), [Y])],
+    "forall over a static atom": lambda x: [(Q(Y), P(Y), And(LINK(x, Y), Not(R())), [Y])],
+    "forall over two variables": lambda x: [(P(Y), True, And(LINK(Y, Z), Q(Z)), [Y, Z])],
+}
+
+
+@pytest.mark.parametrize("effects", EFFECTS.values(), ids=EFFECTS)
+def test_effects(effects):
+    problem = small(Problem())
+    action = InstantaneousAction("act", x=THING)
+    for effect in effects(action.x):
+        action.add_effect(*effect)
+    problem.add_action(action)
+    assert_same_semantics(problem)
+
+
+def test_deep_formulas():
+    problem = small(Problem())
+    formula = P(A)
+    for _ in range(3_000):
+        formula = Not(And(formula, Not(And(Q(A), R()))))
+    problem.add_goal(formula)
+    core = ground(problem).core
+    for value in (False, True):  # the formula negates p(a) an even number of times if q(a) or r is false
+        assert core.holds(core.goal, State([value, *[False] * 4])) == value
+
+
+def initial_states(problem: ContingentProblem) -> set[frozenset]:
+    """The sets of facts that are true in the models of the ground problem's initial condition."""
+    result = ground(problem)
+    core, known = result.core, result.core.known
+    choices = [
+        [value for value in (False, True) if core.is_hidden(fact) or Literal(fact, value) in known]
+        for fact in range(len(result.fluents))
+    ]
+    return {
+        frozenset(compress(result.fluents, values))
+        for values in product(*choices)
+        if all(core.holds(constraint, State(values)) for constraint in core.constraints)
+        and all(sum(values[m.fact] == m.value for m in members) == 1 for members in core.oneofs)
+    }
+
+
+def subsets_of_atoms() -> list[frozenset]:
+    return [frozenset(compress(ATOMS, chosen)) for chosen in product([False, True], repeat=len(ATOMS))]
+
+
+def initial_states_by_definition(problem: ContingentProblem) -> set[frozenset]:
+    """The sets of atoms that satisfy the constraints and agree with the initial value of every other atom."""
+    hidden = {literal.arg(0) if literal.is_not() else literal for literal in problem.hidden_fluents}
+
+    def is_initial(true: frozenset) -> bool:
+        def holding(members):
+            return sum((m.arg(0) not in true) if m.is_not() else (m in true) for m in members)
+
+        return (
+            all((atom in true) == problem.initial_value(atom).is_true() for atom in ATOMS if atom not in hidden)
+            and all(holding(members) >= 1 for members in problem.or_constraints)
+            and all(holding(members) == 1 for members in problem.oneof_constraints)
+        )
+
+    return set(filter(is_initial, subsets_of_atoms()))
+
+
+def initial_states_by_ks0(problem: ContingentProblem) -> set[frozenset]:
+    """The possible initial states that unified-planning's compiler for conformant problems starts from."""
+    try:
+        _, states = Ks0Compiler._conformant_problem_from_contingent(problem)
+    except UPUsageError as error:
+        assert "found no initial state" in str(error)
+        return set()
+    return {frozenset(atom for atom in ATOMS if state.get_value(atom).is_true()) for state in states}
+
+
+literals = st.sampled_from(ATOMS + [Not(atom) for atom in ATOMS])
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    p_default=st.booleans(),
+    values=st.dictionaries(st.sampled_from(ATOMS), st.booleans()),
+    ors=st.lists(st.lists(literals, max_size=3), max_size=3),
+    oneofs=st.lists(st.lists(literals, max_size=4), max_size=2),
+    unknown=st.lists(literals, max_size=2),
+)
+@example(p_default=False, values={P(A): True}, ors=[], oneofs=[[P(A), P(B)]], unknown=[])
+@example(p_default=False, values={}, ors=[[Not(P(A)), Not(P(B))]], oneofs=[[Not(Q(A)), R()]], unknown=[])
+def test_initial_states(p_default, values, ors, oneofs, unknown):
+    problem = small(ContingentProblem(), p_default)
+    for atom, value in values.items():
+        problem.set_initial_value(atom, value)
+    for members in ors:
+        problem.add_or_initial_constraint(members)
+    for members in oneofs:
+        problem.add_oneof_initial_constraint(members)
+    for literal in unknown:
+        problem.add_unknown_initial_constraint(literal)
+    expected = initial_states_by_definition(problem)
+    assert initial_states(problem) == expected
+    assert initial_states_by_ks0(problem) == expected
+
+
+def test_formulas_in_or_constraints():
+    problem = small(ContingentProblem())
+    problem.add_or_initial_constraint([Forall(P(Y), Y), Implies(R(), Q(A))])
+    assert initial_states(problem) == {
+        true
+        for true in subsets_of_atoms()
+        if Q(B) not in true and (true >= {P(A), P(B)} or R() not in true or Q(A) in true)
+    }
+
+
+def test_only_static_atoms_known_in_every_initial_state_are_simplified_away():
+    problem = small(ContingentProblem())
+    problem.add_unknown_initial_constraint(LINK(B, A))
+    problem.add_unknown_initial_constraint(MARK(B))
+    problem.add_fluent(Fluent("s"))
+    problem.add_unknown_initial_constraint(problem.fluent("s"))
+    move = InstantaneousAction("move", x=THING, y=THING)
+    move.add_precondition(And(LINK(move.x, move.y), P(move.x)))
+    move.add_effect(P(move.y), True)
+    look = SensingAction("look", x=THING)
+    look.add_observed_fluent(MARK(look.x))
+    problem.add_actions([move, look])
+    result = ground(problem)
+    core = result.core
+    assert core.fact_names == ["p(a)", "p(b)", "q(a)", "q(b)", "r", "link(b, a)", "mark(b)", "s"]
+    assert [a.name for a in core.actions[2:]] == ["move(a, b)", "move(b, a)", "move(b, b)", "look(b)"]
+    p_a, p_b, link_b_a = [Literal(result.facts[atom], True).code for atom in (P(A), P(B), LINK(B, A))]
+    assert [core.postfix(a.precondition) for a in core.actions[2:5]] == [
+        [p_a],
+        [p_b, link_b_a, _core.conjunction_token(2)],
+        [p_b],
+    ]
+
+
+@pytest.mark.parametrize("observation", [P, lambda x: Not(P(x))], ids=["fluent", "negated fluent"])
+def test_sensing_actions_observe_the_fact(observation):
+    problem = small(ContingentProblem())
+    look = SensingAction("look", x=THING)
+    look.add_precondition(Q(look.x))
+    look.add_observed_fluent(observation(look.x))
+    problem.add_action(look)
+    result = ground(problem)
+    assert [a.observed for a in result.core.actions[2:]] == [result.facts[P(A)], result.facts[P(B)]]
+    assert result.core.postfix(result.core.actions[3].precondition) == [Literal(result.facts[Q(B)], True).code]
+
+
+def add_sensing_action(problem: Problem, *observations, effect=None) -> None:
+    look = SensingAction("look")
+    look.add_observed_fluents(observations)
+    if effect:
+        look.add_effect(effect, True)
+    problem.add_action(look)
+
+
+UNSUPPORTED = {
+    "numeric fluent": (lambda pr: pr.add_fluent(Fluent("n", IntType()), default_initial_value=0), "INT_FLUENTS"),
+    "action costs": (
+        lambda pr: pr.add_quality_metric(MinimizeActionCosts({pr.action("reset"): Int(1)})),
+        "ACTIONS_COST",
+    ),
+    "comparison of numbers": (lambda pr: pr.add_goal(LE(Int(1), Int(2))), "operator LE"),
+    "equality of numbers": (lambda pr: pr.add_goal(Equals(Int(1), Int(2))), "1 is used as an object|2 is used as"),
+    "foreign object": (lambda pr: pr.add_goal(P(Object("c", THING))), "c is used as an object"),
+    "missing initial value": (lambda pr: pr.add_fluent(Fluent("s", x=THING)), r"s\(a\) has no initial value"),
+    "oneof over formulas": (lambda pr: pr.add_oneof_initial_constraint([R(), And(P(A), Q(A))]), "oneof constraint"),
+    "no observation": (lambda pr: add_sensing_action(pr), "look observes 0 fluents"),
+    "two observations": (lambda pr: add_sensing_action(pr, P(A), R()), "look observes 2 fluents"),
+    "compound observation": (lambda pr: add_sensing_action(pr, Or(P(A), R())), "observation of sensing action look"),
+    "sensing with an effect": (lambda pr: add_sensing_action(pr, P(A), effect=R()), "look has effects"),
+}
+
+
+@pytest.mark.parametrize("change, message", UNSUPPORTED.values(), ids=UNSUPPORTED)
+def test_unsupported_problems(change, message):
+    problem = small(ContingentProblem())
+    change(problem)
+    with pytest.raises(UnsupportedProblem, match=message):
+        ground(problem)
+
+
+def test_undeclared_fluents_are_an_error():
+    problem = small(Problem())
+    problem.add_goal(Fluent("undeclared"))
+    with pytest.raises(KeyError, match="undeclared"):
+        ground(problem)
+
+
+def pddl_problem(domain: str, problem: str) -> ContingentProblem:
+    domain = f"(define (domain d) (:requirements :adl :contingent) {domain})"
+    return PDDLReader(Environment()).parse_problem_string(domain, f"(define (problem p) (:domain d) {problem})")
+
+
+def toys() -> ContingentProblem:
+    return pddl_problem(
+        """(:types box ball - toy room)
+           (:constants hall - room)
+           (:predicates (open ?b - box) (in ?t - toy ?r - room) (door ?x ?y - room))
+           (:action move :parameters (?t - toy ?x ?y - room)
+            :precondition (and (in ?t ?x) (door ?x ?y)) :effect (and (in ?t ?y) (not (in ?t ?x))))
+           (:action fetch :parameters (?t - toy) :precondition (and)
+            :effect (forall (?r - room) (when (not (= ?r hall)) (in ?t hall))))
+           (:action look :parameters (?b - box) :observe (open ?b))""",
+        """(:objects small big - box red - ball den attic - room)
+           (:init (oneof (in red den) (in red attic)) (unknown (open small)) (unknown (open big))
+                  (oneof (door den hall) (door attic hall) (door den attic)))
+           (:goal (and (exists (?r - room) (in red ?r)) (forall (?b - box) (open ?b))))""",
+    )
+
+
+def test_facts_and_actions_are_numbered_in_the_order_of_declaration():
+    problem = toys()
+    result = ground(problem)
+    objects = [str(o) for o in problem.all_objects]
+    assert objects == ["hall", "small", "big", "red", "den", "attic"]
+    assert result.core.fact_names == [
+        *("open(small)", "open(big)"),
+        *(f"in({toy}, {room})" for toy in ("small", "big", "red") for room in ("hall", "den", "attic")),
+        *("door(den, hall)", "door(den, attic)", "door(attic, hall)"),
+    ]
+    doors = [("den", "hall"), ("den", "attic"), ("attic", "hall")]
+    assert [a.name for a in result.core.actions] == [
+        *(f"move({toy}, {x}, {y})" for toy in ("small", "big", "red") for x, y in doors),
+        *("fetch(small)", "fetch(big)", "fetch(red)"),
+        *("look(small)", "look(big)"),
+    ]
+
+
+def test_numbers_lead_back_to_the_original_problem():
+    problem = toys()
+    result = ground(problem)
+    assert [result.facts[fluent] for fluent in result.fluents] == list(range(len(result.core.fact_names)))
+    assert [str(fluent) for fluent in result.fluents] == result.core.fact_names
+    assert [str(instance) for instance in result.actions] == [a.name for a in result.core.actions]
+    first = result.actions[0]
+    assert first.action is problem.action("move")
+    small, den, hall = [parameter.object() for parameter in first.actual_parameters]
+    assert small is problem.object("small") and den is problem.object("den") and hall is problem.object("hall")
+
+
+def everything_in(core: _core.Problem) -> str:
+    return repr(
+        (
+            core.fact_names,
+            [(Literal(fact, True) in core.known, core.is_hidden(fact)) for fact in range(len(core.fact_names))],
+            [core.postfix(constraint) for constraint in core.constraints],
+            core.oneofs,
+            core.postfix(core.goal),
+            [(a.name, core.postfix(a.precondition), a.observed) for a in core.actions],
+            [
+                (w.fact, core.postfix(w.add_condition), core.postfix(w.delete_condition))
+                for a in core.actions
+                for w in a.writes
+            ],
+        )
+    )
+
+
+def test_every_process_grounds_a_problem_alike():
+    tests, package = Path(__file__).parent, Path(up_cpor.__file__).parents[1]
+    script = "import test_grounding as t; print(t.everything_in(t.ground(t.toys()).core))"
+    environment = os.environ | {"PYTHONPATH": str(package), "PYTHONHASHSEED": "1"}
+    output = subprocess.check_output([sys.executable, "-c", script], cwd=tests, env=environment, text=True)
+    assert output.strip() == everything_in(ground(toys()).core)
+
+
+def test_untyped_problem_with_a_predicate_that_never_holds():
+    problem = pddl_problem(
+        """(:predicates (room ?x) (key ?x) (lost ?x) (at ?x ?y))
+           (:action find :parameters (?x ?y) :precondition (lost ?x) :effect (at ?x ?y))
+           (:action put :parameters (?x ?y)
+            :precondition (and (key ?x) (room ?y) (not (lost ?x))) :effect (at ?x ?y))""",
+        "(:objects k r1 r2) (:init (key k) (room r1) (room r2)) (:goal (and))",
+    )
+    result = ground(problem)
+    core = result.core
+    assert [action.name for action in core.actions] == ["put(k, r1)", "put(k, r2)"]
+    assert [fluent.fluent().name for fluent in result.fluents] == ["at"] * 9
+    assert all(Literal(fact, False) in core.known for fact in range(9))
+    assert core.postfix(core.goal) == [_core.conjunction_token(0)]
+
+
+def test_names_that_look_alike_stay_apart():
+    objects = [Object(name, THING) for name in ("a", "A", "a_b", "b", "b_a")]
+    fluents = [Fluent("f", x=THING, y=THING), Fluent("F", x=THING, y=THING), Fluent("f_a", x=THING, y=THING)]
+    problem = ContingentProblem(initial_defaults={BoolType(): False})
+    problem.add_objects(objects)
+    problem.add_fluents(fluents)
+    for number, fluent in enumerate(fluents):
+        action = InstantaneousAction(f"add{number}", x=THING, y=THING)
+        action.add_effect(fluent(action.x, action.y), True)
+        problem.add_action(action)
+    result = ground(problem)
+    assert result.fluents == [f(x, y) for f in fluents for x in objects for y in objects]
+    assert [[w.fact for w in a.writes] for a in result.core.actions] == [[fact] for fact in range(len(result.fluents))]
+
+
+def chain(length: int) -> Problem:
+    """Objects o0, o1, ... with a static link from each to the next and from the last one to itself."""
+    objects = [Object(f"o{number}", THING) for number in range(length)]
+    problem = Problem(initial_defaults={BoolType(): False})
+    problem.add_objects(objects)
+    problem.add_fluents([P, LINK])
+    for x, y in zip(objects, [*objects[1:], objects[-1]], strict=True):
+        problem.set_initial_value(LINK(x, y), True)
+    return problem
+
+
+def test_instantiation_follows_static_atoms():
+    problem = chain(300)
+    jump = InstantaneousAction("jump", x=THING, z=THING, y=THING)  # 27 million combinations of objects
+    jump.add_precondition(And(LINK(jump.x, jump.y), LINK(jump.y, jump.z)))
+    jump.add_effect(P(jump.z), True)
+    problem.add_action(jump)
+    names = [str(action) for action in ground(problem).actions]
+    assert names[:2] == ["jump(o0, o2, o1)", "jump(o1, o3, o2)"]
+    assert names[298:] == ["jump(o298, o299, o299)", "jump(o299, o299, o299)"]
+
+
+def test_a_static_atom_may_repeat_a_parameter():
+    problem = chain(2)
+    problem.add_objects([A, B])
+    loop = InstantaneousAction("loop", x=THING)
+    loop.add_precondition(LINK(loop.x, loop.x))
+    problem.add_action(loop)
+    assert [str(action) for action in ground(problem).actions] == ["loop(o1)"]
+
+
+def test_the_deadline_stops_grounding():
+    run = _core.Run()
+    run.deadline.start(0.0)
+    with pytest.raises(_core.Interrupted):
+        grounding.ground(small(ContingentProblem()), run.deadline)
