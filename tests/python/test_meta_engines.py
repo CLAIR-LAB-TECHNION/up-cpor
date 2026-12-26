@@ -111,6 +111,16 @@ def test_online_with_the_wrapped_engine(factory, seed):
     assert planner.engine.is_destroyed
 
 
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded")
+def test_a_solve_in_parallel_processes(factory):
+    problem = two_doors(factory.environment)
+    parameters = [{"random_seed": 1}, {"answer": Status.UNSOLVABLE_INCOMPLETELY}]
+    with factory.OneshotPlanner(names=["MetaCPORPlanning[search]"] * 2, params=parameters) as planner:
+        result = planner.solve(problem)
+    assert result.status == Status.SOLVED_SATISFICING
+    assert result.plan.root_node.action_instance.action is problem.action("look")
+
+
 def test_a_problem_without_uncertainty_takes_one_classical_plan(factory):
     problem = two_doors(factory.environment, hidden=False)
     with factory.OneshotPlanner(name="MetaCPORPlanning[search]") as planner:

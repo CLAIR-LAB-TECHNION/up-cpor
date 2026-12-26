@@ -4,10 +4,13 @@
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
 from unified_planning.engines import PlanGenerationResultStatus as Status
+from unified_planning.environment import Environment
+from unified_planning.io import PDDLReader
 from unified_planning.model.contingent import SimulatedExecutionEnvironment
 
 from end_to_end.executions import MAX_STEPS, execute, initial_worlds, load
@@ -84,6 +87,10 @@ def test_a_large_plan_stays_compact():
     """doors15 has 15**7 initial states. The size depends on the seed: 939 to 1285 nodes with the seeds 0 to 23."""
     result: Any = CPORImpl().solve(load("doors15"))
     assert len(PlanGraph.from_plan(result.plan).nodes) < 1500
+    start = time.monotonic()
+    assert str(result.plan).count("\n") > 1000
+    assert hash(result.plan) == hash(result.plan)
+    assert time.monotonic() - start < 1
 
 
 def test_a_time_limit_below_the_time_for_grounding():
@@ -92,6 +99,28 @@ def test_a_time_limit_below_the_time_for_grounding():
     result = CPORImpl().solve(problem, timeout=0.001)
     assert (result.status, result.plan) == (Status.TIMEOUT, None)
     assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize("limit", [1, 5, 20])
+@pytest.mark.parametrize("name", ["doors15", "wumpus10"])
+def test_time_limits_on_large_problems(name, limit, request):
+    if not request.config.getoption("--all-problems"):
+        pytest.skip("takes long")
+    problem = load(name)
+    start = time.monotonic()
+    result = CPORImpl(reuse=False).solve(problem, timeout=limit)
+    assert result.status == Status.TIMEOUT
+    assert time.monotonic() - start < limit + 5
+
+
+def test_solves_in_two_threads():
+    """An environment of unified-planning is for one thread, so every problem has its own."""
+    sources = [MANIFEST[name].source for name in ("doors7", "colorballs2-2")]
+    problems: list[Any] = [PDDLReader(Environment()).parse_problem(*source[1::2]) for source in sources]
+    alone = [str(CPORImpl().solve(problem).plan) for problem in problems]
+    with ThreadPoolExecutor(2) as pool:
+        together = pool.map(lambda problem: [str(CPORImpl().solve(problem).plan) for _ in range(3)], problems)
+        assert [*together] == [[plan] * 3 for plan in alone]
 
 
 def test_earlier_solves_in_the_same_process_do_not_change_a_plan():
