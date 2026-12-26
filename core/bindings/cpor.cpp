@@ -27,10 +27,7 @@ void bind_cpor(py::module_& m) {
       .def_property_readonly("observations", [](const Requirements& needs) { return *needs.observations; });
 
   py::class_<CporPlanner>(m, "CporPlanner")
-      .def(py::init([](OnlinePlanner planner, Belief::Ptr belief, bool continue_plan, bool reuse) {
-             return CporPlanner(std::move(planner), std::move(belief), {continue_plan, reuse});
-           }),
-           py::arg("planner"), py::arg("belief"), py::arg("continue_plan") = false, py::arg("reuse") = true,
+      .def(py::init<OnlinePlanner, Belief::Ptr, bool>(), py::arg("planner"), py::arg("belief"), py::arg("reuse") = true,
            py::call_guard<py::gil_scoped_release>())
       .def("solve", &CporPlanner::solve, py::call_guard<py::gil_scoped_release>())
       .def_property_readonly("graph", &CporPlanner::graph)

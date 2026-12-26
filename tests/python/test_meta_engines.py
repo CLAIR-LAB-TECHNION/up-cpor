@@ -94,7 +94,7 @@ def test_offline_with_the_wrapped_engine(factory):
     assert (result.status, result.engine_name) == (Status.SOLVED_SATISFICING, "MetaCPORPlanning[search]")
     assert root.action_instance.action is problem.action("look")
     assert {child.action_instance.action.name for _, child in root.children} == {"go_left", "go_right"}
-    assert len(planner.engine.problems) == int(result.metrics["classical_planner_calls"]) == 3
+    assert len(planner.engine.problems) == int(result.metrics["classical_planner_calls"]) == 2
     assert planner.engine.is_destroyed
 
 

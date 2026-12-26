@@ -94,7 +94,7 @@ def test_wumpus_with_many_seeds():
 def test_a_large_plan_stays_compact():
     """doors15 has 15**7 initial states. The size depends on the seed: 939 to 1285 nodes with the seeds 0 to 23."""
     result: Any = CPORImpl().solve(load("doors15"))
-    assert len(PlanGraph.from_plan(result.plan).nodes) < 1500
+    assert len(PlanGraph.from_plan(result.plan).nodes) < 1200
     start = time.monotonic()
     assert str(result.plan).count("\n") > 1000
     assert hash(result.plan) == hash(result.plan)

@@ -14,19 +14,16 @@ namespace cpor {
 /// The offline planner CPOR (Maliah, Komarnitski & Shani 2022, Alg. 2): builds a plan graph by simulating the
 /// online planner on every observation.
 ///
+/// Deviation: Alg. 2 plans again at both children of a sensing action. Here the plan goes on at the child that s'
+/// predicts, and only the other child is planned for.
+///
 /// Deviation: Alg. 2 looks for a closed node only when it takes a node from the stack. Here every node is tested, also
-/// those within a plan, which makes the graphs smaller. And when a closed node takes the place of a node, Alg. 2
-/// updates the replaced node; here its parent is updated, because otherwise its ancestors would never close.
+/// those within a plan. And when a closed node takes the place of a node, Alg. 2 updates the replaced node; here its
+/// parent is updated, because otherwise its ancestors would never close.
 class CporPlanner {
  public:
-  struct Options {
-    /// After a sensing action, go on with the plan at the child that s' predicts instead of planning there again.
-    bool continue_plan = false;
-    /// Look for finished parts of the graph that solve a node, if ClosedNodes applies to the problem.
-    bool reuse = true;
-  };
-
-  CporPlanner(OnlinePlanner planner, Belief::Ptr initial, Options options);
+  /// With `reuse`, looks for finished parts of the graph that solve a node, if ClosedNodes applies to the problem.
+  CporPlanner(OnlinePlanner planner, Belief::Ptr initial, bool reuse = true);
 
   /// Builds the whole graph. If it throws, graph() is what was built until then.
   void solve();
@@ -56,7 +53,6 @@ class CporPlanner {
   void expand(OpenNode open);
 
   OnlinePlanner planner_;
-  Options options_;
   PlanGraph graph_;
   std::vector<OpenNode> stack_;
   std::optional<ClosedNodes> closed_;

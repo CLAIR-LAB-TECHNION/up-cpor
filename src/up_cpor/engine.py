@@ -103,13 +103,10 @@ class OfflineParameters(Parameters):
 
     reuse: bool = True
     """Whether a branch may go on with a part of the plan that was made for another branch."""
-    continue_plan: bool = False
-    """Whether a classical plan is kept after a sensing action, in the branch for which it was made."""
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        for name in ("reuse", "continue_plan"):
-            self._require(name, isinstance(getattr(self, name), bool), "True or False")
+        self._require("reuse", isinstance(self.reuse, bool), "True or False")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -357,8 +354,7 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
         planner, belief = work.prepare(problem)
 
         def search() -> _core.PlanGraph:
-            options = self._parameters
-            cpor = _core.CporPlanner(planner, belief, continue_plan=options.continue_plan, reuse=options.reuse)
+            cpor = _core.CporPlanner(planner, belief, reuse=self._parameters.reuse)
             graph = cpor.graph
             try:
                 cpor.solve()

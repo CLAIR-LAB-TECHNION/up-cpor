@@ -464,7 +464,6 @@ def test_invalid_parameters(make, name, value):
     [
         lambda: CPORImpl(timeout=3),
         lambda: CPORImpl(reuse=1),
-        lambda: CPORImpl(continue_plan="yes"),
         lambda: SDRImpl(rooms(), reuse=False),
         lambda: CPORImpl().solve(rooms(), depth=3),
     ],
@@ -525,17 +524,13 @@ def test_the_sampler_chooses_the_worlds(tmp_path):
         assert (set(second) == set(map(opposite, first))) == (sampler == "diverse")
 
 
-def test_reuse_and_continue_plan_save_work():
-    plain, reusing, continuing = (
-        CPORImpl(reuse=reuse, continue_plan=continue_plan).solve(six_rooms())
-        for reuse, continue_plan in ((False, False), (True, False), (False, True))
-    )
-    for result in (plain, reusing, continuing):
+def test_reuse_saves_work():
+    plain, reusing = (CPORImpl(reuse=reuse).solve(six_rooms()) for reuse in (False, True))
+    for result in (plain, reusing):
         assert validate(six_rooms(), result.plan).result == "valid"
     assert int(reusing.metrics["nodes"]) < int(plain.metrics["nodes"])
     assert int(reusing.metrics["reuse"]) > 0
     assert "reuse" not in plain.metrics
-    assert int(continuing.metrics["classical_planner_calls"]) < int(plain.metrics["classical_planner_calls"])
 
 
 # Reports
@@ -565,7 +560,7 @@ def test_the_trace_file(tmp_path):
     planner = CPORImpl(trace_path=tmp_path / "trace", verbosity=2, _components=components)
     for script, is_open in (([], False), ([None, answer(Outcome.CUT_OFF)], True)):
         components.classical_planner.script = script
-        planner.solve(rooms())
+        planner.solve(six_rooms())
         problem, *events, graph = lines(tmp_path / "trace")
         assert (problem["event"], graph["event"]) == ("problem", "plan_graph")
         assert {event["event"] for event in events} >= {"plan", "branch"}
@@ -579,7 +574,7 @@ def test_the_trace_file(tmp_path):
 )
 def test_no_plan_graph_is_written_when_there_is_no_time_or_memory_for_it(tmp_path, error):
     with suppress(KeyboardInterrupt):
-        result = CPORImpl(trace_path=tmp_path / "trace", _components=scripted(None, error)).solve(rooms())
+        result = CPORImpl(trace_path=tmp_path / "trace", _components=scripted(None, error)).solve(six_rooms())
         assert result.status in (Status.TIMEOUT, Status.MEMOUT)
         assert result.metrics["nodes"] == "1"
     assert [line["event"] for line in lines(tmp_path / "trace")] == ["problem"]

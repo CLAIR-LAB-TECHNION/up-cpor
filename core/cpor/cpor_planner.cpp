@@ -13,9 +13,8 @@ namespace {
 constexpr int kRoot = -1;
 }
 
-CporPlanner::CporPlanner(OnlinePlanner planner, Belief::Ptr initial, Options options)
-    : planner_(std::move(planner)), options_(options) {
-  if (options.reuse && ClosedNodes::applies_to(planner_.problem())) {
+CporPlanner::CporPlanner(OnlinePlanner planner, Belief::Ptr initial, bool reuse) : planner_(std::move(planner)) {
+  if (reuse && ClosedNodes::applies_to(planner_.problem())) {
     closed_.emplace(planner_.problem(), planner_.run().deadline);
   }
   stack_.push_back({{kRoot, 0}, start(std::move(initial))});
@@ -99,13 +98,6 @@ void CporPlanner::expand(OpenNode open) {
                                 {{"node", std::int64_t{after.node}}, {"action", problem.actions[action].name}});
       std::array<OpenNode, 2> children{OpenNode{{after.node, 0}, open.situation.after(Literal(*observed, false))},
                                        OpenNode{{after.node, 1}, open.situation.after(Literal(*observed, true))}};
-      if (!options_.continue_plan) {
-        for (int value : {1, 0}) {
-          children[value].situation.sample.clear();
-          stack_.push_back(std::move(children[value]));
-        }
-        return;
-      }
       const int predicted = children[0].situation.sample.empty() ? 1 : 0;
       stack_.push_back(std::move(children[1 - predicted]));
       open = std::move(children[predicted]);

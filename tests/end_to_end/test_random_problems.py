@@ -13,7 +13,7 @@ from up_cpor.engine import CPORImpl, SDRImpl
 from up_cpor.simulator import SDRSimulator
 
 ONLINE: dict[str, list[Any]] = {"random_seed": [0, 1, 2], "sample_size": [1, 2, 5], "sampler": ["random", "diverse"]}
-OFFLINE: dict[str, list[Any]] = {**ONLINE, "reuse": [True, False], "continue_plan": [True, False]}
+OFFLINE: dict[str, list[Any]] = {**ONLINE, "reuse": [True, False]}
 
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
