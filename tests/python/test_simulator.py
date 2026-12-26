@@ -7,6 +7,7 @@ from unified_planning.model.contingent import ContingentProblem, SensingAction
 from unified_planning.plans import ActionInstance
 from unified_planning.shortcuts import FALSE, TRUE, Fluent, InstantaneousAction, Not, Object, UserType
 
+from up_cpor import simulator as simulation
 from up_cpor.simulator import SDRSimulator
 
 DIRECTORY = UserType("directory")
@@ -63,6 +64,19 @@ def test_an_inapplicable_action_is_refused_and_changes_nothing():
     for action in (ActionInstance(problem.action("take"), [A]), ActionInstance(other)):
         with pytest.raises(UPUsageError, match="not applicable"):
             simulator.apply(action)
+    assert simulator.state == before
+
+
+def test_an_action_whose_report_failed_is_not_executed(monkeypatch):
+    def fail(*_):
+        raise MemoryError
+
+    problem = search()
+    simulator = SDRSimulator(problem)
+    before = simulator.state
+    monkeypatch.setattr(simulation, "observation", fail)
+    with pytest.raises(MemoryError):
+        simulator.apply(ActionInstance(problem.action("enter"), [A]))
     assert simulator.state == before
 
 

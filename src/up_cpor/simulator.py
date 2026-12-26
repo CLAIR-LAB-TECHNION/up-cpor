@@ -54,9 +54,11 @@ class SDRSimulator(ExecutionEnvironment):
         number = self._ground.number_of(action)
         if number is None or not core.holds(core.action(number).precondition, self._state):
             raise UPUsageError(f"{action} is not applicable")
-        self._state = core.progress(number, self._state)
+        state = core.progress(number, self._state)
         observed = core.action(number).observed
-        return observation(self._ground.actions[number], None if observed is None else self._state[observed])
+        report = observation(self._ground.actions[number], None if observed is None else state[observed])
+        self._state = state  # the last step, so that Ctrl-C before it changes nothing
+        return report
 
     def is_goal_reached(self) -> bool:
         return bool(self._ground.core.holds(self._ground.core.goal, self._state))
