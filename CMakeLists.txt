@@ -5,6 +5,7 @@ project(up_cpor LANGUAGES C CXX)
 option(UP_CPOR_TEST_COMPONENTS "Build the C++ tests and add the test oracles to the extension module" OFF)
 option(UP_CPOR_SANITIZE "Build with the address and undefined-behaviour sanitizers" OFF)
 
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

@@ -58,8 +58,8 @@ write(declared_supported=False)
 if "sleep" in sys.argv: time.sleep(60)
 if "die" in sys.argv: os.abort()
 plan = [] if "plan" in sys.argv or "linger" in sys.argv else None
-write(status="TIMEOUT", set_by="planner", error=None, plan=plan, phases=dict(), peak_rss_mb=1.0,
-      declared_supported=True, seen=sys.argv, bound_to=list(os.sched_getaffinity(0)))
+write(status="TIMEOUT", set_by="planner", error=None, plan=plan, phases=dict(), declared_supported=True,
+      seen=sys.argv, bound_to=list(os.sched_getaffinity(0)))
 if "linger" in sys.argv: time.sleep(60)
 """)
     script.chmod(0o755)

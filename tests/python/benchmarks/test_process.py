@@ -78,6 +78,10 @@ def test_memory_limit_counts_a_process_whose_parent_has_ended(tmp_path: Path) ->
     assert execution.peak_rss_mb > 150
 
 
+def test_peak_memory_of_a_command_that_ends_before_it_is_sampled(tmp_path: Path) -> None:
+    assert run(tmp_path, sys.executable, "-IS", "-c", "b'x' * 100 * 2**20").peak_rss_mb > 100
+
+
 def test_stop_kills_all_processes(tmp_path: Path) -> None:
     stop = threading.Event()
 

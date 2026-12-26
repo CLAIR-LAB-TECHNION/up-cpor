@@ -9,7 +9,6 @@ What is known before solve() is written before it, for the case that the run is 
 * `phases`: seconds of wall time per phase;
 * `metrics`, `log_messages`: what the planner put into its result;
 * `declared_supported`: whether the engine claims to support the kind of the problem;
-* `peak_rss_mb`: of this process; the driver replaces it by the peak of the whole process tree if that is larger;
 * `output_stream_bytes`: how much the planner wrote to the output stream, if it was given one;
 * `error`, `traceback`: of an exception.
 """
@@ -41,7 +40,6 @@ def main() -> None:
     except BaseException as error:
         result |= {"status": "EXCEPTION", "set_by": "harness", "error": f"{type(error).__name__}: {error}"}
         result["traceback"] = traceback.format_exc()
-    result["peak_rss_mb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     arguments.out.write_text(json.dumps(result))
 
 

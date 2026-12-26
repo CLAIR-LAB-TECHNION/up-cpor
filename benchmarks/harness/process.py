@@ -12,6 +12,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import resource
 import select
 import signal
 import subprocess
@@ -49,7 +50,8 @@ def run_limited(
 ) -> Execution:
     """Run `command` in `directory` with its output in `log`, until it ends, reaches a limit or `stop` is set.
 
-    The memory of a command is the resident memory of all its processes together, sampled every `POLL_SECONDS`.
+    The memory of a command is the resident memory of all its processes together, sampled every `POLL_SECONDS`. The peak
+    is at least that of its largest process, also between two samples.
     """
     with subprocess.Popen(
         [sys.executable, __file__, str(log.resolve()), str(seconds), str(memory_gb), *command],
@@ -94,6 +96,7 @@ def _supervise(command: Sequence[str], log: Path, seconds: float, memory_gb: flo
         process.kill()
         process.wait()
         _kill_descendants()
+    peak = max(peak, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 2**10)
     return Execution(process.returncode, time.monotonic() - start, peak / 2**20, exceeded)
 
 

@@ -167,7 +167,7 @@ class Driver:
             "command": command,
             "wall_seconds": execution.seconds,
             "returncode": execution.returncode,
-            "peak_rss_mb": max(execution.peak_rss_mb, result["peak_rss_mb"]),
+            "peak_rss_mb": execution.peak_rss_mb,
             "host": platform.node(),
             "cpus": sorted(os.sched_getaffinity(0)),
         }
