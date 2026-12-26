@@ -9,6 +9,7 @@ from unified_planning.model.contingent import ExecutionEnvironment
 from unified_planning.plans import ActionInstance
 
 from up_cpor import _core
+from up_cpor.engine import Parameters
 from up_cpor.grounding import ground, observation
 
 
@@ -21,6 +22,9 @@ class SDRSimulator(ExecutionEnvironment):
         :param random_seed: Selects the initial state among all that satisfy the constraints of the problem.
         :param world: Initial values that are not left to the seed, by ground fluent expression. Only fluents that
             occur in the constraints can be given; the others have the values that the problem gives them.
+
+        Raises UPUsageError if an argument is wrong or if no initial state is possible, and
+        UPUnsupportedProblemTypeError for a problem that cannot be simulated.
         """
         super().__init__(problem)  # type: ignore[arg-type]
         try:
@@ -28,12 +32,14 @@ class SDRSimulator(ExecutionEnvironment):
         except _core.UnsupportedProblem as error:
             raise UPUnsupportedProblemTypeError(str(error)) from error
         core = self._ground.core
-        run = _core.Run(random_seed)
+        run = _core.Run(Parameters(random_seed=random_seed).random_seed)
         belief: _core.Belief = _core.RegressionBelief(core, run)
         for fluent, value in (world or {}).items():
             fact = self._ground.facts.get(fluent)
             if fact is None or not core.is_hidden(fact):
                 raise UPUsageError(f"the problem does not leave the initial value of {fluent} open")
+            if not isinstance(value, bool):
+                raise UPUsageError(f"the value of {fluent} must be a Python bool, not {value!r}")
             belief = belief.observe(_core.Literal(fact, value))
         possible = _core.RandomSampler(core).sample(belief, 1, run)
         if not possible:

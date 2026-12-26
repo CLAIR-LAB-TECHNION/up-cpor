@@ -47,6 +47,15 @@ def test_failure(files, capsys, mode):
     assert "UNSOLVABLE_INCOMPLETELY: planning" in capsys.readouterr().out
 
 
+def test_files_that_cannot_be_read(files, tmp_path, capsys):
+    _, problem = files("found")
+    for wrong in (str(tmp_path / "missing.pddl"), problem):
+        with pytest.raises(SystemExit) as end:
+            main([wrong, problem])
+        assert end.value.code == 2
+        assert "error: the problem cannot be read: " in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("mode", [[], ["--online"]])
 def test_options(files, tmp_path, capsys, mode):
     options = ["--random-seed", "2", "--sample-size", "1", "--sampler", "diverse", "--verbosity", "1"]

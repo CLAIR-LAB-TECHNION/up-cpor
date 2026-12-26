@@ -32,7 +32,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
         logging.getLogger("up_cpor").setLevel(logging.DEBUG)
 
     parameters = {parameter.name: getattr(options, parameter.name) for parameter in fields(Parameters)}
-    problem = PDDLReader().parse_problem(options.domain, options.problem)
+    try:
+        problem = PDDLReader().parse_problem(options.domain, options.problem)
+    except Exception as error:  # what the reader raises for a wrong file has no common type
+        parser.error(f"the problem cannot be read: {type(error).__name__}: {error}")
     try:
         if options.online:
             return _act(problem, options.world_seed, parameters | {"timeout": options.timeout})

@@ -100,6 +100,12 @@ def test_worlds_that_the_problem_excludes(world):
         SDRSimulator(search(), world=world)
 
 
+@pytest.mark.parametrize("wrong", [{"random_seed": -1}, {"world": {IN(A): TRUE()}}, {"world": {IN(A): None}}], ids=str)
+def test_invalid_arguments(wrong):
+    with pytest.raises(UPUsageError, match="must be"):
+        SDRSimulator(search(), **wrong)
+
+
 def test_problems_that_cannot_be_simulated():
     contradictory = search()
     contradictory.add_or_initial_constraint([Not(IN(A))])
