@@ -131,6 +131,8 @@ up-cpor-run domain.pddl problem.pddl --online --world-seed 3
 * **No solution.** The planner cannot prove that a problem has none, and it does not search for a way around dead ends.
   It then ends with `UNSOLVABLE_INCOMPLETELY`, or runs until its `timeout`; without one, that can take very long.
 * **Repeatable.** The same `random_seed` gives the same plan.
+* **Threads.** Other threads go on while one plans. To plan at the same time, each needs an engine of its own and
+  problems of an `Environment` of its own, for example from `PDDLReader(Environment())`.
 * **Left out of the papers:** non-deterministic actions with the detection of cycles (CPOR §5.7), and the variants of SDR
   that prefer to sense (SDR §5.4.1).
 

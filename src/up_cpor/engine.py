@@ -393,6 +393,8 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
     `get_action()` returns None once the goal is known to hold. Its answer stays the same until `update()` was told what
     the action reported: the observed fluent with its value after a sensing action, `{}` after any other one. Both raise
     an ActionSelectionError if they fail, and `update()` a UPUsageError for a report that does not fit the action.
+
+    A planner takes one call at a time. Until it has ended, another one raises a RuntimeError, also for the metrics.
     """
 
     _timeout: float | None
@@ -426,23 +428,23 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
         return self._work.metrics()
 
     def _get_action(self) -> ActionInstance | None:  # type: ignore[override]
-        with self._call():
+        with self._work.run, self._call():
             action = self._work.during("planning", self._session.next_action)
         return None if action is None else self._work.problem.actions[action]
 
     def _update(self, observation: Mapping[FNode, FNode]) -> None:
-        given = self._session.given
-        if given is None:
-            raise UPUsageError("update() reports on the action that get_action() has given, but there is none")
-        value = observed_value(self._work.problem.actions[given], observation)
-
         def updated() -> _core.SdrSession:
             session = copy(self._session)
             session.update(value)
             return session
 
-        with self._call():
-            session = self._work.during("planning", updated)
+        with self._work.run:
+            given = self._session.given
+            if given is None:
+                raise UPUsageError("update() reports on the action that get_action() has given, but there is none")
+            value = observed_value(self._work.problem.actions[given], observation)
+            with self._call():
+                session = self._work.during("planning", updated)
         self._session = session  # the last step, so that Ctrl-C before it changes nothing
 
     @contextmanager

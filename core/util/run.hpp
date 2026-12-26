@@ -20,6 +20,7 @@ struct Run {
   Trace trace;
   Deadline deadline;
   Metrics metrics;
+  bool in_use = false;  // by a call from Python, see its binding
 };
 
 }  // namespace cpor

@@ -741,6 +741,25 @@ def test_a_call_that_failed_can_be_repeated():
     assert executed(planner, {OPEN(A): FALSE(), OPEN(B): FALSE()})[-1] == "finish"
 
 
+def test_a_call_during_another_one_is_refused():
+    """Whether it comes from another thread or from what planning calls. The first one goes on."""
+    refused: list[Callable[[], object]] = []
+
+    class Meddler(_core.ClassicalPlanner):
+        def solve(self, task, deadline):
+            for call in (planner.get_action, lambda: planner.update({}), lambda: planner.metrics):
+                for run in (lambda call: call(), lambda call: pool.submit(call).result()):
+                    with pytest.raises(RuntimeError, match="another call"):
+                        run(call)
+                    refused.append(call)
+            return DEFAULT_COMPONENTS.classical_planner.solve(task, deadline)
+
+    planner = SDRImpl(rooms(), _components=DEFAULT_COMPONENTS._replace(classical_planner=Meddler()))
+    with ThreadPoolExecutor(1) as pool:
+        assert executed(planner, {OPEN(A): FALSE(), OPEN(B): FALSE()})[-1] == "finish"
+    assert len(refused) == 6 * int(planner.metrics["classical_planner_calls"]) > 0
+
+
 @pytest.fixture
 def ends_before() -> Iterator[Callable[[Callable[[], object], float], bool]]:
     """Tells whether a call ends before Ctrl-C ends it, which comes after a given number of seconds."""
