@@ -608,7 +608,7 @@ def many_actions(problem: Problem) -> None:
     "extend, checks",
     [
         (many_initial_values, 1_700),  # each of the 900 is checked twice
-        (many_default_values, 1_000),
+        (many_default_values, 80_000),  # each of the 27,000 is checked three times
         (long_join, 1_000),
         (long_formula, 1_000),
         (constraint_over_many_objects, 1_000),
