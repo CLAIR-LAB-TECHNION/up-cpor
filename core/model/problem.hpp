@@ -35,7 +35,7 @@ struct Action {
 struct InitialCondition {
   LiteralSet known;
   std::vector<Formula> constraints;          // each holds
-  std::vector<std::vector<Literal>> oneofs;  // exactly one literal of each holds
+  std::vector<std::vector<Literal>> oneofs;  // exactly one literal of each holds, and a repeated one counts every time
 };
 
 /// A ground contingent planning problem. Facts and actions are numbered from 0; the formulas belong to `formulas`.

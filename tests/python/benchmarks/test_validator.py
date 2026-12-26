@@ -218,6 +218,12 @@ def test_oneof_is_exactly_one_of_its_members_whatever_their_explicit_values() ->
     assert worlds(problem, [p, q, r]) == {frozenset({"p", "q", "r"}), frozenset({"r"})}
 
 
+def test_oneof_counts_a_member_as_often_as_it_occurs() -> None:
+    problem, (p, q) = flat("p", "q")
+    problem.add_oneof_initial_constraint([p, p, q])
+    assert worlds(problem, [p, q]) == {frozenset({"q"})}
+
+
 def test_constraint_members_can_be_conjunctions() -> None:
     problem, (p, q) = flat("p", "q")
     problem.add_oneof_initial_constraint([And(p, q), Not(p)])
@@ -492,5 +498,5 @@ def fluents_in(expression: FNode) -> set[FNode]:
 
 def is_initial(problem: ContingentProblem, world: frozenset[str]) -> bool:
     return all(any(holds(m, world) for m in c) for c in problem.or_constraints) and all(
-        sum(holds(m, world) for m in set(c)) == 1 for c in problem.oneof_constraints
+        sum(holds(m, world) for m in c) == 1 for c in problem.oneof_constraints
     )

@@ -144,7 +144,7 @@ class _GroundSemantics:
         for constraint in self.problem.or_constraints:
             yield _term(_or(self.evaluate(member, {}, {}) for member in constraint))
         for constraint in self.problem.oneof_constraints:
-            yield z3.PbEq([(_term(self.evaluate(member, {}, {})), 1) for member in dict.fromkeys(constraint)], 1)
+            yield z3.PbEq([(_term(self.evaluate(member, {}, {})), 1) for member in constraint], 1)
 
     def objects(self, type_: Type) -> tuple[str, ...]:
         if type_ not in self._objects:

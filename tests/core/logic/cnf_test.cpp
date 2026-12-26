@@ -102,6 +102,17 @@ TEST_CASE("exactly one of the literals holds") {
   }
 }
 
+TEST_CASE("a repeated literal of an exactly-one counts every time") {
+  for (int count : {3, 8}) {  // one for each encoding
+    std::vector<Literal> literals(count, Literal(0, true));
+    literals.back() = Literal(1, true);
+    Cnf cnf{2, {}};
+    cnf.require_exactly_one(literals);
+    CHECK(allows(cnf, state_of(2, 0b10)));
+    CHECK_FALSE(allows(cnf, state_of(2, 0b01)));
+  }
+}
+
 TEST_CASE("unit propagation is enough to use a large exactly-one") {
   constexpr int kCount = 20;
   std::vector<Literal> literals;
