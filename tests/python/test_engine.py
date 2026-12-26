@@ -678,19 +678,29 @@ def corridor(length: int) -> Problem:
 @pytest.fixture
 def ends_before() -> Iterator[Callable[[Callable[[], object], float], bool]]:
     """Tells whether a call ends before Ctrl-C ends it, which comes after a given number of seconds."""
+    is_running = False
+
+    def interrupt(*_: object) -> None:
+        if is_running:  # the signal may come late
+            raise KeyboardInterrupt
 
     def run(call: Callable[[], object], seconds: float) -> bool:
+        nonlocal is_running
         has_ended = False
-        with suppress(KeyboardInterrupt):
+        is_running = True
+        try:
             signal.setitimer(signal.ITIMER_REAL, seconds)
             call()
             has_ended = True
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            signal.pthread_kill(threading.get_ident(), 0)  # handles a signal that still waits for its handler
+        except KeyboardInterrupt:
+            pass
+        finally:
+            is_running = False
         return has_ended
 
-    handler = signal.signal(signal.SIGALRM, signal.default_int_handler)
+    handler = signal.signal(signal.SIGALRM, interrupt)
     yield run
+    signal.setitimer(signal.ITIMER_REAL, 0)
     signal.signal(signal.SIGALRM, handler)
 
 
