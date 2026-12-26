@@ -108,6 +108,9 @@ def _add_tasks(problem: ContingentProblem, rooms: list[Object], hidden: list[FNo
                 action.add_precondition(CHARGED)
                 action.add_effect(CHARGED, False)
             action.add_effect(done, True)
+            if rng.random() < 0.3:  # an effect that never happens
+                fact = rng.choice(hidden)
+                action.add_effect(fact, rng.random() < 0.5, And(fact, Not(fact)))
             problem.add_action(action)
 
 

@@ -130,8 +130,11 @@ std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng) {
     for (std::uint64_t way = 0, ways = 2 + rng.below(4); way < ways; ++way) {
       std::vector<Formula> required{at(stage)};
       for (int fact : some_of(all_facts(hidden), 2, rng)) required.emplace_back(Literal(fact, rng.coin()));
-      problem->add_action("go", problem->formulas.conjunction(required),
-                          {{Formula(true), ~at(stage)}, {Formula(true), at(stage + 1)}});
+      std::vector<Effect> effects{{Formula(true), ~at(stage)}, {Formula(true), at(stage + 1)}};
+      for (int fact : some_of(all_facts(hidden), 3, rng)) {
+        effects.push_back({Formula(false), Literal(fact, rng.coin())});
+      }
+      problem->add_action("go", problem->formulas.conjunction(required), effects);
     }
   }
   for (int fact : some_of(all_facts(hidden), 2, rng)) {

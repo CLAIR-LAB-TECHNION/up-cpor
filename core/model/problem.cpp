@@ -9,6 +9,7 @@ namespace cpor {
 void Problem::add_action(std::string name, Formula precondition, const std::vector<Effect>& effects) {
   std::map<int, std::pair<std::vector<Formula>, std::vector<Formula>>> conditions;  // fact -> (adding, deleting)
   for (const Effect& effect : effects) {
+    if (effect.condition == Formula(false)) continue;
     auto& [adding, deleting] = conditions[effect.literal.fact()];
     (effect.literal.value() ? adding : deleting).push_back(effect.condition);
   }

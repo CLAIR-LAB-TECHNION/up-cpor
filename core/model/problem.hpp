@@ -16,7 +16,7 @@ struct Effect {
 };
 
 /// Everything an action does to one fact: `add` and `del` are the disjunctions of the conditions under which
-/// it sets the fact true and false.
+/// it sets the fact true and false. They are not both the constant false: that would not write the fact.
 struct Write {
   int fact;
   Formula add;

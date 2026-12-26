@@ -16,3 +16,15 @@ TEST_CASE("a formula is written with the names of the facts") {
   CHECK(written(formulas.conjunction({p, formulas.disjunction({~q, r})})) == "(p and (not q(a) or r))");
   CHECK(written(~formulas.conjunction({p, q, r})) == "(not p or not q(a) or not r)");
 }
+
+TEST_CASE("an action does not write a fact if the conditions of all effects on it are contradictions") {
+  Problem problem({"p", "q"});
+  const Literal p(0, true), q(1, true);
+  const Formula never = problem.formulas.conjunction({p, ~p});
+  problem.add_action("a", Formula(true), {{never, p}, {never, ~p}, {never, q}, {Formula(true), ~q}});
+  const std::vector<Write>& writes = problem.actions.front().writes;
+  REQUIRE(writes.size() == 1);
+  CHECK(writes.front().fact == q.fact());
+  CHECK(writes.front().add == Formula(false));
+  CHECK(writes.front().del == Formula(true));
+}
