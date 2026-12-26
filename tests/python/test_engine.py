@@ -817,7 +817,10 @@ def test_an_exception_for_missing_memory_does_not_keep_it_from_being_freed(monke
     def fail(*_):
         large = set(range(3))
         built.append(weakref.ref(large))
-        raise MemoryError
+        try:
+            raise KeyError
+        except KeyError:
+            raise MemoryError from None
 
     monkeypatch.setattr(engine, "ground", fail)
     with pytest.raises(ActionSelectionError) as error:
