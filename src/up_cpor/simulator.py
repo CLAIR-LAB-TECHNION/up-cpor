@@ -28,7 +28,7 @@ class SDRSimulator(ExecutionEnvironment):
         """
         super().__init__(problem)  # type: ignore[arg-type]
         try:
-            self._ground = ground(problem, keep_known_observations=True)
+            self._ground = ground(problem.clone(), keep_known_observations=True)
         except _core.UnsupportedProblem as error:
             raise UPUnsupportedProblemTypeError(str(error)) from error
         core = self._ground.core
@@ -54,12 +54,12 @@ class SDRSimulator(ExecutionEnvironment):
     def apply(self, action: ActionInstance) -> dict[FNode, FNode]:
         """Executes an action and returns what it observes: the value of one fluent, or nothing.
 
-        Raises UPUsageError if the action is not applicable, and changes nothing then.
+        Raises UPUsageError if the problem has no such action or it is not applicable, and changes nothing then.
         """
         core = self._ground.core
         number = self._ground.number_of(action)
         if number is None or not core.holds(core.action(number).precondition, self._state):
-            raise UPUsageError(f"{action} is not applicable")
+            raise UPUsageError(f"{action} is not an applicable action of the problem")
         state = core.progress(number, self._state)
         observed = core.action(number).observed
         report = observation(self._ground.actions[number], None if observed is None else state[observed])

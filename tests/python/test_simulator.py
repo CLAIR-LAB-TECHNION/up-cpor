@@ -57,14 +57,23 @@ def test_an_execution():
 
 
 def test_an_inapplicable_action_is_refused_and_changes_nothing():
+    """That is also an action that only has the name of one of the simulated problem."""
     problem = search()
     simulator = SDRSimulator(problem)
     before = simulator.state
-    other = InstantaneousAction("other")
-    for action in (ActionInstance(problem.action("take"), [A]), ActionInstance(other)):
-        with pytest.raises(UPUsageError, match="not applicable"):
-            simulator.apply(action)
+    take, enter = problem.action("take"), problem.action("enter")
+    assert isinstance(enter, InstantaneousAction)
+    enter.add_precondition(Not(FOUND()))
+    for action in (take, enter):
+        with pytest.raises(UPUsageError, match="not an applicable action"):
+            simulator.apply(ActionInstance(action, [A]))
     assert simulator.state == before
+
+
+def test_the_actions_of_an_equal_problem_are_executed():
+    simulator = SDRSimulator(search())
+    simulator.apply(ActionInstance(search().action("enter"), [A]))
+    assert simulator.state[AT(A)] is True
 
 
 def test_an_action_whose_report_failed_is_not_executed(monkeypatch):

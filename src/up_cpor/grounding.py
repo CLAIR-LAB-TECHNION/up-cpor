@@ -12,7 +12,16 @@ from itertools import chain, product
 from typing import NamedTuple
 
 from unified_planning.exceptions import UPUsageError
-from unified_planning.model import AbstractProblem, FNode, InstantaneousAction, OperatorKind, Problem, ProblemKind, Type
+from unified_planning.model import (
+    AbstractProblem,
+    Action,
+    FNode,
+    InstantaneousAction,
+    OperatorKind,
+    Problem,
+    ProblemKind,
+    Type,
+)
 from unified_planning.model.contingent import ContingentProblem, SensingAction
 from unified_planning.model.problem_kind_versioning import LATEST_PROBLEM_KIND_VERSION
 from unified_planning.plans import ActionInstance
@@ -56,12 +65,12 @@ class GroundProblem:
     """The inverse of `fluents`."""
 
     @cached_property
-    def _numbers(self) -> dict[tuple[str, tuple[FNode, ...]], int]:
-        return {(a.action.name, a.actual_parameters): number for number, a in enumerate(self.actions)}
+    def _numbers(self) -> dict[tuple[Action, tuple[FNode, ...]], int]:
+        return {(a.action, a.actual_parameters): number for number, a in enumerate(self.actions)}
 
     def number_of(self, action: ActionInstance) -> int | None:
         """The number of an action, or nothing if the ground problem does not have it."""
-        return self._numbers.get((action.action.name, action.actual_parameters))
+        return self._numbers.get((action.action, action.actual_parameters))
 
 
 def ground(
