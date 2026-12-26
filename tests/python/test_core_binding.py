@@ -2,6 +2,8 @@
 """The extension module: building problems, checking what crosses the binding, implementing interfaces in Python."""
 
 import gc
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -178,3 +180,21 @@ def test_translation_to_a_classical_task():
         translation.actions_of([2])
     with pytest.raises(ValueError, match="world"):
         _core.KnowledgeTranslation(form, [], deadline)
+
+
+def test_other_threads_run_while_a_planner_is_made():
+    """That takes longer than the time limit: the goal is a long chain of implications, followed one after the other."""
+    facts = range(5000)
+    pr = Problem([str(fact) for fact in facts])
+    links = [t for fact in facts[1:] for t in (Literal(fact - 1, False).code, Literal(fact, True).code, OR2)]
+    pr.set_goal([P.code, *links, _core.conjunction_token(len(facts))])
+    run = _core.Run()
+    run.deadline.start(0.3)
+    turns = 0
+    with ThreadPoolExecutor(1) as pool:
+        planner = pool.submit(_core.OnlinePlanner, pr, OnePlan(), _core.RandomSampler(pr), 2, run)
+        while not planner.done():
+            time.sleep(0.01)
+            turns += 1
+    assert isinstance(planner.exception(), _core.Interrupted)
+    assert turns > 10
