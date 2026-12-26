@@ -52,6 +52,22 @@ jobs:
           name: results-${{ strategy.job-index }}
           path: results
 
+  end-to-end:
+    strategy:
+      fail-fast: false
+      matrix:
+        option: [all-problems, check-components]
+    name: end-to-end tests (${{ matrix.option }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          python-version: "3.12"  # there is no up-tamer for later ones
+      - run: cmake --preset test && cmake --build --preset test
+      - run: pytest -n auto --${{ matrix.option }} tests/end_to_end
+
   plans:
     strategy:
       fail-fast: false

@@ -44,6 +44,8 @@ cmake --workflow --preset test  # configure, build, all tests
 cmake --build --preset test     # build only
 ctest --preset test             # all tests, without building
 pytest                          # the Python tests
+pytest --all-problems           # the same on all benchmark problems; add -n auto, it takes 20 minutes on 4 cores
+pytest --check-components       # the same, with exact components to compare those of the planner with
 build/test/core_tests           # the C++ tests; -tc="*pattern*" selects some
 pre-commit run --all-files      # the linters
 ```
