@@ -5,7 +5,7 @@ The package grounds problems itself because it keeps the actions whose precondit
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import chain, product
@@ -101,8 +101,8 @@ _FALSE: list[Token] = [_core.disjunction_token(0)]
 class _Relation:
     """A set of rows of objects that can be searched by any of its columns."""
 
-    def __init__(self, rows: Iterable[tuple[int, ...]]):
-        self.rows = list(rows)
+    def __init__(self, rows: list[tuple[int, ...]]):
+        self.rows = rows
         self._indexes: dict[tuple[int, ...], dict[tuple[int, ...], list[tuple[int, ...]]]] = {}
 
     def by(self, columns: tuple[int, ...]) -> dict[tuple[int, ...], list[tuple[int, ...]]]:
@@ -388,7 +388,8 @@ class _Grounder:
             self._deadline.check()
             return [extended[variable] for variable in variables]
 
-        return sorted(bindings, key=position)
+        bindings.sort(key=position)
+        return bindings
 
     def _formula(self, expression: FNode, binding: Binding) -> list[Token]:
         """The formula of `expression`, or _TRUE or _FALSE if the atoms that do not vary decide its value."""
