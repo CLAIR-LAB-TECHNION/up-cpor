@@ -23,7 +23,7 @@ from copy import copy
 from dataclasses import dataclass, fields
 from os import PathLike
 from pathlib import Path
-from typing import IO, Any, NamedTuple, Self
+from typing import IO, Any, NamedTuple, Self, TypeVar
 from warnings import warn
 
 from unified_planning.engines import Credits, Engine, MetaEngine, PlanGenerationResult
@@ -40,6 +40,8 @@ from up_cpor import CREDITS, _core, dump
 from up_cpor.grounding import SUPPORTED_KIND, GroundProblem, ground, observed_value
 from up_cpor.plan import contingent_plan
 from up_cpor.wrapped_planner import WrappedPlanner, can_wrap
+
+T = TypeVar("T")
 
 logger = logging.getLogger(__name__)
 
@@ -375,17 +377,22 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
     an ActionSelectionError if they fail, and `update()` a UPUsageError for a report that does not fit the action.
     """
 
+    timeout: float | None
+    """At first that of the parameters. It may be changed between calls."""
     _work: _Work
     _session: _core.SdrSession
 
     def _start(self, problem: AbstractProblem, parameters: OnlineParameters, components: Components) -> None:
-        self._timeout = parameters.timeout
+        self.timeout = parameters.timeout
         self._work = _Work(parameters, components)
+
+        def session() -> _core.SdrSession:
+            planner, belief = self._work.prepare(problem)
+            with self._work.during("planning"):
+                return _core.SdrSession(planner, belief)
+
         try:
-            with self._call():
-                planner, belief = self._work.prepare(problem)
-                with self._work.during("planning"):
-                    self._session = _core.SdrSession(planner, belief)
+            self._session = self._call(session)
         except BaseException:
             self.destroy()
             raise
@@ -396,8 +403,8 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
         return self._work.metrics()
 
     def _get_action(self) -> ActionInstance | None:  # type: ignore[override]
-        with self._call(), self._work.during("planning"):
-            action = self._session.next_action()
+        with self._work.during("planning"):
+            action = self._call(self._session.next_action)
         return None if action is None else self._work.problem.actions[action]
 
     def _update(self, observation: Mapping[FNode, FNode]) -> None:
@@ -405,17 +412,25 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
         if given is None:
             raise UPUsageError("update() reports on the action that get_action() has given, but there is none")
         value = observed_value(self._work.problem.actions[given], observation)
-        with self._call(), self._work.during("planning"):
+
+        def updated() -> _core.SdrSession:
             session = copy(self._session)
             session.update(value)
+            return session
+
+        with self._work.during("planning"):
+            session = self._call(updated)
         self._session = session  # the last step, so that Ctrl-C before it changes nothing
 
-    @contextmanager
-    def _call(self) -> Iterator[None]:
-        """Limits the time of a call and says in the words of unified-planning why it failed."""
-        self._work.deadline.start(self._timeout)
+    def _call(self, task: Callable[[], T]) -> T:
+        """What `task` returns, unless the time of a call is over before. Says in the words of unified-planning why it
+        failed.
+
+        This is not a context manager, because its exceptions would keep alive what a task without memory has built.
+        """
+        self._work.deadline.start(self.timeout)
         try:
-            yield
+            return task()
         except Exception as error:
             status, reason = _explain(error)
             raise ActionSelectionError(status, self._work.stage, reason) from error

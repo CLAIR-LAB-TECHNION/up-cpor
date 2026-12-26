@@ -10,6 +10,7 @@ import re
 import signal
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from itertools import pairwise
@@ -729,6 +730,30 @@ def test_the_time_limit_holds_for_every_call():
             planner.get_action()
         assert 0.3 <= time.monotonic() - start < 2
         assert (error.value.status, error.value.stage) == (Status.TIMEOUT, "planning")
+
+
+def test_a_session_goes_on_after_its_time_limit_was_raised():
+    planner = SDRImpl(rooms())
+    planner.timeout = 0
+    with pytest.raises(ActionSelectionError):
+        planner.get_action()
+    planner.timeout = 60
+    assert executed(planner, {OPEN(A): FALSE(), OPEN(B): FALSE()})[-1] == "finish"
+
+
+def test_an_exception_for_missing_memory_does_not_keep_it_from_being_freed(monkeypatch):
+    built = []
+
+    def fail(*_):
+        large = set(range(3))
+        built.append(weakref.ref(large))
+        raise MemoryError
+
+    monkeypatch.setattr(engine, "ground", fail)
+    with pytest.raises(ActionSelectionError) as error:
+        SDRImpl(rooms())
+    assert error.value.status == Status.MEMOUT
+    assert built[0]() is None
 
 
 def test_the_time_between_calls_does_not_count():
