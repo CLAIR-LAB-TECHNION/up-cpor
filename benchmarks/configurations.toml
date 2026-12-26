@@ -31,7 +31,7 @@ seeds = 1
 also_expected = ["TIMEOUT"]
 
 [cpor-memory]
-arguments = ["--memory-gb", "0.1"]
+arguments = ["--memory-gb", "0.03"]
 problems = ["wumpus10"]
 seeds = 1
 also_expected = ["MEMOUT"]
