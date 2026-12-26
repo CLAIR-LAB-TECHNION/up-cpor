@@ -315,6 +315,15 @@ def test_quantifiers_and_equality_range_over_the_objects_of_a_type() -> None:
     assert validate(problem, chain("open-the-others r1")).witness == ("open r2",)
 
 
+def test_variables_of_different_types_can_have_the_same_name() -> None:
+    problem = rooms()
+    free = problem.add_fluent("free", chair=UserType("Chair"), default_initial_value=True)
+    room, chair = Variable("x", ROOM), Variable("x", UserType("Chair"))
+    problem.clear_goals()
+    problem.add_goal(Exists(And(OPEN(room), free(chair)), room, chair))
+    assert validate(problem, PlanGraph([])).result == "valid"
+
+
 def unsupported_problems() -> Iterator[tuple[ContingentProblem, str, str]]:
     problem, _ = flat()
     level = problem.add_fluent("level", IntType(), default_initial_value=0)

@@ -33,8 +33,8 @@ if TYPE_CHECKING:
 Formula: TypeAlias = "bool | z3.BoolRef"
 State = dict[Atom, Formula]
 """The values of the atoms that may differ from their initial value."""
-Binding = dict[tuple[str, str], str]
-"""The object that each parameter, `("parameter", name)`, and variable, `("variable", name)`, stands for."""
+Binding: TypeAlias = "dict[FNode, str]"
+"""The objects that parameters and variables stand for. Two of them can have the same name and different types."""
 
 
 @dataclass(frozen=True)
@@ -117,6 +117,7 @@ class _GroundSemantics:
         if problem.trajectory_constraints:
             raise _Inconclusive("trajectory constraints are not supported")
         self.problem = problem
+        self.manager = problem.environment.expression_manager
         self.actions: dict[str, InstantaneousAction] = {}
         for action in problem.actions:
             if not isinstance(action, InstantaneousAction) or action.simulated_effect is not None:
@@ -157,19 +158,17 @@ class _GroundSemantics:
         return (expression.fluent().name, *(self._object(argument, binding) for argument in expression.args))
 
     def _object(self, expression: FNode, binding: Binding) -> str:
+        if expression in binding:
+            return binding[expression]
         if expression.is_object_exp():
             return str(expression.object().name)
-        if expression.is_parameter_exp():
-            return binding["parameter", expression.parameter().name]
-        if expression.is_variable_exp():
-            return binding["variable", expression.variable().name]
         raise _Inconclusive(f"the term {expression} is not supported")
 
     def _instances(self, variables: Iterable[Variable], binding: Binding) -> Iterator[Binding]:
         """`binding`, extended by every assignment of objects to `variables`."""
-        variables = list(variables)
-        for objects in itertools.product(*(self.objects(v.type) for v in variables)):
-            yield {**binding, **{("variable", v.name): o for v, o in zip(variables, objects, strict=True)}}
+        terms = [self.manager.VariableExp(variable) for variable in variables]
+        for objects in itertools.product(*(self.objects(term.type) for term in terms)):
+            yield {**binding, **dict(zip(terms, objects, strict=True))}
 
     def _atoms(self, expression: FNode, binding: Binding) -> Iterator[Atom]:
         """The atoms that occur in `expression`."""
@@ -295,7 +294,8 @@ class _Validation:
         for parameter, value in zip(action.parameters, node.parameters, strict=True):
             if value not in self._semantics.objects(parameter.type):
                 raise _Malformed(f"{self._describe(index)}: {value} is not an object of type {parameter.type}")
-        binding = {("parameter", p.name): v for p, v in zip(action.parameters, node.parameters, strict=True)}
+        parameters = map(self._semantics.manager.ParameterExp, action.parameters)
+        binding = dict(zip(parameters, node.parameters, strict=True))
         observed = self._semantics.observed(action, binding)
         outcomes = [dict(edge.observation) for edge in node.edges]
         if any(outcome.keys() != observed for outcome in outcomes):
