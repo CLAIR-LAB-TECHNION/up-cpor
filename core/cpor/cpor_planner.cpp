@@ -13,10 +13,8 @@ namespace {
 constexpr int kRoot = -1;
 }
 
-CporPlanner::CporPlanner(OnlinePlanner planner, Belief::Ptr initial, bool reuse) : planner_(std::move(planner)) {
-  if (reuse) closed_.emplace(planner_.problem(), planner_.run().deadline);
-  stack_.push_back({{kRoot, 0}, start(std::move(initial))});
-}
+CporPlanner::CporPlanner(OnlinePlanner planner, Belief::Ptr initial, bool reuse)
+    : planner_(std::move(planner)), initial_(start(std::move(initial))), reuse_(reuse) {}
 
 int& CporPlanner::target(Edge edge) {
   return edge.node == kRoot ? graph_.root : graph_.nodes[edge.node].next[edge.value];
@@ -31,6 +29,9 @@ CporPlanner::Edge CporPlanner::add_node(const OpenNode& open, int action) {
 }
 
 void CporPlanner::solve() {
+  graph_ = {};
+  stack_ = {OpenNode{{kRoot, 0}, initial_}};
+  if (reuse_) closed_.emplace(planner_.problem(), planner_.run().deadline);
   while (!stack_.empty()) {
     planner_.run().deadline.check();
     OpenNode open = std::move(stack_.back());

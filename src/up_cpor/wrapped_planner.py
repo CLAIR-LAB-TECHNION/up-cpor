@@ -93,8 +93,7 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
         self._compilations = [compilation for feature, compilation in _COMPILATIONS if self._lacks(feature)]
         self._type = environment.type_manager.UserType("fact")
         self._holds = Fluent("holds", environment=environment, fact=self._type)
-        self._objects: list[Object] = []  # stand for the facts, whatever the task
-        self._atoms: list[FNode] = []  # say of each object that its fact is true
+        self._atoms: list[FNode] = []  # say of the object that stands for each fact, whatever the task, that it is true
 
     def solve(self, task: ClassicalTask, deadline: _core.Deadline) -> ClassicalResult:
         if set(task.goal) <= set(task.initial):
@@ -143,12 +142,11 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
 
         An operator without effects has no action.
         """
-        for number in range(len(self._objects), task.facts):
-            self._objects.append(Object(f"f{number}", self._type, self._environment))
-            self._atoms.append(self._holds(self._objects[number]))
+        for number in range(len(self._atoms), task.facts):
+            self._atoms.append(self._holds(Object(f"f{number}", self._type, self._environment)))
         problem = Problem("task", self._environment)
         problem.add_fluent(self._holds, default_initial_value=False)
-        problem.add_objects(self._objects[: task.facts])
+        problem.add_objects(atom.arg(0).object() for atom in self._atoms[: task.facts])
         for fact in task.initial:
             problem.set_initial_value(self._atoms[fact], True)
         for fact in task.goal:

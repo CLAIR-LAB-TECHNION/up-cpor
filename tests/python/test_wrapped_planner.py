@@ -14,7 +14,7 @@ from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.engines.oversubscription_planner import OversubscriptionPlanner
 from unified_planning.engines.results import LogLevel, LogMessage
 from unified_planning.environment import get_environment
-from unified_planning.model import FNode, ProblemKind
+from unified_planning.model import Fluent, FNode, ProblemKind
 from unified_planning.model.problem_kind import classical_kind
 from unified_planning.plans import (
     ActionInstance,
@@ -159,6 +159,20 @@ def test_ctrl_c_and_missing_memory_end_the_solve(error):
 
     with pytest.raises(error):
         solve(answer)
+
+
+def test_a_solve_that_had_no_memory_for_an_atom_can_be_repeated(monkeypatch):
+    def fail(*_):
+        raise MemoryError
+
+    engine = engine_class(
+        CLASSICAL, lambda problem, _: result(Status.SOLVED_SATISFICING, SequentialPlan(steps(problem)))
+    )
+    planner = WrappedPlanner(engine(), get_environment())
+    with monkeypatch.context() as patch, pytest.raises(MemoryError):
+        patch.setattr(Fluent, "__call__", fail)
+        planner.solve(ONE_STEP, Run().deadline)
+    assert planner.solve(ONE_STEP, Run().deadline).plan == [1]
 
 
 def test_ctrl_c_stops_an_engine_that_cannot_clean_up():

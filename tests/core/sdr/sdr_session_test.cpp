@@ -5,8 +5,10 @@
 
 #include <cstddef>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -200,13 +202,39 @@ TEST_CASE("a session reports what it does and why it plans again") {
 
 TEST_CASE("a call that throws leaves the session as it was") {
   const auto pr = empty_problem();
-  pr->add_action("finish", always, {{always, done}});
-  Setup setup(pr);
+  pr->add_sensing_action("look", always, 0);
+  pr->add_action("fix", ~p, {{always, p}});
+  pr->add_action("finish", p, {{always, done}});
+  Setup setup(pr, 1, 1);  // with this seed, p is true in s'
   SdrSession session(setup.planner, setup.belief);
   setup.run->deadline.start(0.0);
   CHECK_THROWS_AS(session.next_action(), Interrupted);
   setup.run->deadline.start(std::nullopt);
-  CHECK(session.next_action() == 0);
+
+  const auto now = [&] {
+    const Situation& situation = session.situation();
+    return std::tuple(session.given(), situation.belief, situation.sample, situation.witnesses);
+  };
+  const auto repeat = [&](const auto& call) {
+    for (int allocations = 1;; ++allocations) {  // the first allocation fails, then the second, and so on
+      const auto before = now();
+      try {
+        allocations_left = allocations;
+        call();
+        allocations_left = 0;
+        CHECK(allocations > 1);
+        return;
+      } catch (const std::bad_alloc&) {
+        REQUIRE((now() == before));
+      }
+    }
+  };
+  for (int action : {0, 1, 2}) {
+    repeat([&] { session.next_action(); });
+    CHECK(session.given() == action);
+    repeat([&] { session.update(action == 0 ? std::optional<bool>(false) : std::nullopt); });
+  }
+  CHECK(session.next_action() == std::nullopt);
 }
 
 TEST_CASE("random problems: every action is safe, and the goal is reached where there are no dead ends") {

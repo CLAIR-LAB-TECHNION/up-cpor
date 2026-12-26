@@ -25,7 +25,7 @@ class CporPlanner {
   /// With `reuse`, looks for finished parts of the graph that solve a node.
   CporPlanner(OnlinePlanner planner, Belief::Ptr initial, bool reuse = true);
 
-  /// Builds the whole graph. If it throws, graph() is what was built until then.
+  /// Builds the whole graph; every call starts anew. If it throws, graph() is what was built until then.
   void solve();
 
   const PlanGraph& graph() const { return graph_; }
@@ -53,6 +53,8 @@ class CporPlanner {
   void expand(OpenNode open);
 
   OnlinePlanner planner_;
+  Situation initial_;
+  bool reuse_;
   PlanGraph graph_;
   std::vector<OpenNode> stack_;
   std::optional<ClosedNodes> closed_;

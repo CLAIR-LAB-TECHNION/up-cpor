@@ -137,6 +137,18 @@ TEST_CASE("a failure and a stop leave the part of the graph that was built") {
   CHECK(std::minmax({graph.nodes[0].next[0], graph.nodes[0].next[1]}) == std::minmax({PlanGraph::kOpen, 1}));
 }
 
+TEST_CASE("a solve after one that failed starts anew") {
+  using Outcome = ClassicalResult::Outcome;
+  const Setup setup(idle_look(), 0, 2,
+                    std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{
+                        {Outcome::Plan, {0, 1}, ""}, {Outcome::CutOff, {}, ""}, {Outcome::Plan, {1}, ""}}));
+  CporPlanner planner(setup.planner, setup.belief, false);
+  CHECK_THROWS_AS(planner.solve(), PlanningFailure);
+  planner.solve();
+  CHECK(first_flaw(*setup.problem, planner.graph()) == "");
+  CHECK(planner.graph().nodes.size() == 1);
+}
+
 TEST_CASE("the deadline stops the construction") {
   const Setup setup(doors());
   setup.run->deadline.start(0.0);
