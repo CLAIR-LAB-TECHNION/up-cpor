@@ -284,7 +284,7 @@ class _Validation:
         return f"node {index}, {node.action}({', '.join(node.parameters)})"
 
     def _resolve(self, index: int) -> tuple[InstantaneousAction, Binding]:
-        """The action of a node and its parameters, after checking them and the labels of the edges."""
+        """The action of a node and its parameters, after checking them and the edges."""
         node = self._nodes[index]
         action = self._semantics.actions.get(node.action)
         if action is None:
@@ -297,13 +297,15 @@ class _Validation:
         parameters = map(self._semantics.manager.ParameterExp, action.parameters)
         binding = dict(zip(parameters, node.parameters, strict=True))
         observed = self._semantics.observed(action, binding)
-        outcomes = [dict(edge.observation) for edge in node.edges]
-        if any(outcome.keys() != observed for outcome in outcomes):
+        if any(sorted(atom for atom, _ in edge.observation) != sorted(observed) for edge in node.edges):
             raise _Malformed(f"{self._describe(index)}: a child is not keyed by what the action observes")
+        outcomes = [dict(edge.observation) for edge in node.edges]
         if any(not isinstance(value, bool) for outcome in outcomes for value in outcome.values()):
             raise _Malformed(f"{self._describe(index)}: a child is keyed by a value that is not a Boolean constant")
         if any(a == b for a, b in itertools.combinations(outcomes, 2)):
             raise _Malformed(f"{self._describe(index)}: two children for the same outcome")
+        if any(edge.target not in range(len(self._nodes)) for edge in node.edges):
+            raise _Malformed(f"{self._describe(index)}: a child is not a node of the plan")
         return action, binding
 
     def _topological_order(self) -> list[int]:

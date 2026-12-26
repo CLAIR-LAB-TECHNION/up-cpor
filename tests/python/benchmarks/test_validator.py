@@ -114,8 +114,14 @@ def test_branching_plan_is_valid(sensing: str) -> None:
         (graph(("look r1", [({}, 1)]), *ENTER_BOTH), "not keyed by what the action observes"),
         (graph(("look r2", [(YES, 1), (NO, 2)]), *ENTER_BOTH), "not keyed by what the action observes"),
         (graph(("look r1", [(YES | {"open r2": False}, 1)]), *ENTER_BOTH), "not keyed by what the action observes"),
+        (
+            PlanGraph([PlanNode("look", ("r1",), [Edge((((("open", "r1"), "lit"), (("open", "r1"), True))), 0)])]),
+            "not keyed",
+        ),
         (graph(("look r1", [(YES, 1), (NO, 2), (NO, 1)]), *ENTER_BOTH), "two children for the same outcome"),
         (graph(("look r1", [(YES, 1), ({"open r1": "lit"}, 2)]), *ENTER_BOTH), "a value that is not a Boolean"),
+        (graph(("look r1", [(YES, 1), (NO, 3)]), *ENTER_BOTH), "a child is not a node of the plan"),
+        (graph(("look r1", [(YES, 1), (NO, -1)]), *ENTER_BOTH), "a child is not a node of the plan"),
         (graph(("leave", [({}, 1)]), ("leave", [({}, 0)])), "is on a cycle"),
     ],
 )
