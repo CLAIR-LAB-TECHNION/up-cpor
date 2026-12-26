@@ -155,6 +155,14 @@ argument = "Every package can be inspected at any time."
 dead_ends = true
 argument = "Dunking needs the package with the bomb to be known, and no observation tells it. The initial belief has no solution."
 
+[domains.contradictory-effect]
+dead_ends = false
+argument = "The box can be observed and closed at any time, and nothing opens it."
+
+[domains.quantifier-without-instances]
+dead_ends = false
+argument = "Nothing makes the ground unsafe."
+
 [domains.observable]
 dead_ends = false
 argument = "What the goal depends on can be observed at any time, and nothing is lost."
@@ -1203,6 +1211,17 @@ small = true
 expected = ["UNSUPPORTED_PROBLEM"]
 
 [[problem]]
+name = "contradictory_effect"
+suite = "regressions"
+domain = "regressions/contradictory_effect/domain.pddl"
+problem = "regressions/contradictory_effect/problem.pddl"
+family = "contradictory-effect"
+solvable = true
+initial_worlds = 2
+small = true
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
 name = "disjunctive_effect_condition"
 suite = "regressions"
 domain = "regressions/disjunctive_effect_condition/domain.pddl"
@@ -1265,6 +1284,17 @@ problem = "regressions/oneof_negated_member/problem.pddl"
 family = "observable"
 solvable = true
 initial_worlds = 2
+small = true
+expected = ["SOLVED_SATISFICING"]
+
+[[problem]]
+name = "quantifier_without_instances"
+suite = "regressions"
+domain = "regressions/quantifier_without_instances/domain.pddl"
+problem = "regressions/quantifier_without_instances/problem.pddl"
+family = "quantifier-without-instances"
+solvable = true
+initial_worlds = 1
 small = true
 expected = ["SOLVED_SATISFICING"]
 
