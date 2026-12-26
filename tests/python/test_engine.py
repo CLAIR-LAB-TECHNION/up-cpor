@@ -2,18 +2,21 @@
 """The engines: parameters, statuses, results and the exchange with the user. That the planners are right is tested in
 C++ and end to end."""
 
+import gc
 import io
 import json
 import logging
 import os
+import pickle
 import re
 import signal
 import threading
 import time
 import weakref
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from itertools import pairwise
+from itertools import chain, combinations, zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -121,6 +124,63 @@ def endless() -> Problem:
     return problem
 
 
+def pigeons(holes: int) -> ContingentProblem:
+    """One more pigeon than holes, and every pigeon is in a hole of its own. There is no such initial state, but it
+    takes a SAT solver long to see that."""
+    problem = ContingentProblem("pigeons")
+    places = [[Fluent(f"pigeon{i}_in_{hole}")() for hole in range(holes)] for i in range(holes + 1)]
+    for place in (*chain(*places), DONE()):
+        problem.add_fluent(place.fluent(), default_initial_value=False)
+    for of_one in places:
+        problem.add_or_initial_constraint(of_one)
+    for one, other in combinations(places, 2):
+        for in_the_first, in_the_same in zip(one, other, strict=True):
+            problem.add_or_initial_constraint([Not(in_the_first), Not(in_the_same)])
+    problem.add_goal(DONE)
+    return problem
+
+
+def many_instances() -> Problem:
+    """An action has eight million instances."""
+    problem = Problem("instances")
+    problem.add_objects([Object(f"room{i}", ROOM) for i in range(200)])
+    problem.add_fluent(LIT, default_initial_value=False)
+    action = InstantaneousAction("light", x=ROOM, y=ROOM, z=ROOM)
+    action.add_effect(LIT(action.x), True)
+    problem.add_action(action)
+    return problem
+
+
+LONG = {"grounding": many_instances(), "SAT solver": pigeons(12), "classical planner": endless()}
+"""Problems that take minutes at least, by the component that needs them."""
+
+
+def counter(bits: int) -> ContingentProblem:
+    """Counts from 0 to 2**bits - 1, one step after the other. In between, a door has to be opened that may be open."""
+    problem = ContingentProblem("counter")
+    problem.add_object(A)
+    problem.add_fluent(OPEN)
+    problem.add_unknown_initial_constraint(OPEN(A))
+    unlock = InstantaneousAction("unlock")
+    unlock.add_effect(OPEN(A), True)
+    problem.add_action(unlock)
+    lower: list[Any] = []
+    for number in range(bits):
+        bit = Fluent(f"bit{number}")
+        problem.add_fluent(bit, default_initial_value=False)
+        step = InstantaneousAction(f"step{number}")
+        for condition in (*lower, Not(bit)):
+            step.add_precondition(condition)
+        for one in lower:
+            step.add_effect(one, False)
+        step.add_effect(bit, True)
+        problem.add_action(step)
+        lower.append(bit)
+    for condition in (OPEN(A), *lower):
+        problem.add_goal(condition)
+    return problem
+
+
 class Scripted(_core.ClassicalPlanner):
     """Does what it is told in one call after another; plans with FF for None and after the last one."""
 
@@ -143,14 +203,16 @@ def answer(outcome: Any, reason: str = "") -> ClassicalResult:
     return ClassicalResult(outcome, reason=reason)
 
 
-def executed(planner: Any, reports: Mapping[Any, Any]) -> list[str]:
+def steps(planner: Any, reports: Mapping[Any, Any]) -> Iterator[str]:
     """What the planner does until it knows the goal; `reports` has the values of the observed fluents."""
-    actions = []
     while (action := planner.get_action()) is not None:
-        actions.append(str(action))
+        yield str(action)
         observed = OPEN(action.actual_parameters[0]) if action.action.name == "look" else None
         planner.update({} if observed is None else {observed: reports[observed]})
-    return actions
+
+
+def executed(planner: Any, reports: Mapping[Any, Any]) -> list[str]:
+    return list(steps(planner, reports))
 
 
 # The kind
@@ -309,21 +371,27 @@ def test_an_unsupported_kind_raises_only_on_request():
 # Limits and signals
 
 
-def test_the_time_limit_covers_every_stage():
-    for limit, stage in ((0, "grounding"), (0.5, "planning")):
+@pytest.mark.parametrize("problem", LONG.values(), ids=LONG)
+def test_the_time_limit_holds_in_every_component(problem):
+    planner = CPORImpl()
+    for limit in (0, 0.5):
         start = time.monotonic()
-        result = CPORImpl().solve(endless(), timeout=limit)
-        assert (result.status, result.metrics["stage"]) == (Status.TIMEOUT, stage)
+        result = planner.solve(problem, timeout=limit)
+        assert result.status == Status.TIMEOUT
         assert limit <= time.monotonic() - start < limit + 2
+    assert planner.solve(rooms()).status == Status.SOLVED_SATISFICING
 
 
-def test_ctrl_c_stops_a_solve_and_its_helper(leaves_no_child):
+@pytest.mark.parametrize("problem", LONG.values(), ids=LONG)
+def test_ctrl_c_stops_every_component(leaves_no_child, problem):
     timer = threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGINT))
+    planner = CPORImpl()
     timer.start()
     start = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
-        CPORImpl().solve(endless())
+        planner.solve(problem)
     assert time.monotonic() - start < 2.5
+    assert planner.solve(rooms()).status == Status.SOLVED_SATISFICING
 
 
 def test_other_threads_run_during_a_solve():
@@ -660,22 +728,6 @@ def test_a_call_that_failed_can_be_repeated():
     assert executed(planner, {OPEN(A): FALSE(), OPEN(B): FALSE()})[-1] == "finish"
 
 
-def corridor(length: int) -> Problem:
-    """The goal is reached by the actions `step0`, `step1`..., one after the other."""
-    problem = Problem("corridor")
-    places = [Fluent(f"place{i}") for i in range(length + 1)]
-    for place in places:
-        problem.add_fluent(place, default_initial_value=place is places[0])
-    for number, (here, there) in enumerate(pairwise(places)):
-        step = InstantaneousAction(f"step{number}")
-        step.add_precondition(here)
-        step.add_effect(here, False)
-        step.add_effect(there, True)
-        problem.add_action(step)
-    problem.add_goal(places[-1])
-    return problem
-
-
 @pytest.fixture
 def ends_before() -> Iterator[Callable[[Callable[[], object], float], bool]]:
     """Tells whether a call ends before Ctrl-C ends it, which comes after a given number of seconds."""
@@ -707,15 +759,15 @@ def ends_before() -> Iterator[Callable[[Callable[[], object], float], bool]]:
 
 def test_an_update_that_ctrl_c_ended_can_be_repeated(ends_before):
     """The moment of Ctrl-C moves over the whole duration of a call."""
-    planner = SDRImpl(corridor(400))
+    planner = SDRImpl(counter(9))
     actions = []
     interruptions = 0
     while (action := planner.get_action()) is not None:
-        actions.append(action.action.name)
+        actions.append(str(action))
         if not ends_before(lambda: planner.update({}), len(actions) % 100 * 1e-6):
             interruptions += 1
             planner.update({})
-    assert actions == [f"step{i}" for i in range(400)]
+    assert actions == executed(SDRImpl(counter(9)), {})
     assert interruptions > 0
 
 
@@ -772,14 +824,40 @@ def test_the_trace_file_online(tmp_path):
 
 
 def test_engines_in_one_process_do_not_disturb_each_other():
-    reports = {OPEN(A): FALSE(), OPEN(B): FALSE()}
-    alone = executed(SDRImpl(rooms(), random_seed=1), reports)
-    first, second = SDRImpl(rooms(), random_seed=1), SDRImpl(endless(), random_seed=1, timeout=0.5)
-    actions = []
-    while (action := first.get_action()) is not None:
-        with pytest.raises(ActionSelectionError):
-            second.get_action()
-        CPORImpl().solve(six_rooms())
-        actions.append(str(action))
-        first.update({OPEN(action.actual_parameters[0]): FALSE()} if action.action.name == "look" else {})
-    assert actions == alone
+    """Two sessions take turns with each other, with a session that always fails and with an offline planner."""
+    reports = {OPEN(room): FALSE() for room in six_rooms().all_objects}
+    problems = (rooms(), six_rooms())
+    alone = [executed(SDRImpl(problem, random_seed=1), reports) for problem in problems]
+    turns = [steps(SDRImpl(problem, random_seed=1), reports) for problem in problems]
+    failing = SDRImpl(endless(), random_seed=1, timeout=0.3)
+    together: list[list[str]] = [[], []]
+    for number, actions in enumerate(zip_longest(*turns)):
+        for action, those_before in zip(actions, together, strict=True):
+            if action is not None:
+                those_before.append(action)
+        if number < 3:
+            with pytest.raises(ActionSelectionError):
+                failing.get_action()
+            assert CPORImpl().solve(six_rooms()).status == Status.SOLVED_SATISFICING
+    assert together == alone
+
+
+# Long histories
+
+
+def test_a_history_of_thousands_of_steps_in_a_thread_with_a_small_stack():
+    def run() -> None:
+        problem = counter(12)
+        plan, same = (CPORImpl().solve(problem).plan for _ in range(2))
+        assert str(plan).count("->") == 4095
+        assert hash(plan) == hash(same)
+        assert plan == same == problem.normalize_plan(pickle.loads(pickle.dumps(plan)))
+        assert len(executed(SDRImpl(problem), {})) == 4096
+        del plan, same
+        gc.collect()
+
+    size = threading.stack_size(256 * 1024)
+    with ThreadPoolExecutor(1) as pool:
+        ended = pool.submit(run)
+        threading.stack_size(size)
+    ended.result()
