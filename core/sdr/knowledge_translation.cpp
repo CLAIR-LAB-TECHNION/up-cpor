@@ -46,26 +46,31 @@ class Facts {
 /// whose condition reads such a variable.
 std::vector<bool> variables_to_copy(const ConjunctiveForm& problem, const std::vector<State>& states,
                                     Deadline& deadline) {
-  std::vector<bool> copied(static_cast<std::size_t>(problem.variables()));
-  for (int v = 0; v < problem.variables(); ++v) {
-    copied[v] = std::any_of(states.begin(), states.end(), [&](const State& s) { return s[v] != states.front()[v]; });
-  }
-  std::vector<const ConjunctiveForm::Effect*> open;
+  std::vector<const ConjunctiveForm::Effect*> effects;  // null once its variables are in `open`
+  std::vector<std::vector<std::size_t>> effects_reading(static_cast<std::size_t>(problem.variables()));
   for (const ConjunctiveForm::Operator& op : problem.operators()) {
     for (const ConjunctiveForm::Effect& effect : op.effects) {
-      if (!effect.condition.empty()) open.push_back(&effect);
+      for (Literal l : effect.condition) effects_reading[l.fact()].push_back(effects.size());
+      effects.push_back(&effect);
     }
   }
-  const auto copy_written = [&](const ConjunctiveForm::Effect* effect) {
-    const auto is_copied = [&](Literal l) { return copied[l.fact()]; };
-    if (std::none_of(effect->condition.begin(), effect->condition.end(), is_copied)) return false;
-    for (Literal l : effect->set) copied[l.fact()] = true;
-    return true;
-  };
-  for (std::size_t before = open.size() + 1; open.size() < before;) {
+  std::vector<int> open;
+  for (int v = 0; v < problem.variables(); ++v) {
+    const auto differs = [&](const State& s) { return s[v] != states.front()[v]; };
+    if (std::any_of(states.begin(), states.end(), differs)) open.push_back(v);
+  }
+  std::vector<bool> copied(effects_reading.size());
+  while (!open.empty()) {
+    const int v = open.back();
+    open.pop_back();
+    if (copied[v]) continue;
     deadline.check();
-    before = open.size();
-    open.erase(std::remove_if(open.begin(), open.end(), copy_written), open.end());
+    copied[v] = true;
+    for (std::size_t e : effects_reading[v]) {
+      const ConjunctiveForm::Effect* effect = std::exchange(effects[e], nullptr);
+      if (!effect) continue;
+      for (Literal l : effect->set) open.push_back(l.fact());
+    }
   }
   return copied;
 }

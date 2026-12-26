@@ -228,6 +228,16 @@ TEST_CASE("only facts that can differ between the worlds have a copy for each") 
   CHECK(translate(files, worlds).task().facts == task.facts + 3);
 }
 
+TEST_CASE("a difference between the worlds spreads through conditional effects, whatever the order of the actions") {
+  for (const std::vector<int>& order : {std::vector<int>{0, 1, 2}, {2, 1, 0}, {1, 2, 0}}) {
+    Problem problem({"0", "1", "2", "3"});
+    for (int fact : order) problem.add_action("copy", Formula(true), {{Literal(fact, true), Literal(fact + 1, true)}});
+    problem.goal = Literal(3, true);
+    CHECK(translate(problem, {state_of(problem, {0}), state_of(problem, {})}).task().goal.size() == 2);
+    CHECK(translate(problem, {state_of(problem, {0}), state_of(problem, {0})}).task().goal.size() == 1);
+  }
+}
+
 TEST_CASE("a disjunctive goal") {
   Files files;
   const auto goal = [&](int fact) {
