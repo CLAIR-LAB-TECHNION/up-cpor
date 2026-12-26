@@ -44,6 +44,7 @@ class Configuration:
     suites: Sequence[str] = ()
     problems: Sequence[str] = ()
     seeds: int = 1
+    also_expected: Sequence[str] = ()
 
     def selects(self, problem: Problem) -> bool:
         return problem.suite in self.suites or problem.name in self.problems
@@ -136,7 +137,12 @@ class Driver:
 
         If seed 0 was killed at a limit, the other seeds are recorded as killed at that limit without running them.
         """
-        run: dict[str, Any] = {"configuration": job.configuration.name, "problem": job.problem.name, "seed": job.seed}
+        run: dict[str, Any] = {
+            "configuration": job.configuration.name,
+            "problem": job.problem.name,
+            "seed": job.seed,
+            "also_expected": job.configuration.also_expected,
+        }
         first = _read(replace(job, seed=0).folder(self._results) / "run.json")
         if job.seed > 0 and first is not None and first["set_by"] == "harness" and first["status"] in LIMITS:
             error = "not run, because seed 0 ended this way"

@@ -2,7 +2,8 @@
 #
 # The ways in which the driver runs a planner. `arguments` are those of `python -m harness.run`, started with the
 # interpreter `python` (by default the one of the driver) in the folder of the run. `suites` or `problems`, and `seeds`,
-# say what the configuration runs on unless the driver is told otherwise. Environment variables are expanded.
+# say what the configuration runs on unless the driver is told otherwise. `also_expected` are statuses that are as good as
+# those that the manifest expects. Environment variables are expanded.
 
 [cpor]
 suites = ["problems", "conformant", "extra", "probes", "reliability", "regressions"]
@@ -21,16 +22,19 @@ seeds = 1
 arguments = ["--timeout", "5"]
 problems = ["doors13", "wumpus10"]
 seeds = 1
+also_expected = ["TIMEOUT"]
 
 [cpor-timeout-20]
 arguments = ["--timeout", "20"]
 problems = ["doors13", "wumpus10"]
 seeds = 1
+also_expected = ["TIMEOUT"]
 
 [cpor-memory]
 arguments = ["--memory-gb", "0.1"]
 problems = ["wumpus10"]
 seeds = 1
+also_expected = ["MEMOUT"]
 
 [cpor-stream]
 arguments = ["--output-stream", "output_stream.txt"]

@@ -11,7 +11,7 @@ import json
 import statistics
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,6 +27,7 @@ class Run:
 
     configuration: str
     problem: Problem
+    also_expected: Sequence[str]
     seed: int
     status: str
     set_by: str
@@ -72,9 +73,10 @@ class Run:
 
     @property
     def as_expected(self) -> bool:
-        """The planner ended with a status that the manifest accepts, and a returned plan is valid."""
+        """The planner ended with a status that the manifest or the configuration accepts, and a plan is valid."""
+        expected = (*self.problem.expected, *self.also_expected)
         plan_is_fine = self.plan_nodes is None or self.verdict == "valid"
-        return self.set_by == "planner" and self.status in self.problem.expected and plan_is_fine and not self.crashed
+        return self.set_by == "planner" and self.status in expected and plan_is_fine and not self.crashed
 
     @property
     def end_to_end_seconds(self) -> float:
@@ -121,6 +123,7 @@ def _load_run(path: Path, manifest: dict[str, Problem]) -> Run:
     return Run(
         configuration=data["configuration"],
         problem=manifest[data["problem"]],
+        also_expected=data.get("also_expected", ()),
         seed=data["seed"],
         status=data["status"],
         set_by=data["set_by"],

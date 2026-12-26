@@ -76,11 +76,13 @@ def result_of(results: Path, job: Job) -> dict[str, Any]:
 
 
 def test_result_of_the_planner_is_completed_and_not_computed_again(tmp_path: Path, stub: str) -> None:
-    job = Job(Configuration("a", python=stub, arguments=("--param", "k=v")), problem("p"), 0)
+    configuration = Configuration("a", python=stub, arguments=("--param", "k=v"), also_expected=("TIMEOUT",))
+    job = Job(configuration, problem("p"), 0)
     assert drive(tmp_path, job) == 0
     result = result_of(tmp_path, job)
     assert (result["status"], result["set_by"], result["returncode"]) == ("TIMEOUT", "planner", 0)
     assert (result["configuration"], result["problem"], result["seed"]) == ("a", "p", 0)
+    assert result["also_expected"] == ["TIMEOUT"]
     assert result["seen"][1:] == [
         *["-m", "harness.run", "--domain", "p", "--param", "k=v", "--seed", "0", "--out", "result.json"]
     ]

@@ -36,6 +36,7 @@ REJECTED = problem("numbers", "probes", True, ("UNSUPPORTED_PROBLEM",))
 VALID = Run(
     configuration="cpor",
     problem=SOLVABLE,
+    also_expected=(),
     seed=0,
     status="SOLVED_SATISFICING",
     set_by="planner",
@@ -77,6 +78,7 @@ def test_judgement_of_a_run() -> None:
     assert judge(INVALID) == "wrong"
     assert judge(replace(VALID, verdict="inconclusive")) == judge(replace(VALID, verdict=None)) == "undecided"
     assert judge(GAVE_UP) == judge(OWN_TIMEOUT) == ""
+    assert judge(replace(OWN_TIMEOUT, also_expected=("TIMEOUT",))) == "as_expected"
     assert judge(PROVEN) == "wrong"
     assert judge(replace(GAVE_UP, problem=UNSOLVABLE)) == "solved as_expected"
     assert judge(replace(PROVEN, problem=UNSOLVABLE)) == "solved"
@@ -291,7 +293,9 @@ def test_command_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     with pytest.raises(SystemExit):
         results_module.main()
     capsys.readouterr()
-    monkeypatch.setattr(sys, "argv", ["results", str(folders[0]), "--benchmarks", str(tmp_path), "--check"])
+    store(tmp_path / "limited", 0, None, status="TIMEOUT", plan=None, also_expected=["TIMEOUT"])
+    expected = [str(folders[0]), str(tmp_path / "limited")]
+    monkeypatch.setattr(sys, "argv", ["results", *expected, "--benchmarks", str(tmp_path), "--check"])
     results_module.main()
     monkeypatch.setattr(sys, "argv", ["score", *command])
     score.main()
