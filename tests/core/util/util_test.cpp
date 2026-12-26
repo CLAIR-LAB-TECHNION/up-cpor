@@ -43,6 +43,7 @@ TEST_CASE("bit sets check their sizes") {
   CHECK_THROWS_AS(set.test(3), std::out_of_range);
   CHECK_THROWS_AS(set.set(3, true), std::out_of_range);
   CHECK(set != BitSet(4));
+  CHECK(set < BitSet(4));
   CHECK_THROWS_AS(set.is_subset_of(BitSet(0)), std::invalid_argument);
 }
 

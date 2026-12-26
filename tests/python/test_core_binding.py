@@ -54,7 +54,9 @@ def belief() -> _core.Belief:
 def plan_of_no_node() -> _core.CporPlanner:
     empty, run = Problem([]), _core.Run()
     online = _core.OnlinePlanner(empty, OnePlan(), _core.RandomSampler(empty), 1, run)
-    return _core.CporPlanner(online, _core.RegressionBelief(empty, run))
+    planner = _core.CporPlanner(online, _core.RegressionBelief(empty, run))
+    planner.solve()
+    return planner
 
 
 @pytest.mark.parametrize(

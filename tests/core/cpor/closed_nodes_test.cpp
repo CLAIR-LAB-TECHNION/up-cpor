@@ -46,7 +46,7 @@ struct Fixture {
   int node(ClosedNodes& closed, int parent, int action, const Situation& at) {
     const int number = static_cast<int>(graph.nodes.size());
     graph.nodes.push_back({action});
-    closed.add(number, parent, at.belief->known());
+    closed.add(parent, at.belief->known());
     return number;
   }
 
@@ -313,7 +313,7 @@ TEST_CASE("a conclusion that was not recorded does not count as a fact that was 
   LiteralSet recorded(3);
   recorded.insert(~p);
   x.graph.nodes.push_back({make_p});
-  closed.add(1, root, recorded);
+  closed.add(root, recorded);
   const int last = x.node(closed, 1, finish, made), direct = x.node(closed, root, finish, s0.after(p));
   x.graph.nodes[root].next = {1, direct};
   x.graph.nodes[1].next[0] = last;
@@ -364,7 +364,7 @@ TEST_CASE("a needed literal that is known without being recorded is treated as r
   ClosedNodes closed(*x.problem, x.deadline);
   const Situation s0 = x.situation();
   x.graph.nodes.push_back({sense_q});
-  closed.add(0, -1, LiteralSet(3));
+  closed.add(-1, LiteralSet(3));
   for (int value : {0, 1}) {
     const int n = x.node(closed, 0, finish, s0.after(Literal(1, value == 1)));
     x.graph.nodes[0].next[value] = n;

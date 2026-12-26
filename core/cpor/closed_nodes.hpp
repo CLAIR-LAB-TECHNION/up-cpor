@@ -41,9 +41,9 @@ class ClosedNodes {
   /// The deadline is that of all calls.
   ClosedNodes(const Problem& problem, Deadline& deadline);
 
-  /// Records a new node of the graph, the node it was attached to (or -1) and F(n), the literals that were known
-  /// when its action was chosen. Nodes are added in the order of their numbers.
-  void add(int node, int parent, LiteralSet known);
+  /// Records the next node of the graph: the node it was attached to (or -1) and F(n), the literals that were known
+  /// when its action was chosen.
+  void add(int parent, LiteralSet known);
 
   /// A successor of `node` was finished: closes the node, and then its ancestors, as far as all successors are closed
   /// and their requirements are known.

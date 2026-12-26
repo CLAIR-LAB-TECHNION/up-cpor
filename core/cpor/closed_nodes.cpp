@@ -77,10 +77,7 @@ ClosedNodes::ClosedNodes(const Problem& problem, Deadline& deadline) : problem_(
   component_ = components(problem.facts(), groups);
 }
 
-void ClosedNodes::add(int node, int parent, LiteralSet known) {
-  nodes_.resize(node);
-  nodes_.push_back({parent, std::move(known), std::nullopt});
-}
+void ClosedNodes::add(int parent, LiteralSet known) { nodes_.push_back({parent, std::move(known), std::nullopt}); }
 
 void ClosedNodes::successor_closed(const PlanGraph& graph, int node) {
   for (int n = node; n >= 0; n = nodes_[n].parent) {

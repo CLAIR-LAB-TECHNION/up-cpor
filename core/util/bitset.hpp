@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <tuple>
 #include <vector>
 
 namespace cpor {
@@ -43,7 +44,9 @@ class BitSet {
 
   friend bool operator==(const BitSet& a, const BitSet& b) { return a.size_ == b.size_ && a.words_ == b.words_; }
   friend bool operator!=(const BitSet& a, const BitSet& b) { return !(a == b); }
-  friend bool operator<(const BitSet& a, const BitSet& b) { return a.words_ < b.words_; }
+  friend bool operator<(const BitSet& a, const BitSet& b) {
+    return std::tie(a.size_, a.words_) < std::tie(b.size_, b.words_);
+  }
 
  private:
   void check(std::size_t i) const {
