@@ -161,6 +161,20 @@ def test_ctrl_c_stops_the_engine():
         solve(answer)
 
 
+def test_ctrl_c_stops_an_engine_that_cannot_clean_up():
+    def answer(*_):
+        try:
+            try:
+                raise KeyboardInterrupt
+            finally:
+                raise OSError("the directory is not empty")
+        finally:
+            raise ValueError
+
+    with pytest.raises(KeyboardInterrupt):
+        solve(answer)
+
+
 def test_the_engine_gets_the_time_that_is_left():
     timeouts = []
 

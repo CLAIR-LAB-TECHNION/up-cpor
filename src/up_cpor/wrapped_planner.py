@@ -62,6 +62,12 @@ def _is_of_package(engine: type[Engine]) -> bool:
     )
 
 
+def _hides_ctrl_c(error: BaseException) -> bool:
+    """Whether the engine raised the error because it could not clean up after Ctrl-C."""
+    context = error.__context__
+    return context is not None and (isinstance(context, KeyboardInterrupt) or _hides_ctrl_c(context))
+
+
 class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
     """Plans with an engine of a class that `can_wrap` accepts.
 
@@ -95,6 +101,8 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
         except MemoryError:
             return ClassicalResult(Outcome.OUT_OF_MEMORY, reason=f"{self._engine.name} ran out of memory")
         except (Exception, SystemExit) as error:
+            if _hides_ctrl_c(error):
+                raise KeyboardInterrupt from error
             reason = f"{self._engine.name} raised {type(error).__name__}: {error}"
             return ClassicalResult(Outcome.INTERNAL_ERROR, reason=reason)
 
