@@ -612,7 +612,7 @@ def many_actions(problem: Problem) -> None:
         (long_join, 1_000),
         (long_formula, 1_000),
         (constraint_over_many_objects, 1_000),
-        (many_actions, 2_600),  # each of the 900 is checked three times before it is added to the core's problem
+        (many_actions, 3_500),  # each of the 900 is checked four times
     ],
 )
 def test_the_deadline_stops_grounding(extend, checks):
