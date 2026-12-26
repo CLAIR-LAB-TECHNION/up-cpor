@@ -57,7 +57,13 @@ class PlanNode(ContingentPlanNode):
         self._children.extend([(observation(action_instance, value), node) for value, node in successors.items()])
         self._hash = super().__hash__()  # the same as that of an equal ContingentPlanNode
         parts = [(value, node._digest) for value, node in successors.items()]
-        self._digest: int = hash((action_instance.action, action_instance.actual_parameters, *parts))  # collides less
+        # Collides less, and does not depend on the action's definition, which the user may still change.
+        self._digest: int = hash((action_instance.action.name, action_instance.actual_parameters, *parts))
+
+    @property
+    def children(self) -> list[tuple[dict[FNode, FNode], ContingentPlanNode]]:
+        """The observations with the nodes that follow them. The list and the observations are copies."""
+        return [(dict(observed), node) for observed, node in self._children]
 
     def unlink(self) -> None:
         """Forgets the successors of a node that is not needed any more."""

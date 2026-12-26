@@ -161,6 +161,15 @@ def test_plans_are_equal_if_they_do_the_same(other):
     assert plan.root_node != "a plan"
 
 
+def test_plans_of_an_action_that_was_changed_in_between_are_equal():
+    of = problem()
+    plan = exported(STEPS, of)
+    action = of.action("act0")
+    assert isinstance(action, InstantaneousAction)
+    action.add_effect(of.fluent("flag")(of.object("o1")), True)
+    assert plan == exported(STEPS, of)
+
+
 def test_actions_are_replaced_and_removed():
     of, other = problem(), problem()
     plan = exported(STEPS, of)
@@ -181,9 +190,13 @@ def test_actions_are_replaced_and_removed():
 
 
 def test_a_finished_plan_cannot_be_changed():
-    plan = exported(STEPS)
+    of = problem()
+    plan = exported(STEPS, of)
     with pytest.raises(UPUsageError):
         plan.root_node.add_child({}, plan.root_node)
+    plan.root_node.children[0][0].clear()
+    plan.root_node.children.clear()
+    assert ContingentPlan(rebuilt(plan.root_node)) == exported(STEPS, of)
 
 
 @pytest.mark.parametrize(
