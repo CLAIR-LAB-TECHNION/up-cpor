@@ -404,24 +404,21 @@ def test_other_threads_run_during_a_solve():
     assert turns > 10
 
 
-def test_the_memory_limit_of_the_process(output_of):
-    """An action with 100**4 instances does not fit into the memory that is left."""
-    script = """
-from unified_planning.shortcuts import *
-from up_cpor.engine import CPORImpl
-problem, thing = Problem(), UserType("thing")
-problem.add_objects([Object(f"o{i}", thing) for i in range(100)])
-problem.add_fluent("p", default_initial_value=False, x=thing)
-action = InstantaneousAction("a", x=thing, y=thing, z=thing, u=thing)
-action.add_effect(problem.fluent("p")(action.x), True)
-problem.add_action(action)
-limit_memory(2**28)
-result = CPORImpl().solve(problem)
-print(result.status.name, result.metrics["stage"], result.log_messages[0].message)
+@pytest.mark.parametrize(("problem", "stage"), [("many_instances()", "grounding"), ("counter(16)", "export")])
+def test_the_memory_limit_of_the_process(output_of, problem, stage):
+    """The solve ends, and the engine can solve another problem."""
+    script = f"""
+from python.test_engine import *
+problem, planner = {problem}, CPORImpl()
+limit_memory(2**25)
+for given in (problem, rooms()):
+    result = planner.solve(given)
+    print(result.status.name, result.metrics.get("stage"), result.log_messages[0].message)
 """
-    output = output_of(script)
-    assert output.startswith("MEMOUT grounding")
-    assert "the memory is exhausted" in output
+    first, second = output_of(script).splitlines()
+    assert first.startswith(f"MEMOUT {stage}")
+    assert "the memory is exhausted" in first
+    assert second.startswith("SOLVED_SATISFICING")
 
 
 # Parameters
