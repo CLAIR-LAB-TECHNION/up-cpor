@@ -52,6 +52,7 @@ up-cpor-run = "up_cpor.cli:main"
 
 [tool.scikit-build]
 minimum-version = "0.11"
+ninja.version = "==1.13.2"
 wheel.packages = ["src/up_cpor"]
 sdist.exclude = [".github"]
 
