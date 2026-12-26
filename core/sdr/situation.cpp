@@ -63,13 +63,17 @@ bool Situation::add_witness(Formula f) {
 }
 
 Situation Situation::after(const Problem& problem, int action) const {
-  return {belief->apply(action), progress_all(problem, action, sample), progress_all(problem, action, witnesses)};
+  Situation next{belief->apply(action), {}, {}};
+  next.sample = progress_all(problem, action, sample);
+  next.witnesses = progress_all(problem, action, witnesses);
+  return next;
 }
 
 Situation Situation::after(Literal literal) const {
-  const bool predicted = !sample.empty() && sample.front().current.satisfies(literal);
-  return {belief->observe(literal), predicted ? agreeing(sample, literal) : std::vector<World>{},
-          agreeing(witnesses, literal)};
+  Situation next{belief->observe(literal), {}, {}};
+  if (!sample.empty() && sample.front().current.satisfies(literal)) next.sample = agreeing(sample, literal);
+  next.witnesses = agreeing(witnesses, literal);
+  return next;
 }
 
 }  // namespace cpor
