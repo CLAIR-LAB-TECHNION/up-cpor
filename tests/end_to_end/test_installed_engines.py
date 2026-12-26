@@ -2,6 +2,7 @@
 """The meta-engines over the classical planners that are installed for unified-planning, on benchmark problems."""
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -19,14 +20,23 @@ CASES.append(("enhsp", "localize5"))  # it has too many conditional effects for 
 
 @pytest.mark.parametrize(("engine", "name"), CASES)
 def test_benchmark_problem(engine, name, request):
+    """The plans are right, and the given engine makes all classical plans for them."""
     if name not in QUICK and not request.config.getoption("--all-problems"):
         pytest.skip("takes long")
     problem = load(name)
     factory = problem.environment.factory
     if engine not in factory.engines:
         pytest.skip(f"{engine} is not installed")
-    with CPORMetaEngineImpl[factory.engine(engine)]() as planner:
+    with (
+        CPORMetaEngineImpl[factory.engine(engine)]() as planner,
+        patch.object(planner.engine, "solve", wraps=planner.engine.solve) as solve,
+    ):
         result: Any = planner.solve(problem)
         assert validate(problem, result.plan).result == "valid"
-    with SDRMetaEngineImpl[factory.engine(engine)](problem) as online:
+        assert solve.call_count == int(result.metrics["classical_planner_calls"]) > 0
+    with (
+        SDRMetaEngineImpl[factory.engine(engine)](problem) as online,
+        patch.object(online.engine, "solve", wraps=online.engine.solve) as solve,
+    ):
         execute(online, SDRSimulator(problem, 1), MAX_STEPS[name])
+        assert solve.call_count == int(online.metrics["classical_planner_calls"]) > 0
