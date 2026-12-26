@@ -9,7 +9,7 @@ from up_cpor.cli import main
 
 DOMAIN = """(define (domain rooms) (:requirements :strips :typing :contingent) (:types room)
  (:predicates (in ?r - room) (found))
- (:action look :parameters (?r - room) :precondition () :observe (in ?r))
+ (:action look :parameters (?r - room) :precondition () :observe (not (in ?r)))
  (:action fetch :parameters (?r - room) :precondition (in ?r) :effect (found)))"""
 PROBLEM = """(define (problem rooms) (:domain rooms) (:objects a b - room)
  (:init (oneof (in a) (in b))) (:goal {goal}))"""
@@ -34,11 +34,12 @@ def test_online(files, capsys):
     rooms = set()
     for seed in range(5):
         assert main([*files("found"), "--online", "--world-seed", str(seed)]) == 0
-        *actions, last = capsys.readouterr().out.splitlines()
+        look, fetch, *_, last = capsys.readouterr().out.splitlines()
         assert last == "the goal is reached"
-        assert actions[0].split(" -> ")[1] in ("true", "false")
-        rooms.add(actions[1])
-    assert rooms == {"fetch(a)", "fetch(b)"}
+        room = fetch[len("fetch(") : -1]
+        assert look in {f"look({r}) -> in({r}): {'true' if r == room else 'false'}" for r in "ab"}
+        rooms.add(room)
+    assert rooms == {"a", "b"}
 
 
 @pytest.mark.parametrize("mode", [[], ["--online"]])

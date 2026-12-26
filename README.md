@@ -81,10 +81,12 @@ with ActionSelector(name="SDRPlanning", problem=problem) as planner:
 
 `get_action()` returns None when the goal is known to hold. If there is no action to give, it raises an
 `up_cpor.engine.ActionSelectionError` with the status and the reason. `update()` takes the observed fluent with its value
-after a sensing action, and `{}` after any other action.
+after a sensing action, and `{}` after any other action. If the action is declared to observe `Not(fluent)`, that is
+still the value of `fluent`, and so are the observations in a plan.
 
 `SDRSimulator` executes the actions from an initial state that its `random_seed` selects, or that is given as `world`.
-unified-planning's own simulated environment can take its place:
+unified-planning's own simulated environment can take its place, except for some problems, such as those with an action
+that observes a negation:
 
 ```python
 from unified_planning.model.contingent import SimulatedExecutionEnvironment

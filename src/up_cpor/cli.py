@@ -60,7 +60,7 @@ def _act(problem: Problem, world_seed: int, parameters: Mapping[str, Any]) -> in
             environment = SDRSimulator(problem, world_seed)
             while (action := planner.get_action()) is not None:
                 observation = environment.apply(action)
-                print(action, *(f"-> {value}" for value in observation.values()))
+                print(action, *(f"-> {fluent}: {value}" for fluent, value in observation.items()))
                 planner.update(observation)
             _print_metrics(planner.metrics)
     except ActionSelectionError as error:
