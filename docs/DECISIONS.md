@@ -316,8 +316,33 @@ The planner does not prove that a problem has no solution, and does not search f
 
 ### One observed fluent per sensing action
 
-A sensing action with several observed fluents, a compound observation or effects is rejected. unified-planning accepts such
-actions, but the earlier planners silently ignored a part of them. CPOR §2.1 says how to split them.
+A sensing action with several observed fluents, a compound observation or effects is rejected, although SDR §2 allows
+several observed fluents and effects. unified-planning accepts such actions, but the earlier planners silently ignored a
+part of them.
+
+**How to split one.** In both papers an action observes the state *before* its effects. An action `a` that observes a
+condition *o* becomes three actions, with a new fluent `saw` that is false initially:
+
+* `a` as an ordinary action with its old preconditions and effects, the precondition `Not(saw)`, and an effect that makes
+  `saw` true if *o* holds;
+* `read`, a sensing action without preconditions that observes `saw`;
+* `forget`, an ordinary action with the precondition `saw` that makes `saw` false.
+
+If `a` observes several conditions, each gets a `saw`, a `read` and a `forget`.
+[test_split_action.py](../tests/end_to_end/test_split_action.py) has a function that does all this. Whoever executes the
+plan does `a` as before, answers `read` with what `a` observed last, and has nothing to do for `forget`.
+
+* **Why nothing is lost.** The effects of an action read the state before it, so `saw` is what `a` observes. And a
+  precondition has to be known, so `a` cannot be repeated before its last observation is.
+* **Why not as in CPOR §2.1,** which first acts and then senses *o* itself. If the effects change *o*, that shows the wrong
+  value.
+* **Why `Not(saw)`.** Without it, a second `a` can overwrite an observation that nobody has read, which makes dead ends. In
+  a corridor of three cells, in which each step reports a light and changes it, the planner then found no plan with any
+  of 20 seeds; with it, it found a valid plan with all of them.
+* **Measured** on 100,000 random problems with up to 16 initial states, by a search through all beliefs. The split
+  problem had a plan, and dead ends, exactly when the original had. Without `Not(saw)`, 1,991 got dead ends that
+  the original does not have. The split of CPOR §2.1 changed one or the other in 1,443 of the 50,000 problems in which
+  every action observes at most one fluent.
 
 ### Non-deterministic actions, and variants that prefer to sense
 

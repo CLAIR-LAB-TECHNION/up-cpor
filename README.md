@@ -124,8 +124,9 @@ up-cpor-run domain.pddl problem.pddl --online --world-seed 3
 
 * **Problems.** Contingent and conformant problems with deterministic actions and exact sensing. Actions may have
   conditional effects, and conditions may be any formula with quantifiers and equality over Boolean fluents. A sensing
-  action observes one fluent and has no effects; CPOR §2.1 says how to split others. Numbers, costs and time are not
-  supported.
+  action observes one fluent and has no effects;
+  [docs/DECISIONS.md](docs/DECISIONS.md#one-observed-fluent-per-sensing-action) says how to split others. Numbers, costs
+  and time are not supported.
 * **Guarantee.** Every problem that has a solution and no dead ends is solved, given time and memory;
   [docs/GUARANTEE.md](docs/GUARANTEE.md) has the exact statement and the proof.
 * **No solution.** The planner cannot prove that a problem has none, and it does not search for a way around dead ends.

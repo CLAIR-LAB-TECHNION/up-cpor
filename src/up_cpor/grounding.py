@@ -502,12 +502,11 @@ def observed_atom(action: SensingAction) -> FNode:
 
     Raises UnsupportedProblem if it is not exactly one or if the action has effects.
     """
-    if len(action.observed_fluents) != 1:
-        raise UnsupportedProblem(
-            f"sensing action {action.name} observes {len(action.observed_fluents)} fluents, not one"
-        )
-    if action.effects:
-        raise UnsupportedProblem(f"sensing action {action.name} has effects")
+    # Deviation: SDR §2 also has actions that observe several fluents or have effects. They have to be split.
+    count = len(action.observed_fluents)
+    if count != 1 or action.effects:
+        problem = "has effects" if count == 1 else f"observes {count} fluents, not one"
+        raise UnsupportedProblem(f"sensing action {action.name} {problem}; docs/DECISIONS.md says how to split it")
     return _atom_of(action.observed_fluents[0], f"the observation of sensing action {action.name}")
 
 
