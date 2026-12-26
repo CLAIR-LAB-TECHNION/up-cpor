@@ -13,12 +13,15 @@ namespace cpor {
 
 /// The online planner SDR (Brafman & Shani 2012, Alg. 2): gives one action at a time and learns what was observed.
 /// A call that throws leaves the session as it was.
+///
+/// Deviation: Alg. 2 executes all actions of a plan and looks at the goal when the plan is used up. Here the goal is
+/// tested before every action, and a sensing action whose outcome is known is skipped, so that nothing is done in vain.
 class SdrSession {
  public:
   SdrSession(OnlinePlanner planner, Belief::Ptr initial);
 
   /// The action to execute now, which is safe in every possible state, or nothing once the goal is known to hold.
-  /// The answer stays the same until update(). A sensing action whose outcome is already known is never given.
+  /// The answer stays the same until update().
   std::optional<int> next_action();
 
   /// Reports that the action of next_action() was executed and, for a sensing action, the observed value. Throws

@@ -17,10 +17,11 @@ namespace cpor {
 /// Finds a finished part of the plan graph that also solves another node (CPOR §5.4-5.6, Algs. 3 and 4).
 ///
 /// It applies to problems without conditional effects whose preconditions and goal are conjunctions of literals.
-/// CPOR calls a problem simple if hidden facts never change. That is more than is needed: here an action may set
-/// a hidden fact unconditionally. From then on the fact is known in every context, so it is in F of every later
-/// node and in no H or O set above the action; and K drops it, because the action establishes it. So every fact
-/// in H and O has the same value where the plan is reused as when it is observed or reasoned about.
+///
+/// Deviation: CPOR uses it for simple problems, in which hidden facts never change. Here an action may set a hidden
+/// fact unconditionally. From then on the fact is known in every context, so it is in F of every later node and in no H
+/// or O set above the action; and K drops it, because the action establishes it. So every fact in H and O has the same
+/// value where the plan is reused as when it is observed or reasoned about.
 ///
 /// Deviation: this follows the paper's equations 7-11 and §5.5, not Alg. 4 as printed. The printed version replaces
 /// the O sets of the true child by those of the false child, so that it accepts plans that are not valid, and it
