@@ -22,7 +22,7 @@ namespace cpor {
 /// parent is updated, because otherwise its ancestors would never close.
 class CporPlanner {
  public:
-  /// With `reuse`, looks for finished parts of the graph that solve a node, if ClosedNodes applies to the problem.
+  /// With `reuse`, looks for finished parts of the graph that solve a node.
   CporPlanner(OnlinePlanner planner, Belief::Ptr initial, bool reuse = true);
 
   /// Builds the whole graph. If it throws, graph() is what was built until then.

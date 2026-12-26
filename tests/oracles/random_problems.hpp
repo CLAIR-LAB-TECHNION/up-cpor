@@ -27,9 +27,10 @@ std::shared_ptr<Problem> random_problem(const RandomProblemOptions& options, Rng
 
 /// A random problem whose plans branch: a corridor of `stages` steps, each of which can be taken in two to five ways
 /// that need one or two hidden literals. The hidden facts are linked by random constraints. Most of them can be sensed,
-/// at some stage or at any; the others only follow from what is sensed. Some can be set. Conditions are conjunctions of
-/// literals. Effects are unconditional, except some on hidden facts whose condition never holds.
-std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng);
+/// at some stage or at any; the others only follow from what is sensed. Some can be set. Preconditions are conjunctions
+/// of literals. Effects are unconditional, except some on hidden facts whose condition never holds and, with
+/// `conditional_effects`, others on the hidden facts and on a flag that some steps need, with any conditions.
+std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng, bool conditional_effects = false);
 
 /// A random formula: a conjunction of one to three parts, each of them a literal or, unless `depth` is 0, the
 /// negation of a random formula whose depth is one less. Depth 0 gives the conjunctions of literals.

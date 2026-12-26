@@ -69,12 +69,11 @@ Let a finished plan τ have the requirements *K*, *H* and *O* of CPOR §5.4 to �
 every literal of *K* is known and in which the observations *o* prove *l*, for every *l* and every *o* ∈ *O(l)*. Then τ
 is valid in *b*. By induction over τ:
 
-* **The goal.** *K* contains all its literals.
-* **An action *a* followed by τ′.** Its precondition is in *K*. A literal that τ′ requires is an effect of *a*, or it is
-  in *K*. In the second case *a* does not make it false, since it was known after *a* where τ was made. No fact in
-  *O(τ′)* is written by *a*, for the reason given at `ClosedNodes`, so what the observations prove before *a* they
-  prove after it.
-* **A sensing action with observed literal *q* followed by τ′.** Its precondition is in *K*. A literal that τ′ requires
-  is *q* itself, or it is in *K*, or {*q*} or one of its subsets is in *O* for it and *q* proves it. If *o′* is in
-  *O(τ′)* for *l*, then a subset of *o′* ∪ {*q*} is in *O* for *l*, so *q* and *o′* prove *l*, because more observations
-  prove no less.
+* **The goal** follows from *K*.
+* **An action *a* followed by τ′.** Its precondition follows from *K*. So does what *a* does to the facts that τ′ depends
+  on: it makes or leaves true every literal that τ′ requires, and leaves alone every fact in *H(τ′)*, which contains
+  those in *O(τ′)*. So what the observations prove before *a* they prove after it.
+* **A sensing action with observed literal *q* followed by τ′.** Its precondition follows from *K*. A literal that τ′
+  requires is *q* itself, or it is in *K*, or {*q*} or one of its subsets is in *O* for it and *q* proves it. It is not
+  ¬*q*, because every literal of *K(τ′)* was known where τ′ was made. If *o′* is in *O(τ′)* for *l*, then a subset of
+  *o′* ∪ {*q*} is in *O* for *l*, so *q* and *o′* prove *l*, because more observations prove no less.

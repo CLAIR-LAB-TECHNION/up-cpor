@@ -23,7 +23,7 @@ constexpr int kGoal = PlanGraph::kGoal;
 struct Fixture {
   explicit Fixture(std::vector<std::string> facts) : problem(std::make_shared<Problem>(std::move(facts))) {}
 
-  /// Adds the actions: sensing ones for facts, others with a precondition and unconditional effects.
+  /// Adds the actions: sensing ones for facts, others with a precondition and effects, unconditional ones or any.
   int sense(Literal fact, Formula precondition = always) {
     problem->add_sensing_action("sense", precondition, fact.fact());
     return static_cast<int>(problem->actions.size()) - 1;
@@ -31,7 +31,10 @@ struct Fixture {
   int act(Formula precondition, const std::vector<Literal>& effects) {
     std::vector<Effect> unconditional;
     for (Literal l : effects) unconditional.push_back({always, l});
-    problem->add_action("act", precondition, unconditional);
+    return act_if(precondition, unconditional);
+  }
+  int act_if(Formula precondition, const std::vector<Effect>& effects) {
+    problem->add_action("act", precondition, effects);
     return static_cast<int>(problem->actions.size()) - 1;
   }
 
@@ -54,22 +57,6 @@ struct Fixture {
 };
 
 }  // namespace
-
-TEST_CASE("reuse applies to unconditional effects and conjunctions of literals only") {
-  const Literal p(0, true), q(1, true);
-  const auto applies = [&](auto&& change) {
-    Problem problem({"p", "q"});
-    problem.add_action("a", p, {{always, ~p}, {always, q}});
-    problem.goal = problem.formulas.conjunction({p, ~q});
-    change(problem);
-    return ClosedNodes::applies_to(problem);
-  };
-  CHECK(applies([](Problem&) {}));
-  CHECK_FALSE(applies([&](Problem& pr) { pr.add_action("b", always, {{p, q}}); }));
-  CHECK_FALSE(applies([&](Problem& pr) { pr.add_action("b", always, {{p, ~q}}); }));
-  CHECK_FALSE(applies([&](Problem& pr) { pr.add_action("b", pr.formulas.disjunction({p, q}), {}); }));
-  CHECK_FALSE(applies([&](Problem& pr) { pr.goal = pr.formulas.disjunction({p, q}); }));
-}
 
 TEST_CASE("an action needs its precondition and what the rest needs except its effects") {
   const Literal p(0, true), q(1, true), r(2, true);
@@ -269,6 +256,101 @@ TEST_CASE("a hidden fact that an action has set is no longer hidden") {
   CHECK(closed.requirements(first)->hidden == std::vector<int>{1});
   CHECK(closed.find(s0.after(~p)) == first);
   CHECK(closed.find(s0.after(q)) == std::nullopt);  // q is not hidden there; the plan would observe a known value
+}
+
+TEST_CASE("what decides the effects on needed facts is needed, and a node where nothing decides them is not reused") {
+  // The plan does `act` and then needs p, or not p, or senses the hidden fact h to reach the goal either way.
+  const Literal c(0, true), d(1, true), p(2, true), h(3, true), done(4, true);
+  const auto needs = [&](const std::vector<Literal>& known, Formula then, const std::vector<Effect>& effects) {
+    Fixture x({"c", "d", "p", "h", "done"});
+    x.problem->initial.known.insert(~done);
+    for (Literal l : known) x.problem->initial.known.insert(l);
+    x.problem->goal = done;
+    const int act = x.act_if(always, effects), finish = x.act(then, {done}), look = x.sense(h);
+    const int if_h = x.act(h, {done}), if_not_h = x.act(~h, {done});
+    ClosedNodes closed(*x.problem, x.deadline);
+    const Situation s0 = x.situation(), s1 = s0.after(*x.problem, act);
+    const int first = x.node(closed, -1, act, s0);
+    const int second = x.node(closed, first, then == Formula(h) ? look : finish, s1);
+    x.graph.nodes[first].next[0] = second;
+    std::vector<int> last{second};
+    if (then == Formula(h)) {
+      last = {x.node(closed, second, if_not_h, s1.after(~h)), x.node(closed, second, if_h, s1.after(h))};
+      x.graph.nodes[second].next = {last[0], last[1]};
+    }
+    for (int n : last) {
+      x.graph.nodes[n].next[0] = kGoal;
+      closed.successor_closed(x.graph, n);
+    }
+    REQUIRE(closed.requirements(second));
+    return closed.requirements(first) ? std::optional(closed.requirements(first)->known.literals()) : std::nullopt;
+  };
+  using Known = std::vector<Literal>;
+  CHECK(needs({c, d, ~p}, p, {{c, p}, {d, h}}) == Known{c});  // what happens to h does not matter
+  CHECK(needs({c, d, p}, p, {{~c, ~p}}) == Known{c, p});
+  CHECK(needs({c, d, p}, ~p, {{~c, p}, {d, ~p}}) == Known{c, d});
+  CHECK(needs({c, d, ~p}, ~p, {{~c, p}, {~d, ~p}}) == Known{c, ~p});
+  CHECK(needs({c, p}, p, {{d, p}}) == Known{p});
+  CHECK(needs({c, d}, h, {{~c, h}, {~d, ~h}}) == Known{c, d});
+  // Adding wins over deleting, whatever c is. In the last two cases h may not be what it was.
+  CHECK(needs({p}, p, {{c, ~p}, {always, p}}) == Known{});
+  CHECK(needs({~p}, h, {{c, h}}) == std::nullopt);
+  CHECK(needs({c, ~h}, h, {{d, h}}) == std::nullopt);
+}
+
+TEST_CASE("a conclusion that was not recorded does not count as a fact that was true before") {
+  // Where p is false, c is true, but F(n) lacks that. After "if c then p" the plan needs p. It would be wrong to say
+  // that p was needed before, because sensing p drops that.
+  const Literal c(0, true), p(1, true), done(2, true);
+  Fixture x({"c", "p", "done"});
+  x.problem->initial.known.insert(~done);
+  x.problem->initial.constraints = {x.problem->formulas.disjunction({c, p})};
+  x.problem->goal = done;
+  const int sense_p = x.sense(p), make_p = x.act_if(always, {{c, p}}), finish = x.act(p, {done});
+  ClosedNodes closed(*x.problem, x.deadline);
+  const Situation s0 = x.situation(), without = s0.after(~p), made = without.after(*x.problem, make_p);
+  const int root = x.node(closed, -1, sense_p, s0);
+  LiteralSet recorded(3);
+  recorded.insert(~p);
+  x.graph.nodes.push_back({make_p});
+  closed.add(1, root, recorded);
+  const int last = x.node(closed, 1, finish, made), direct = x.node(closed, root, finish, s0.after(p));
+  x.graph.nodes[root].next = {1, direct};
+  x.graph.nodes[1].next[0] = last;
+  for (int n : {last, direct}) {
+    x.graph.nodes[n].next[0] = kGoal;
+    closed.successor_closed(x.graph, n);
+  }
+  CHECK(closed.requirements(last));
+  CHECK_FALSE(closed.requirements(1));
+  CHECK_FALSE(closed.requirements(root));
+}
+
+TEST_CASE("a precondition or a goal that is no conjunction needs what proves it") {
+  const Literal p(0, true), q(1, true), r(2, true), done(3, true);
+  Fixture x({"p", "q", "r", "done"});
+  FormulaPool& pool = x.problem->formulas;
+  for (Literal l : {p, q, ~r, ~done}) x.problem->initial.known.insert(l);
+  x.problem->goal = pool.conjunction({pool.disjunction({r, done}), pool.disjunction({p, ~q})});
+  const int finish = x.act(pool.conjunction({q, pool.disjunction({r, p})}), {done});
+  ClosedNodes closed(*x.problem, x.deadline);
+  const Situation s0 = x.situation();
+  const int n = x.node(closed, -1, finish, s0);
+  x.graph.nodes[n].next[0] = kGoal;
+  closed.successor_closed(x.graph, n);
+  CHECK(closed.requirements(n)->known.literals() == std::vector<Literal>{p, q});
+
+  // It is known that h or i holds, but not which of them.
+  const Literal h(0, true), i(1, true);
+  Fixture y({"h", "i", "done"});
+  y.problem->initial.constraints = {y.problem->formulas.disjunction({h, i})};
+  y.problem->goal = y.problem->formulas.conjunction({Literal(2, true), y.problem->formulas.disjunction({h, i})});
+  const int end = y.act(always, {Literal(2, true)});
+  ClosedNodes open(*y.problem, y.deadline);
+  const int m = y.node(open, -1, end, y.situation());
+  y.graph.nodes[m].next[0] = kGoal;
+  open.successor_closed(y.graph, m);
+  CHECK_FALSE(open.requirements(m));
 }
 
 TEST_CASE("a needed literal that is known without being recorded is treated as reasoned about") {

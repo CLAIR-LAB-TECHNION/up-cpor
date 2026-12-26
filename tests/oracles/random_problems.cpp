@@ -108,10 +108,12 @@ std::shared_ptr<Problem> random_problem(const RandomProblemOptions& options, Rng
   return problem;
 }
 
-std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng) {
+std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng, bool conditional_effects) {
   std::vector<std::string> names;
   for (int fact = 0; fact < hidden; ++fact) names.push_back("hidden" + std::to_string(fact));
   for (int stage = 0; stage <= stages; ++stage) names.push_back("at" + std::to_string(stage));
+  const Literal flag(static_cast<int>(names.size()), true);
+  if (conditional_effects) names.emplace_back("flag");
   const auto at = [&](int stage) { return Literal(hidden + stage, true); };
   auto problem = std::make_shared<Problem>(std::move(names));
 
@@ -121,8 +123,17 @@ std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng) {
   add_initial_condition(*problem, all_facts(hidden), options, rng);
   problem->initial.known.insert(at(0));
   for (int stage = 1; stage <= stages; ++stage) problem->initial.known.insert(~at(stage));
+  if (conditional_effects) problem->initial.known.insert(~flag);
 
   const auto somewhere = [&] { return rng.coin() ? Formula(true) : Formula(at(static_cast<int>(rng.below(stages)))); };
+  const auto with_side_effects = [&](std::vector<Effect> effects) {
+    for (std::uint64_t i = 0, count = conditional_effects ? rng.below(3) : 0; i < count; ++i) {
+      const Formula condition = random_formula(problem->formulas, static_cast<int>(rng.below(2)), rng);
+      const int fact = rng.below(3) == 0 ? flag.fact() : static_cast<int>(rng.below(hidden));
+      effects.push_back({condition, Literal(fact, rng.coin())});
+    }
+    return effects;
+  };
   for (int fact = 0; fact < hidden; ++fact) {
     if (rng.below(3) > 0) problem->add_sensing_action("sense", somewhere(), fact);
   }
@@ -130,16 +141,18 @@ std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng) {
     for (std::uint64_t way = 0, ways = 2 + rng.below(4); way < ways; ++way) {
       std::vector<Formula> required{at(stage)};
       for (int fact : some_of(all_facts(hidden), 2, rng)) required.emplace_back(Literal(fact, rng.coin()));
+      if (conditional_effects && rng.below(4) == 0) required.emplace_back(Literal(flag.fact(), rng.coin()));
       std::vector<Effect> effects{{Formula(true), ~at(stage)}, {Formula(true), at(stage + 1)}};
       for (int fact : some_of(all_facts(hidden), 3, rng)) {
         effects.push_back({Formula(false), Literal(fact, rng.coin())});
       }
-      problem->add_action("go", problem->formulas.conjunction(required), effects);
+      problem->add_action("go", problem->formulas.conjunction(required), with_side_effects(std::move(effects)));
     }
   }
   for (int fact : some_of(all_facts(hidden), 2, rng)) {
-    problem->add_action("set", somewhere(), {{Formula(true), Literal(fact, rng.coin())}});
+    problem->add_action("set", somewhere(), with_side_effects({{Formula(true), Literal(fact, rng.coin())}}));
   }
+  if (conditional_effects) problem->add_action("signal", Formula(true), with_side_effects({{at(stages / 2), flag}}));
   problem->goal = at(stages);
   return problem;
 }

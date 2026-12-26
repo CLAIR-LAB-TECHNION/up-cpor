@@ -16,12 +16,12 @@ namespace cpor {
 
 /// Finds a finished part of the plan graph that also solves another node (CPOR §5.4-5.6, Algs. 3 and 4).
 ///
-/// It applies to problems without conditional effects whose preconditions and goal are conjunctions of literals.
-///
-/// Deviation: CPOR uses it for simple problems, in which hidden facts never change. Here an action may set a hidden
-/// fact unconditionally. From then on the fact is known in every context, so it is in F of every later node and in no H
-/// or O set above the action; and K drops it, because the action establishes it. So every fact in H and O has the same
-/// value where the plan is reused as when it is observed or reasoned about.
+/// Deviation: CPOR uses it for simple problems, in which hidden facts never change and no effect depends on one, so
+/// that what an action does is known. Here it is asked for every action of the plan whether F(n) tells what it does to
+/// the facts that the rest of the plan depends on: that it makes the literals in K true and leaves the facts in H and O
+/// alone. The literals that tell so go into K, as do those that prove a precondition or a goal that is no conjunction
+/// of literals. So every fact in H and O has the same value where the plan is reused as when it is observed or reasoned
+/// about. If F(n) does not tell, the node is not reused, and neither are those above it.
 ///
 /// Deviation: this follows the paper's equations 7-11 and §5.5, not Alg. 4 as printed. The printed version replaces
 /// the O sets of the true child by those of the false child, so that it accepts plans that are not valid, and it
@@ -38,8 +38,6 @@ class ClosedNodes {
     std::shared_ptr<const Proofs> observations;  // shared with the next node unless the action is a sensing one
   };
 
-  static bool applies_to(const Problem& problem);
-
   /// The deadline is that of all calls.
   ClosedNodes(const Problem& problem, Deadline& deadline);
 
@@ -47,14 +45,14 @@ class ClosedNodes {
   /// when its action was chosen. Nodes are added in the order of their numbers.
   void add(int node, int parent, LiteralSet known);
 
-  /// A successor of `node` was finished: closes the node, and then its ancestors, as far as all successors are
-  /// closed.
+  /// A successor of `node` was finished: closes the node, and then its ancestors, as far as all successors are closed
+  /// and their requirements are known.
   void successor_closed(const PlanGraph& graph, int node);
 
   /// The first closed node whose plan is valid in the situation.
   std::optional<int> find(const Situation& situation) const;
 
-  /// Nothing while the node is not closed.
+  /// Nothing while the node is not closed or if it cannot be reused.
   const std::optional<Requirements>& requirements(int node) const { return nodes_[node].closed; }
 
  private:
@@ -64,17 +62,20 @@ class ClosedNodes {
     std::optional<Requirements> closed;
   };
 
-  std::vector<Literal> literals_of(Formula conjunction) const;
-  const Requirements& of_successor(int successor) const;
-  bool is_closed(int successor) const;
-  Requirements after_action(const Action& action, const Requirements& next) const;
-  Requirements after_sensing(const Node& node, const Action& action, const Requirements& if_false,
-                             const Requirements& if_true) const;
+  /// Adds the literals of `f` to `needed` or, if it is no conjunction of literals, some of `known` that prove it. False
+  /// if there are none.
+  bool require(Formula f, const LiteralSet& known, LiteralSet& needed) const;
+  /// The requirements of the node or the goal that follows `node`, where a sensing action shows `value`.
+  std::optional<Requirements> of_successor(const Node& node, const Action& action, bool value, int successor) const;
+  std::optional<Requirements> after_action(const Node& node, const Action& action,
+                                           const std::optional<Requirements>& next) const;
+  std::optional<Requirements> after_sensing(const Node& node, const Action& action,
+                                            const std::optional<Requirements>& if_false,
+                                            const std::optional<Requirements>& if_true) const;
   bool is_served_by(const Situation& situation, const LiteralSet& known, const Requirements& needs) const;
 
   const Problem& problem_;
   Deadline& deadline_;
-  Requirements goal_;
   std::vector<int> component_;  // facts with equal numbers are connected by initial constraints
   std::vector<Node> nodes_;
   std::vector<int> closed_;  // in the order of closing

@@ -14,9 +14,7 @@ constexpr int kRoot = -1;
 }
 
 CporPlanner::CporPlanner(OnlinePlanner planner, Belief::Ptr initial, bool reuse) : planner_(std::move(planner)) {
-  if (reuse && ClosedNodes::applies_to(planner_.problem())) {
-    closed_.emplace(planner_.problem(), planner_.run().deadline);
-  }
+  if (reuse) closed_.emplace(planner_.problem(), planner_.run().deadline);
   stack_.push_back({{kRoot, 0}, start(std::move(initial))});
 }
 
