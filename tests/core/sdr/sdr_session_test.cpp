@@ -139,6 +139,19 @@ TEST_CASE("a conformant problem accumulates a witness for every way to fail") {
   CHECK(setup.run->metrics.counts.at("goal_witness") == 2);  // s' and two witnesses are all worlds
 }
 
+TEST_CASE("a goal that is only assumed to hold needs no action until a witness says that it may not") {
+  const auto pr = std::make_shared<Problem>(std::vector<std::string>{"done"});
+  pr->add_action("finish", always, {{always, Literal(0, true)}});
+  pr->goal = Literal(0, true);
+  Setup setup(pr, 0, 1);  // with this seed, the goal holds in s', so the first plan is empty
+  SdrSession session(setup.planner, setup.belief);
+  CHECK(session.next_action() == 0);
+  CHECK(setup.run->metrics.counts.at("goal_witness") == 1);
+  CHECK(setup.run->metrics.counts.at("classical_planner") == 2);
+  session.update(std::nullopt);
+  CHECK(session.next_action() == std::nullopt);
+}
+
 TEST_CASE("a session reports what it does and why it plans again") {
   const auto pr = empty_problem();
   pr->initial.known.insert(~r);
