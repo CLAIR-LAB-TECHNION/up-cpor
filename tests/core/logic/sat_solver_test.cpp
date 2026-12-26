@@ -7,6 +7,7 @@
 #include <chrono>
 #include <utility>
 
+#include "core/small_stack.hpp"
 #include "util/errors.hpp"
 #include "util/rng.hpp"
 
@@ -145,4 +146,16 @@ TEST_CASE("a search can be stopped at every poll of the deadline and then be rep
   };
   stop_everywhere(6 * 5, pigeons(5), false);
   stop_everywhere(2, {{a, b}}, true);
+}
+
+TEST_CASE("a wide clause needs no deep recursion, whatever the order of its literals") {
+  // From the middle of the clause on, the largest literal that is left is always the one on which quicksort divides.
+  constexpr int kHalf = 2000;
+  std::vector<Literal> clause;
+  for (int i = 0; i < kHalf; ++i) clause.emplace_back(2 * i, true);
+  for (int i = kHalf; i > 0; --i) clause.emplace_back(2 * i + 1, true);
+  on_small_stack(64, [&] {
+    Deadline deadline;
+    CHECK(Solver(2 * kHalf + 2, {clause}, deadline).solve());
+  });
 }

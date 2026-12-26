@@ -56,10 +56,7 @@ template <class T> static inline void selectionSort(T* array, int size) {
 template <class T, class LessThan>
 void sort(T* array, int size, LessThan lt)
 {
-    if (size <= 15)
-        selectionSort(array, size, lt);
-
-    else{
+    while (size > 15){
         T           pivot = array[size / 2];
         T           tmp;
         int         i = -1;
@@ -74,9 +71,17 @@ void sort(T* array, int size, LessThan lt)
             tmp = array[i]; array[i] = array[j]; array[j] = tmp;
         }
 
-        sort(array    , i     , lt);
-        sort(&array[i], size-i, lt);
+        // The larger part does not recurse, so that the depth is logarithmic for every order.
+        if (i < size - i){
+            sort(array, i, lt);
+            array += i;
+            size  -= i;
+        }else{
+            sort(&array[i], size-i, lt);
+            size = i;
+        }
     }
+    selectionSort(array, size, lt);
 }
 template <class T> static inline void sort(T* array, int size) {
     sort(array, size, LessThan_default<T>()); }
