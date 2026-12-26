@@ -29,8 +29,8 @@
 
 ## Setting up
 
-You need a C++17 compiler and [uv](https://docs.astral.sh/uv/), which installs everything else in the versions of
-`uv.lock`:
+You need a C++17 compiler, Java 17 or newer for ENHSP, one of the planners that the tests call, and
+[uv](https://docs.astral.sh/uv/), which installs everything else in the versions of `uv.lock`:
 
 ```bash
 uv sync
@@ -56,5 +56,4 @@ The build puts the extension module and the FF helper into `src/up_cpor`, where 
 
 * Two more presets are built and tested like `test`, but without the end-to-end tests. `debug` has the address and
   undefined-behaviour sanitizers. `coverage` counts what the tests execute; `gcovr` and `coverage report` print it.
-* The engine parameter `trace_path` names a file for the planner's decisions, one JSON object per line. `verbosity`, from
-  0 to 3, sends them to `logging`.
+* The [README](README.md#finding-out-what-the-planner-does) names the engine parameters that trace the planner.

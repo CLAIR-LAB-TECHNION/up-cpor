@@ -17,8 +17,9 @@ or by any classical planner of unified-planning.
 
 ## Installation
 
-Python 3.11 or newer on Linux (x86_64, aarch64) or macOS (arm64, x86_64). Install a wheel from the
-[releases](https://github.com/CLAIR-LAB-TECHNION/up-cpor/releases), or build from source with a C++17 compiler:
+You need Python 3.11 to 3.14 on Linux (x86_64, aarch64) or macOS (arm64, x86_64), and git, which pip needs for
+unified-planning. Install a wheel from the [releases](https://github.com/CLAIR-LAB-TECHNION/up-cpor/releases), or build
+from source with a C++17 compiler:
 
 ```bash
 pip install git+https://github.com/CLAIR-LAB-TECHNION/up-cpor
