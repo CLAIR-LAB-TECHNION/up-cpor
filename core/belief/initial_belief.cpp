@@ -76,6 +76,7 @@ bool InitialBelief::possible(const FormulaPool& formulas, Formula f) const {
 std::optional<State> InitialBelief::preferred_state(const FormulaPool& formulas, Formula f,
                                                     const std::vector<Literal>& preferences,
                                                     const std::vector<State>& excluding) const {
+  if (f == Formula(false)) return std::nullopt;
   const ScopedTimer timer(run_->metrics, "sat");
   Cnf query{added_.variables, {}};
   query.require(formulas, f);

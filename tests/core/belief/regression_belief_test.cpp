@@ -214,6 +214,15 @@ TEST_CASE("queries are counted, timed and traced") {
   CHECK_FALSE(std::get<bool>(events[0].values[2].second));
 }
 
+TEST_CASE("what is known needs no search") {
+  const Rooms rooms;
+  const auto run = std::make_shared<Run>();
+  const Belief::Ptr checked = regression_belief(rooms.problem, run)->apply(Rooms::kCheck);
+  CHECK(checked->entails(rooms.ok));
+  CHECK_FALSE(checked->witness(rooms.ok).has_value());
+  CHECK(run->metrics.counts.count("sat") == 0);
+}
+
 namespace {
 
 /// Asks every kind of question about the beliefs of a random tree of histories. `attempt` makes each call.
