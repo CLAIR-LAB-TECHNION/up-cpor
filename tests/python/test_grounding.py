@@ -289,6 +289,13 @@ def test_formulas_in_or_constraints():
     }
 
 
+def test_a_constraint_hides_the_atoms_of_its_ground_form():
+    problem = small(ContingentProblem(), p_default=True)
+    problem.add_or_initial_constraint([Forall(And(P(A), SEEN(G)), G), Exists(P(Y), Y, G)])  # has none, as there is no g
+    problem.add_or_initial_constraint([TRUE(), R()])  # has r, even if any value of it will do
+    assert initial_states(problem) == {frozenset({P(A), P(B)}), frozenset({P(A), P(B), R()})}
+
+
 def test_only_static_atoms_known_in_every_initial_state_are_simplified_away():
     problem = small(ContingentProblem())
     problem.add_unknown_initial_constraint(LINK(B, A))

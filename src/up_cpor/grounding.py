@@ -297,13 +297,22 @@ class _Grounder:
         return _Schema(action, parameters, self._manager.And(action.preconditions), effects, observed)
 
     def _hidden_atoms(self) -> set[Atom]:
-        """The atoms that occur in a constraint on the initial state."""
-        occurring = self._problem.environment.free_vars_extractor.get
+        """The atoms that occur in a constraint on the initial state. A quantifier without instances has none."""
         hidden: set[Atom] = set()
-        for member in chain(*self._ors, *self._oneofs):
-            for expression in occurring(member):
+        seen: set[FNode] = set()
+        todo = [*chain(*self._ors, *self._oneofs)]
+        while todo:
+            expression = todo.pop()
+            if expression in seen:
+                continue
+            seen.add(expression)
+            if expression.is_fluent_exp():
                 variables = list({term for term in expression.args if term.is_variable_exp()})
                 hidden.update(self._atom(expression, b) for b in self._bindings(variables, self._manager.TRUE(), {}))
+            elif not (expression.is_exists() or expression.is_forall()) or all(
+                self._objects_of(variable.type).rows for variable in expression.variables()
+            ):
+                todo.extend(expression.args)
         return hidden
 
     def _true_atoms(self) -> set[Atom]:
