@@ -48,7 +48,7 @@ class CPORImpl(Engine, OneshotPlannerMixin):
         if self.fail == "memory":
             bytearray(2**40)
         if output_stream:
-            output_stream.write("solving")
+            output_stream.write("löst")
         metrics = {"seed": str(self.random_seed), "timeout": str(timeout), "checked": str(not self.skip_checks)}
         metrics["engine"] = self.name
         root = ContingentPlanNode(ActionInstance(problem.action(self.plan)))
@@ -170,7 +170,7 @@ def test_solved_run(results: dict[str, dict[str, Any]]) -> None:
     assert run["metrics"] == {"seed": "0", "timeout": "2.5", "checked": "True", "engine": "CPORPlanning"}
     assert run["log_messages"] == ["found"]
     assert run["declared_supported"] is False
-    assert run["output_stream_chars"] == len("solving")
+    assert run["output_stream_bytes"] == len("löst".encode())
     assert {"import_planner", "parse", "engine_setup", "solve", "total"} <= run["phases"].keys()
     assert run["peak_rss_mb"] > 10
 

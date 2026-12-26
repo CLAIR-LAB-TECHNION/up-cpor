@@ -16,7 +16,7 @@ from unified_planning.engines import (
     PlanGenerationResult,
     PlanGenerationResultStatus,
 )
-from unified_planning.engines.mixins import CompilerMixin, OneshotPlannerMixin
+from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.environment import Environment
 from unified_planning.exceptions import UPNoSuitableEngineAvailableException
 from unified_planning.model import AbstractProblem, Fluent, FNode, InstantaneousAction, Object, Problem, ProblemKind
@@ -218,9 +218,10 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
         kind = problem.kind
         if self._engine.supports(kind):
             return problem, lambda plan: plan
-        with suppress(UPNoSuitableEngineAvailableException):
-            compiler = self._environment.factory.Compiler(problem_kind=kind, compilation_kinds=self._compilations)
-            assert isinstance(compiler, CompilerMixin)
+        with (
+            suppress(UPNoSuitableEngineAvailableException),
+            self._environment.factory.Compiler(problem_kind=kind, compilation_kinds=self._compilations) as compiler,
+        ):
             compiled = compiler.compile(problem)
             assert compiled.problem is not None and compiled.plan_back_conversion is not None
             kind = compiled.problem.kind

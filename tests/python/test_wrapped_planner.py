@@ -5,11 +5,12 @@ import logging
 from fractions import Fraction
 from itertools import compress, product
 from random import Random
+from unittest.mock import Mock
 
 import pytest
 from unified_planning.engines import Engine, PlanGenerationResult
 from unified_planning.engines import PlanGenerationResultStatus as Status
-from unified_planning.engines.compilers import Grounder
+from unified_planning.engines.compilers import CompilersPipeline, Grounder
 from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.engines.oversubscription_planner import OversubscriptionPlanner
 from unified_planning.engines.results import LogLevel, LogMessage
@@ -248,6 +249,14 @@ def test_features_that_are_not_compiled_away(monkeypatch):
     assert first.outcome == second.outcome == Outcome.UNSUPPORTED
     assert first.reason == "fake does not support DISJUNCTIVE_CONDITIONS, NEGATIVE_CONDITIONS"
     assert second.reason == "fake does not support DISJUNCTIVE_CONDITIONS"
+
+
+def test_the_compilers_are_destroyed(monkeypatch):
+    destroy = Mock()
+    monkeypatch.setattr(CompilersPipeline, "destroy", destroy)
+    task = ClassicalTask(3, [0], [2], [operator([], ([0, 1], [2], []), ([], [0], []))])
+    solve(lambda *_: result(Status.UNSOLVABLE_PROVEN), task, {"ACTION_BASED", "FLAT_TYPING"})
+    destroy.assert_called_once()
 
 
 def test_conditional_effects_become_actions():

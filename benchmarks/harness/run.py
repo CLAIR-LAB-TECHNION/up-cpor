@@ -10,7 +10,7 @@ What is known before solve() is written before it, for the case that the run is 
 * `metrics`, `log_messages`: what the planner put into its result;
 * `declared_supported`: whether the engine claims to support the kind of the problem;
 * `peak_rss_mb`: of this process; the driver replaces it by the peak of the whole process tree if that is larger;
-* `output_stream_chars`: how much the planner wrote to the output stream, if it was given one;
+* `output_stream_bytes`: how much the planner wrote to the output stream, if it was given one;
 * `error`, `traceback`: of an exception.
 """
 
@@ -23,7 +23,7 @@ import sys
 import time
 import traceback
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -111,15 +111,11 @@ def _solve(arguments: argparse.Namespace, result: dict[str, Any]) -> None:
     result["declared_supported"] = supported
     arguments.out.write_text(json.dumps(result))
 
-    options: dict[str, Any] = {}
-    if arguments.timeout is not None:
-        options["timeout"] = arguments.timeout
+    output = arguments.output_stream.open("w") if arguments.output_stream else nullcontext()
+    with output as stream, _limited_memory(arguments.memory_gb), _timed(phases, "solve"):
+        answer = planner.solve(problem, timeout=arguments.timeout, output_stream=stream)
     if arguments.output_stream:
-        options["output_stream"] = arguments.output_stream.open("w")
-    with _limited_memory(arguments.memory_gb), _timed(phases, "solve"):
-        answer = planner.solve(problem, **options)
-    if arguments.output_stream:
-        result["output_stream_chars"] = options["output_stream"].tell()
+        result["output_stream_bytes"] = arguments.output_stream.stat().st_size
 
     result |= {"status": adapter.status(answer, supported), "set_by": "planner"}
     result["metrics"] = answer.metrics

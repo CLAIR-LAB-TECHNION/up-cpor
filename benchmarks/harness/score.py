@@ -209,7 +209,7 @@ class Scorer:
             return None, "no runs"
         effects = {
             "timeout": timeout > 0,
-            "output_stream": all(run.output_stream_chars > 0 for run in streams),
+            "output_stream": all(run.output_stream_bytes > 0 for run in streams),
             "random_seed": bool(self._seed_sensitive()),
         }
         points = round(2 * item["points"] * sum(effects.values()) / len(effects)) / 2

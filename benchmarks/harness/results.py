@@ -37,7 +37,7 @@ class Run:
     metrics: dict[str, str]
     declared_supported: bool | None
     peak_rss_mb: float
-    output_stream_chars: int
+    output_stream_bytes: int
     plan_nodes: int | None
     plan_digest: str | None
     verdict: str | None
@@ -133,7 +133,7 @@ def _load_run(path: Path, manifest: dict[str, Problem]) -> Run:
         metrics=data.get("metrics") or {},
         declared_supported=data.get("declared_supported"),
         peak_rss_mb=data["peak_rss_mb"],
-        output_stream_chars=data.get("output_stream_chars", 0),
+        output_stream_bytes=data.get("output_stream_bytes", 0),
         plan_nodes=None if plan is None else len(plan),
         plan_digest=None if plan is None else digest(plan),
         verdict=verdict.get("result"),

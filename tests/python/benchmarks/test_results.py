@@ -46,7 +46,7 @@ VALID = Run(
     metrics={"grounding_seconds": "0.1"},
     declared_supported=True,
     peak_rss_mb=512.0,
-    output_stream_chars=0,
+    output_stream_bytes=0,
     plan_nodes=3,
     plan_digest="x",
     verdict="valid",
@@ -166,7 +166,7 @@ def slowed(run: Run, seconds: float) -> Run:
             [
                 VALID,
                 *configured("timeouts", OWN_TIMEOUT),
-                *configured("output_stream", replace(VALID, output_stream_chars=9)),
+                *configured("output_stream", replace(VALID, output_stream_bytes=9)),
             ],
             1.5,
         ),
