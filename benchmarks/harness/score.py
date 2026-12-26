@@ -3,14 +3,17 @@
 
     cd benchmarks; python -m harness.score RESULTS...
 
-An item is listed with its points, or with "?" if a reviewer has to decide or runs are missing.
+Nothing is scored unless every run that `configurations.toml` asks for is there. An item is listed with its points, or
+with "?" if a reviewer has to decide. The exit status is 1 if runs are missing or a rule is broken.
 """
 
 from __future__ import annotations
 
 import argparse
 import statistics
+import sys
 import tomllib
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -272,16 +275,14 @@ def broken_rules(results: Results, configurations: dict[str, Any], rules: dict[s
     return broken
 
 
-def missing_runs(results: Results, names: Iterable[str]) -> dict[str, int]:
+def missing_runs(results: Results) -> Counter[str]:
     """How many runs that `configurations.toml` asks for do not exist, per configuration."""
-    configurations = load_configurations()
-    missing = {}
-    for name in names:
-        present = {(run.problem.name, run.seed) for runs in results.of(name).values() for run in runs}
-        wanted = {(job.problem.name, job.seed) for job in jobs([configurations[name]], results.manifest)}
-        if wanted - present:
-            missing[name] = len(wanted - present)
-    return missing
+    present = {(run.configuration, run.problem.name, run.seed) for runs in results.runs.values() for run in runs}
+    return Counter(
+        job.configuration.name
+        for job in jobs(load_configurations().values(), results.manifest)
+        if (job.configuration.name, job.problem.name, job.seed) not in present
+    )
 
 
 def main() -> None:
@@ -290,6 +291,10 @@ def main() -> None:
     parser.add_argument("--benchmarks", type=Path, default=BENCHMARKS, help="directory of the manifest")
     arguments = parser.parse_args()
     results = Results.load(arguments.results, load_manifest(arguments.benchmarks))
+    missing = missing_runs(results)
+    if missing:
+        counts = ", ".join(f"{count} of {name}" for name, count in missing.items())
+        sys.exit(f"not scored, because runs are missing: {counts}")
     acceptance = tomllib.loads((BENCHMARKS / "acceptance.toml").read_text())
     configurations = acceptance["configurations"]
     scorer = Scorer(results, configurations)
@@ -308,15 +313,13 @@ def main() -> None:
                 print(f"{'':30} - {line}")
     print(f"\nMeasured: {points:.1f} points. Open: {open_points:g} points.")
 
-    names = [configurations[role] for role in ("scored", "repeated", "unchecked", "address_space", "output_stream")]
-    names += [*configurations["timeouts"], configurations["reference"], configurations["baseline"]]
-    for name, count in missing_runs(results, names).items():
-        print(f"Missing: {count} runs of {name}")
     rules = tomllib.loads((BENCHMARKS / "limits.toml").read_text())["rules"]
     broken = broken_rules(results, configurations, rules)
     print("\nRules that must hold on top of the score: " + ("all hold" if not broken else f"{len(broken)} broken"))
     for reason in broken:
         print(f"  {reason}")
+    if broken:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

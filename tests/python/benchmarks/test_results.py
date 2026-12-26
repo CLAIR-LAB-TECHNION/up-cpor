@@ -13,10 +13,10 @@ import pytest
 
 from harness import results as results_module
 from harness import score
-from harness.driver import load_configurations
+from harness.driver import jobs, load_configurations
 from harness.manifest import BENCHMARKS, Problem, load_manifest
 from harness.results import Results, Run, solve_seconds
-from harness.score import Scorer, broken_rules, missing_runs
+from harness.score import Scorer, broken_rules
 
 ACCEPTANCE = tomllib.loads((BENCHMARKS / "acceptance.toml").read_text())
 LIMITS = tomllib.loads((BENCHMARKS / "limits.toml").read_text())
@@ -214,10 +214,13 @@ def test_acceptance_data_is_complete() -> None:
     configurations = load_configurations()
     assert named == configurations.keys()
     assert {suite for c in configurations.values() for suite in c.suites} == LIMITS["run"]["seconds"].keys()
+    selected = [name for c in configurations.values() for name in c.problems] + [LIMITS["rules"]["reference_problem"]]
+    selected += [name for item in ACCEPTANCE["item"] for name in item.get("problems", ())]
+    assert load_manifest().keys() >= set(selected)
 
 
 def store(folder: Path, seed: int, verdict: str | None, **changes: Any) -> None:
-    run = {
+    run: dict[str, Any] = {
         "configuration": "cpor",
         "problem": "small",
         "seed": seed,
@@ -228,10 +231,10 @@ def store(folder: Path, seed: int, verdict: str | None, **changes: Any) -> None:
         "phases": PHASES,
         "plan": [{"action": "a", "parameters": [], "edges": []}],
         "peak_rss_mb": 100.0,
-    }
-    path = folder / "cpor" / "small" / f"seed{seed}"
+    } | changes
+    path = folder / run["configuration"] / run["problem"] / f"seed{seed}"
     path.mkdir(parents=True)
-    (path / "run.json").write_text(json.dumps(run | changes))
+    (path / "run.json").write_text(json.dumps(run))
     if verdict:
         (path / "verdict.json").write_text(json.dumps({"result": verdict, "reason": "", "witness": None}))
 
@@ -280,7 +283,6 @@ def test_command_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     results = Results.load(folders, manifest)
     assert [run.verdict for run in results.runs["cpor", "small"]] == ["valid", "invalid"]
     assert solve_seconds(results.runs["cpor", "small"]) == pytest.approx(0.8)
-    assert missing_runs(results, ["cpor", "cpor-stream"]) == {"cpor": 8}
 
     command = [*map(str, folders), "--benchmarks", str(tmp_path)]
     monkeypatch.setattr(sys, "argv", ["results", *command])
@@ -297,8 +299,25 @@ def test_command_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     expected = [str(folders[0]), str(tmp_path / "limited")]
     monkeypatch.setattr(sys, "argv", ["results", *expected, "--benchmarks", str(tmp_path), "--check"])
     results_module.main()
-    monkeypatch.setattr(sys, "argv", ["score", *command])
+
+
+def test_only_complete_results_are_scored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "manifest.toml").write_text(MANIFEST)
+    results = tmp_path / "results"
+    for job in jobs(load_configurations().values(), load_manifest(tmp_path)):
+        store(results, job.seed, "valid", configuration=job.configuration.name, problem=job.problem.name)
+    monkeypatch.setattr(sys, "argv", ["score", str(results), "--benchmarks", str(tmp_path)])
     score.main()
-    output = capsys.readouterr().out
-    assert "Missing: 8 runs of cpor\n" in output
-    assert "small is solvable and has no dead ends, but was not solved with every seed" in output
+    assert "all hold" in capsys.readouterr().out
+
+    run = results / "cpor" / "small" / "seed3"
+    (run / "verdict.json").unlink()
+    with pytest.raises(SystemExit, match="1"):
+        score.main()
+    assert "small is solvable and has no dead ends, but was not solved with every seed" in capsys.readouterr().out
+    (run / "run.json").unlink()
+    with pytest.raises(SystemExit, match=r"runs are missing: 1 of cpor$"):
+        score.main()
+    assert not capsys.readouterr().out

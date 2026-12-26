@@ -192,7 +192,9 @@ def main() -> None:
     parser.add_argument("--benchmarks", type=Path, default=BENCHMARKS, help="directory of the manifest")
     parser.add_argument("--json", action="store_true", help="print the rows as JSON")
     parser.add_argument(
-        "--check", action="store_true", help="exit with status 1 if there is no run or an unexpected one"
+        "--check",
+        action="store_true",
+        help="exit with status 1 if there is no run or an unexpected one (the driver does so if one is missing)",
     )
     arguments = parser.parse_args()
     results = Results.load(arguments.results, load_manifest(arguments.benchmarks))

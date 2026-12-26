@@ -8,7 +8,7 @@ The configurations that start with `cpor` run the up-cpor that is installed, not
 Every run has the folder `RESULTS/<configuration>/<problem>/seed<k>` with `run.json` (the result of `harness.run` and
 what the driver adds), `log.txt` and, if a plan was found, `verdict.json`. What exists is not done again, so an
 interrupted driver is resumed by starting it again. The same command can be started on several machines that share the
-result folder; each run is then done by one of them.
+result folder; each run is then done by one of them. The exit status is 0 only if all runs asked for are there.
 """
 
 from __future__ import annotations
@@ -282,6 +282,8 @@ def main() -> None:
     )
     left = driver.work(todo, cpu_sets)
     print(f"done; {left} runs are claimed by other drivers", flush=True)
+    if left:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -179,6 +179,8 @@ def test_terminated_driver_releases_its_runs_which_can_be_resumed(tmp_path: Path
     assert "done; 0 runs are claimed by other drivers" in output
     assert {path.parent for path in tmp_path.glob("results/*/*/*/run.json")} == {first, first.with_name("seed1")}
     assert not list(tmp_path.glob("results/*/*/*/verdict.json"))
+    (first.with_name("seed2") / "claim-0").mkdir(parents=True)
+    assert subprocess.run([*command, "--seeds", "3"], cwd=tmp_path, env=environment).returncode == 1
 
 
 def test_unfinished_run_of_another_driver_is_left_to_it(tmp_path: Path, stub: str) -> None:
