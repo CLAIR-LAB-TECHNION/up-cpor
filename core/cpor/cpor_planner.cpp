@@ -48,7 +48,7 @@ bool CporPlanner::close(const OpenNode& open) {
   if (open.situation.knows(problem, problem.goal)) {
     target(open.edge) = PlanGraph::kGoal;
   } else {
-    const std::optional<int> closed = find_closed(open.situation);
+    const std::optional<int> closed = find_closed(open);
     if (!closed) return false;
     target(open.edge) = *closed;
   }
@@ -56,14 +56,15 @@ bool CporPlanner::close(const OpenNode& open) {
   return true;
 }
 
-std::optional<int> CporPlanner::find_closed(const Situation& situation) {
+std::optional<int> CporPlanner::find_closed(const OpenNode& open) {
   if (!closed_) return std::nullopt;
   Run& run = planner_.run();
   const ScopedTimer timer(run.metrics, "reuse_test");
-  const std::optional<int> closed = closed_->find(situation);
+  const std::optional<int> closed = closed_->find(open.situation);
   if (closed) {
     ++run.metrics.counts["reuse"];
-    run.trace.emit(TraceLevel::Branches, "reuse", {{"node", std::int64_t{*closed}}});
+    run.trace.emit(TraceLevel::Branches, "reuse",
+                   {{"node", std::int64_t{*closed}}, {"after", std::int64_t{open.edge.node}}});
   }
   return closed;
 }

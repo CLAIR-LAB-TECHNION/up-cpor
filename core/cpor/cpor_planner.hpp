@@ -52,7 +52,7 @@ class CporPlanner {
   int& target(Edge edge);
   Edge add_node(const OpenNode& open, int action);
   bool close(const OpenNode& open);
-  std::optional<int> find_closed(const Situation& situation);
+  std::optional<int> find_closed(const OpenNode& open);
   void expand(OpenNode open);
 
   OnlinePlanner planner_;
