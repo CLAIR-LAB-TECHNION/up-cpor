@@ -103,12 +103,12 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
         try:
             deadline.check()
             return self._solve(task, deadline)
+        except MemoryError:  # there may be no memory for a result
+            raise
         except _core.UnsupportedProblem as error:
             return ClassicalResult(Outcome.UNSUPPORTED, reason=str(error))
         except _core.Interrupted as error:
             return ClassicalResult(Outcome.INTERRUPTED, reason=str(error))
-        except MemoryError:
-            return ClassicalResult(Outcome.OUT_OF_MEMORY, reason=f"{self._engine.name} ran out of memory")
         except (Exception, SystemExit) as error:
             if _hides_ctrl_c(error, before):
                 raise KeyboardInterrupt from error

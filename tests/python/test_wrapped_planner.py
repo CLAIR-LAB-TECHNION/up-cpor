@@ -138,26 +138,26 @@ def test_no_plan(status, outcome):
 
 
 @pytest.mark.parametrize(
-    ("error", "outcome", "reason"),
+    ("error", "reason"),
     [
-        (ValueError("no luck"), Outcome.INTERNAL_ERROR, "fake raised ValueError: no luck"),
-        (SystemExit(1), Outcome.INTERNAL_ERROR, "fake raised SystemExit: 1"),
-        (MemoryError(), Outcome.OUT_OF_MEMORY, "fake ran out of memory"),
+        (ValueError("no luck"), "fake raised ValueError: no luck"),
+        (SystemExit(1), "fake raised SystemExit: 1"),
     ],
 )
-def test_an_engine_that_raises(error, outcome, reason):
+def test_an_engine_that_raises(error, reason):
     def answer(*_):
         raise error
 
     failure = solve(answer)
-    assert (failure.outcome, failure.reason) == (outcome, reason)
+    assert (failure.outcome, failure.reason) == (Outcome.INTERNAL_ERROR, reason)
 
 
-def test_ctrl_c_stops_the_engine():
+@pytest.mark.parametrize("error", [KeyboardInterrupt, MemoryError])
+def test_ctrl_c_and_missing_memory_end_the_solve(error):
     def answer(*_):
-        raise KeyboardInterrupt
+        raise error
 
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(error):
         solve(answer)
 
 
