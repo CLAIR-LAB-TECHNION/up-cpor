@@ -22,16 +22,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suites: problems, seeds: 5 }
-          - { suites: conformant, seeds: 5 }
-          - { suites: extra, seeds: 5 }
-          - { suites: probes, seeds: 5 }
-          - { suites: reliability, seeds: 5 }
-          - { suites: regressions, seeds: 5 }
-          - suites: problems,conformant,extra,probes,reliability,regressions
-            seeds: 1
+          - runs: cpor --suites problems
+          - runs: cpor --suites conformant
+          - runs: cpor --suites extra
+          - runs: cpor --suites probes
+          - runs: cpor --suites reliability
+          - runs: cpor --suites regressions
+          - runs: cpor-unchecked cpor-timeout-5 cpor-timeout-20 cpor-memory cpor-stream
+          - runs: cpor --seeds 1
             unified-planning: master
-    name: ${{ matrix.suites }}${{ matrix.unified-planning && ' (head of unified-planning)' }}
+    name: ${{ matrix.runs }}${{ matrix.unified-planning && ' (head of unified-planning)' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -41,7 +41,7 @@ jobs:
       - if: matrix.unified-planning
         run: uv pip install "unified-planning @ git+https://github.com/aiplan4eu/unified-planning@${{ matrix.unified-planning }}"
       - working-directory: benchmarks
-        run: python -m harness.driver ../results cpor --suites ${{ matrix.suites }} --seeds ${{ matrix.seeds }}
+        run: python -m harness.driver ../results ${{ matrix.runs }}
       - working-directory: benchmarks
         run: |
           echo '```' >> "$GITHUB_STEP_SUMMARY"
