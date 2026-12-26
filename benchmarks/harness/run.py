@@ -34,9 +34,6 @@ from harness.plan_graph import PlanGraph
 
 def main() -> None:
     arguments = _parse_arguments()
-    if arguments.address_space_gb:
-        limit = int(arguments.address_space_gb * 2**30)
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     result: dict[str, Any] = {"plan": None, "phases": {}, "error": None}
     try:
         with _timed(result["phases"], "total"):
@@ -60,7 +57,7 @@ def _parse_arguments() -> argparse.Namespace:
     parser.add_argument("--timeout", type=float, help="the timeout passed to solve(), in seconds")
     parser.add_argument("--no-support-check", action="store_true", help="solve even if the kind is not supported")
     parser.add_argument("--output-stream", type=Path, help="pass this file to solve() as the output stream")
-    parser.add_argument("--address-space-gb", type=float, help="RLIMIT_AS of this process")
+    parser.add_argument("--memory-gb", type=float, help="limit on the address space that solve() may add, on Linux")
     return parser.parse_args()
 
 
@@ -80,6 +77,18 @@ def _timed(phases: dict[str, float], name: str) -> Iterator[None]:
         yield
     finally:
         phases[name] = time.perf_counter() - start
+
+
+@contextmanager
+def _limited_memory(gigabytes: float | None) -> Iterator[None]:
+    limits = resource.getrlimit(resource.RLIMIT_AS)
+    if gigabytes is not None:
+        used = int(Path("/proc/self/statm").read_text().split()[0]) * resource.getpagesize()
+        resource.setrlimit(resource.RLIMIT_AS, (used + int(gigabytes * 2**30), limits[1]))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_AS, limits)
 
 
 def _solve(arguments: argparse.Namespace, result: dict[str, Any]) -> None:
@@ -107,7 +116,7 @@ def _solve(arguments: argparse.Namespace, result: dict[str, Any]) -> None:
         options["timeout"] = arguments.timeout
     if arguments.output_stream:
         options["output_stream"] = arguments.output_stream.open("w")
-    with _timed(phases, "solve"):
+    with _limited_memory(arguments.memory_gb), _timed(phases, "solve"):
         answer = planner.solve(problem, **options)
     if arguments.output_stream:
         result["output_stream_chars"] = options["output_stream"].tell()

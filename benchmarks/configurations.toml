@@ -28,8 +28,8 @@ problems = ["doors13", "wumpus10"]
 seeds = 1
 
 [cpor-memory]
-arguments = ["--address-space-gb", "3"]
-problems = ["doors11", "wumpus10"]
+arguments = ["--memory-gb", "0.1"]
+problems = ["wumpus10"]
 seeds = 1
 
 [cpor-stream]

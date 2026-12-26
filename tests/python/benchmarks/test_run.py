@@ -131,7 +131,7 @@ def results(folder: Path) -> dict[str, dict[str, Any]]:
         "plain": ["--timeout", "2.5", "--output-stream", "stream.txt"],
         "invalid": ["--param", "plan=stay", "--no-support-check"],
         "signal": ["--param", "fail=signal"],
-        "memory": ["--param", "fail=memory", "--address-space-gb", "4"],
+        "memory": ["--param", "fail=memory", "--memory-gb", "4"],
         "baseline": ["--adapter", "baseline", "--no-support-check"],
         "csharp": ["--adapter", "csharp"],
         "meta-sdr": ["--engine", "MetaSDRPlanning[pyperplan]"],
