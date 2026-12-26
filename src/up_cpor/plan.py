@@ -56,9 +56,9 @@ class PlanNode(ContingentPlanNode):
         self._successors = dict(successors)
         self._children.extend([(observation(action_instance, value), node) for value, node in successors.items()])
         self._hash = super().__hash__()  # the same as that of an equal ContingentPlanNode
-        parts = [(value, node._digest) for value, node in successors.items()]
+        parts = frozenset([(value, node._digest) for value, node in successors.items()])
         # Collides less, and does not depend on the action's definition, which the user may still change.
-        self._digest: int = hash((action_instance.action.name, action_instance.actual_parameters, *parts))
+        self._digest: int = hash((action_instance.action.name, action_instance.actual_parameters, parts))
 
     @property
     def children(self) -> list[tuple[dict[FNode, FNode], ContingentPlanNode]]:
@@ -101,7 +101,7 @@ class PlanNode(ContingentPlanNode):
             if not left.action_instance.is_semantically_equivalent(right.action_instance):
                 return False
             children, others = ({frozenset(o.items()): child for o, child in n.children} for n in (left, right))
-            if children.keys() != others.keys():
+            if len(left.children) != len(right.children) or children.keys() != others.keys():
                 return False
             pairs.extend((child, others[observed]) for observed, child in children.items())
         return True

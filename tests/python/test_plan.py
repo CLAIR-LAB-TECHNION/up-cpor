@@ -18,7 +18,7 @@ from unified_planning.shortcuts import BoolType
 
 from up_cpor import _core
 from up_cpor.grounding import GroundProblem
-from up_cpor.plan import contingent_plan
+from up_cpor.plan import PlanNode, contingent_plan
 
 GOAL, OPEN = _core.PlanGraph.GOAL, _core.PlanGraph.OPEN
 
@@ -168,6 +168,19 @@ def test_plans_of_an_action_that_was_changed_in_between_are_equal():
     assert isinstance(action, InstantaneousAction)
     action.add_effect(of.fluent("flag")(of.object("o1")), True)
     assert plan == exported(STEPS, of)
+
+
+def test_equality_ignores_the_order_of_the_successors():
+    node = exported(STEPS).root_node
+    [(_, after_false), (_, after_true)] = node.children
+    assert PlanNode(node.action_instance, {True: after_true, False: after_false}) == node
+
+
+def test_a_second_child_for_the_same_observation_makes_a_difference():
+    node = exported(STEPS).root_node
+    other = rebuilt(node)
+    other.add_child(*other.children[0])
+    assert node != other
 
 
 def test_actions_are_replaced_and_removed():
