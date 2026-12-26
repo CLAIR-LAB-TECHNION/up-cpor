@@ -3,8 +3,7 @@ name: Set up
 description: Installs Python and the development tools with the versions of uv.lock and puts them on the PATH.
 inputs:
   python-version:
-    description: The version of Python
-    default: "3.14"
+    description: The version of Python, instead of that of .python-version
 runs:
   using: composite
   steps:
