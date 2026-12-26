@@ -12,6 +12,7 @@ Every way to fail has a status of unified-planning. `solve()` returns it, the on
 * INTERNAL_ERROR: anything else.
 """
 
+import gc
 import json
 import logging
 import time
@@ -204,30 +205,43 @@ class _Work:
     def __exit__(self, *exception: object) -> None:
         self.reporter.close()
 
-    @contextmanager
-    def during(self, stage: str) -> Iterator[None]:
+    def during(self, stage: str, task: Callable[[], T]) -> T:
+        """What the task returns, which is a part of the stage.
+
+        If it runs out of memory, all that it has built is freed here, before the exception leaves a `with` statement:
+        without memory, that may never end, https://github.com/python/cpython/issues/134163.
+        """
         self.stage = stage
         start = time.perf_counter()
         try:
-            yield
+            return task()
+        except MemoryError as error:
+            error.__traceback__ = error.__context__ = None
+            gc.collect()  # exceptions on the way here can be part of reference cycles
+            _core.release_memory()  # the next call may need it to start the classical planner
+            raise
         finally:
             self._seconds[stage] += time.perf_counter() - start
 
     def prepare(self, problem: AbstractProblem) -> tuple[_core.OnlinePlanner, _core.Belief]:
         """Grounds the problem. Returns the planner for it and what is known at the start."""
-        with self.during("grounding"):
-            if self._parameters.trace_path is not None:
-                self.reporter.open(self._parameters.trace_path)
-            self.problem = ground(problem, self.deadline)
-            core = self.problem.core
-            self.counts |= {"facts": len(self.problem.fluents), "actions": len(self.problem.actions)}
-            self.reporter.record("problem", lambda: dump.problem(core, self.deadline))
-        with self.during("planning"):
-            sampler = SAMPLERS[self._parameters.sampler](core)
-            planner = _core.OnlinePlanner(
-                core, self._components.classical_planner, sampler, self._parameters.sample_size, self.run
-            )
-            return planner, self._components.initial_belief(core, self.run)
+        self.during("grounding", lambda: self._ground(problem))
+        return self.during("planning", self._planner_and_belief)
+
+    def _ground(self, problem: AbstractProblem) -> None:
+        if self._parameters.trace_path is not None:
+            self.reporter.open(self._parameters.trace_path)
+        self.problem = ground(problem, self.deadline)
+        self.counts |= {"facts": len(self.problem.fluents), "actions": len(self.problem.actions)}
+        self.reporter.record("problem", lambda: dump.problem(self.problem.core, self.deadline))
+
+    def _planner_and_belief(self) -> tuple[_core.OnlinePlanner, _core.Belief]:
+        core = self.problem.core
+        sampler = SAMPLERS[self._parameters.sampler](core)
+        planner = _core.OnlinePlanner(
+            core, self._components.classical_planner, sampler, self._parameters.sample_size, self.run
+        )
+        return planner, self._components.initial_belief(core, self.run)
 
     def record_graph(self, graph: _core.PlanGraph) -> None:
         self.reporter.record("plan_graph", lambda: dump.plan_graph(self.problem.core, graph, self.deadline))
@@ -241,9 +255,6 @@ class _Work:
 
 def _explain(error: Exception) -> tuple[Status, str]:
     """The status and the reason that an exception stands for."""
-    if isinstance(error, MemoryError):  # its traceback holds what the failed stage has built, maybe all the memory
-        error.__traceback__ = error.__context__ = None
-        _core.release_memory()  # the next call may need it to start the classical planner
     match error:
         case _core.Interrupted():
             return Status.TIMEOUT, "the time limit was reached"
@@ -344,7 +355,8 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
 
     def _plan(self, problem: AbstractProblem, work: _Work) -> ContingentPlan:
         planner, belief = work.prepare(problem)
-        with work.during("planning"):
+
+        def search() -> _core.PlanGraph:
             options = self._parameters
             cpor = _core.CporPlanner(planner, belief, continue_plan=options.continue_plan, reuse=options.reuse)
             graph = cpor.graph
@@ -355,9 +367,15 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
                 raise
             finally:
                 work.counts["nodes"] = len(graph)
-        with work.during("export"):
+            return graph
+
+        graph = work.during("planning", search)
+
+        def export() -> ContingentPlan:
             work.record_graph(graph)
             return contingent_plan(graph, work.problem, work.deadline)
+
+        return work.during("export", export)
 
 
 class ActionSelectionError(UPException):
@@ -385,14 +403,10 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
     def _start(self, problem: AbstractProblem, parameters: OnlineParameters, components: Components) -> None:
         self._timeout = parameters.timeout
         self._work = _Work(parameters, components)
-
-        def session() -> _core.SdrSession:
-            planner, belief = self._work.prepare(problem)
-            with self._work.during("planning"):
-                return _core.SdrSession(planner, belief)
-
         try:
-            self._session = self._call(session)
+            with self._call():
+                planner, belief = self._work.prepare(problem)
+                self._session = self._work.during("planning", lambda: _core.SdrSession(planner, belief))
         except BaseException:
             self.destroy()
             raise
@@ -413,8 +427,8 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
         return self._work.metrics()
 
     def _get_action(self) -> ActionInstance | None:  # type: ignore[override]
-        with self._work.during("planning"):
-            action = self._call(self._session.next_action)
+        with self._call():
+            action = self._work.during("planning", self._session.next_action)
         return None if action is None else self._work.problem.actions[action]
 
     def _update(self, observation: Mapping[FNode, FNode]) -> None:
@@ -428,19 +442,16 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
             session.update(value)
             return session
 
-        with self._work.during("planning"):
-            session = self._call(updated)
+        with self._call():
+            session = self._work.during("planning", updated)
         self._session = session  # the last step, so that Ctrl-C before it changes nothing
 
-    def _call(self, task: Callable[[], T]) -> T:
-        """What `task` returns, unless the time of a call is over before. Says in the words of unified-planning why it
-        failed.
-
-        This is not a context manager, because its exceptions would keep alive what a task without memory has built.
-        """
+    @contextmanager
+    def _call(self) -> Iterator[None]:
+        """Limits the time of a call and says in the words of unified-planning why it failed."""
         self._work.deadline.start(self._timeout)
         try:
-            return task()
+            yield
         except Exception as error:
             status, reason = _explain(error)
             raise ActionSelectionError(status, self._work.stage, reason) from error
