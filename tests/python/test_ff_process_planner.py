@@ -271,15 +271,15 @@ def start_helper(connection: socket.socket) -> subprocess.Popen:
         pytest.param(struct.pack("=qq3i", 3, 0, 1, 5, 0), 11, id="a list is longer than the task"),
         pytest.param(struct.pack("=qq3i", 3, 0, 1, -1, 0), 11, id="a list has a negative length"),
         pytest.param(struct.pack("=qq3i", 3, 0, 1, 0, 0), 11, id="the number of operators is missing"),
-        pytest.param(message(endless()), 12, id="the caller leaves during the search"),
-        pytest.param(message(ONE_STEP), 13, id="nobody reads the answer"),
+        pytest.param(message(endless()), 12, id="the caller is gone during the search"),
+        pytest.param(struct.pack("=qq", 0, 1 << 31), 13, id="nobody reads the answer"),
     ],
 )
 def test_the_exit_status_tells_what_went_wrong(sent, status):
     ours, theirs = socket.socketpair()
-    with theirs, start_helper(theirs) as helper:
-        with ours:
-            ours.sendall(sent)
+    with ours:
+        ours.sendall(sent)
+    with theirs, start_helper(theirs) as helper:  # starts late, so that it finds the connection closed
         assert helper.wait(10) == status
 
 
