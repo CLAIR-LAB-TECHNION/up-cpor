@@ -21,10 +21,12 @@ from up_cpor._core import ClassicalResult, ClassicalTask, FfProcessPlanner
 
 Outcome = ClassicalResult.Outcome
 HELPER = Path(_core.__file__).with_name("up-cpor-ff")
+SANITIZED = "libasan" in os.environ.get("LD_PRELOAD", "")
 LIMITS_MEMORY = pytest.mark.skipif(
-    sys.platform == "darwin" or "libasan" in os.environ.get("LD_PRELOAD", ""),
+    sys.platform == "darwin" or SANITIZED,
     reason="macOS does not limit the address space, and the address sanitizer needs more than the limit",
 )
+LIMITS_DESCRIPTORS = pytest.mark.skipif(SANITIZED, reason="the sanitizers open pipes for their own checks")
 
 
 def task(facts: int, initial: list[int], goal: list[int], operators) -> ClassicalTask:
@@ -203,7 +205,13 @@ def first_free_descriptor() -> int:
 @pytest.mark.parametrize(
     "limited, limit, outcome, reason",
     [
-        (resource.RLIMIT_NOFILE, first_free_descriptor, Outcome.INTERNAL_ERROR, "Too many open files"),
+        pytest.param(
+            resource.RLIMIT_NOFILE,
+            first_free_descriptor,
+            Outcome.INTERNAL_ERROR,
+            "Too many open files",
+            marks=LIMITS_DESCRIPTORS,
+        ),
         pytest.param(resource.RLIMIT_AS, int, Outcome.OUT_OF_MEMORY, "Cannot allocate memory", marks=LIMITS_MEMORY),
     ],
 )
