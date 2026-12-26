@@ -73,9 +73,9 @@ class Run:
 
     @property
     def as_expected(self) -> bool:
-        """The planner ended with a status that the manifest or the configuration accepts, and a plan is valid."""
+        """The manifest or the configuration accepts the planner's status, and the plan it has or claims is valid."""
         expected = (*self.problem.expected, *self.also_expected)
-        plan_is_fine = self.plan_nodes is None or self.verdict == "valid"
+        plan_is_fine = self.verdict == "valid" or (self.plan_nodes is None and self.status != "SOLVED_SATISFICING")
         return self.set_by == "planner" and self.status in expected and plan_is_fine and not self.crashed
 
     @property

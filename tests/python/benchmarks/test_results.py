@@ -77,7 +77,7 @@ def test_judgement_of_a_run() -> None:
     assert judge(VALID) == "solved as_expected"
     assert judge(INVALID) == "wrong"
     assert judge(replace(VALID, verdict="inconclusive")) == judge(replace(VALID, verdict=None)) == "undecided"
-    assert judge(GAVE_UP) == judge(OWN_TIMEOUT) == ""
+    assert judge(ENDED) == judge(GAVE_UP) == judge(OWN_TIMEOUT) == ""
     assert judge(replace(OWN_TIMEOUT, also_expected=("TIMEOUT",))) == "as_expected"
     assert judge(PROVEN) == "wrong"
     assert judge(replace(GAVE_UP, problem=UNSOLVABLE)) == "solved as_expected"

@@ -28,6 +28,7 @@ def test_offline(problem_name, components):
     problem = load(problem_name)
     result: Any = CPORImpl(_components=components).solve(problem)
     assert result.status.name in MANIFEST[problem_name].expected, result.log_messages
+    assert (result.plan is not None) == (result.status == Status.SOLVED_SATISFICING)
     if result.plan is not None:
         verdict = validate(problem, result.plan)
         assert verdict.result == "valid", verdict
