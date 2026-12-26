@@ -4,7 +4,7 @@
 The package grounds problems itself because it keeps the actions whose preconditions are hidden static facts.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
@@ -153,6 +153,9 @@ class _Instance(NamedTuple):
         names = {token[0] for condition in conditions for token in condition if isinstance(token, tuple)}
         return {name for name in (*names, self.observed) if isinstance(name, tuple)}
 
+    def writes(self) -> set[Atom]:
+        return {atom for _, atom, _ in self.effects}
+
 
 @dataclass(frozen=True, eq=False)
 class _Scope:
@@ -246,21 +249,34 @@ class _Grounder:
 
     def _instances(self) -> tuple[list[_Instance], set[Atom]]:
         """The instances of the actions and the atoms that they write."""
-        instances = [
-            instance
+        every = (
+            self._instance(schema, binding)
             for schema in self._schemas
             for binding in self._bindings(schema.parameters, schema.precondition, {})
-            if (instance := self._instance(schema, binding))
-        ]
+        )
+        instances = dict(enumerate(filter(None, every)))
+        writers = Counter(atom for instance in instances.values() for atom in instance.writes())
+        self._written = set(writers)
+        readers = defaultdict(set)
+        for number, instance in instances.items():
+            for atom in instance.reads():
+                readers[atom].add(number)
         # An atom that turns out not to vary can make conditions false, so that even fewer atoms are written.
-        while (written := {atom for i in instances for _, atom, _ in i.effects}) != self._written:
-            self._written = written
-            instances = [
-                new
-                for old in instances
-                if (new := old if all(map(self._varies, old.reads())) else self._instance(old.schema, old.binding))
-            ]
-        return instances, written
+        outdated = {number for atom in readers if not self._varies(atom) for number in readers[atom]}
+        while outdated:
+            old = instances[number := outdated.pop()]
+            new = self._instance(old.schema, old.binding)
+            if new:
+                instances[number] = new
+            else:
+                del instances[number]
+            for atom in old.writes() - (new.writes() if new else set()):
+                writers[atom] -= 1
+                if not writers[atom]:
+                    self._written.remove(atom)
+                    if not self._varies(atom):
+                        outdated |= readers[atom] & instances.keys()
+        return list(instances.values()), self._written
 
     def _varies(self, atom: Atom) -> bool:
         """Whether the atom is a fact. Until the instances are known, every atom that an effect could write is one."""
