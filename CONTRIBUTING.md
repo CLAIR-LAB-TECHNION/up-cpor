@@ -55,7 +55,9 @@ The build puts the extension module and the FF helper into `src/up_cpor`, where 
 ## Debugging
 
 * Two more presets are built and tested like `test`, but without the end-to-end tests. `debug` has the address and
-  undefined-behaviour sanitizers. `coverage` counts what the tests execute; `gcovr` and `coverage report` print it.
+  undefined-behaviour sanitizers. To run Python with that build yourself, load them first:
+  `LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libstdc++.so)" ASAN_OPTIONS=detect_leaks=0`. All
+  presets put the module in the same place, so the last build counts. `coverage` counts what the tests execute; `gcovr` and `coverage report` print it.
 * The [README](README.md#finding-out-what-the-planner-does) names the engine parameters that trace the planner.
 * If a plan is wrong, run `build/test/core_tests` first. Then solve with `reuse=False`: if that plan is right, a part of
   the plan graph was reused where it is not valid. `validate()` in `benchmarks/harness/validator.py` gives an initial

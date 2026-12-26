@@ -8,6 +8,7 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O2 -g",
         "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "UP_CPOR_TEST_COMPONENTS": "ON"
@@ -17,7 +18,11 @@
       "name": "debug",
       "description": "Optimised as far as it does not hinder debugging, address and undefined-behaviour sanitizers",
       "inherits": "test",
-      "cacheVariables": { "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-Og -g", "UP_CPOR_SANITIZE": "ON" }
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELWITHDEBINFO": "-Og -g",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-Og -g",
+        "UP_CPOR_SANITIZE": "ON"
+      }
     },
     {
       "name": "coverage",
