@@ -13,7 +13,7 @@ version = "2.0.0.dev0"
 description = "CPOR and SDR: contingent and conformant planners for unified-planning"
 readme = "README.md"
 license = "GPL-3.0-or-later"
-license-files = ["LICENSE", "NOTICE", "third_party/*/LICENSE*"]
+license-files = ["LICENSE", "NOTICE", "third_party/ff/LICENSE", "third_party/minisat/LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "unified-planning @ git+https://github.com/aiplan4eu/unified-planning@9494d0b9e9a60cfb3db61707fe8a9a7fa58c3538",
