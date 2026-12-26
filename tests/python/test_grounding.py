@@ -568,6 +568,11 @@ def test_a_static_atom_may_repeat_a_parameter():
     assert [str(action) for action in ground(problem).actions] == ["loop(o1)"]
 
 
+def many_initial_values(problem: Problem) -> None:
+    for x, y in product(problem.all_objects, repeat=2):
+        problem.set_initial_value(LINK(x, y), True)
+
+
 def many_default_values(problem: Problem) -> None:
     problem.add_fluent(Fluent("near", x=THING, y=THING, z=THING), default_initial_value=True)
 
@@ -602,11 +607,12 @@ def many_actions(problem: Problem) -> None:
 @pytest.mark.parametrize(
     "extend, checks",
     [
+        (many_initial_values, 1_700),  # each of the 900 is checked twice
         (many_default_values, 1_000),
         (long_join, 1_000),
         (long_formula, 1_000),
         (constraint_over_many_objects, 1_000),
-        (many_actions, 2_000),  # each of the 900 is checked twice before it is added to the core's problem
+        (many_actions, 2_600),  # each of the 900 is checked three times before it is added to the core's problem
     ],
 )
 def test_the_deadline_stops_grounding(extend, checks):

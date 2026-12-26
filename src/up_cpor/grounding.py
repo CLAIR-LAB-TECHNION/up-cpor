@@ -197,6 +197,7 @@ class _Grounder:
         changing = {effect.atom.fluent() for schema in self._schemas for effect in schema.effects}
         rows = defaultdict(list)
         for number, *row in self._hidden | self._true:
+            deadline.check()
             rows[number].append(tuple(row))
         self._possible = {n: _Relation(rows[n]) for fluent, n in self._fluents.items() if fluent not in changing}
         self._written: set[Atom] | None = None  # by the instances of the actions, once these are known
@@ -317,6 +318,7 @@ class _Grounder:
         values.update((self._atom(e, {}), value) for e, value in self._problem.explicit_initial_values.items())
         true = set()
         for atom, value in values.items():
+            self._deadline.check()
             if atom in self._hidden:
                 continue
             if value is None or not value.is_bool_constant():
@@ -381,7 +383,12 @@ class _Grounder:
                     if [new[term] for term in terms] == [*row]:  # false if a repeated term got two values
                         extended.append(new)
             bindings = extended
-        return sorted(bindings, key=lambda b: [b[variable] for variable in variables])
+
+        def position(extended: Binding) -> list[int]:
+            self._deadline.check()
+            return [extended[variable] for variable in variables]
+
+        return sorted(bindings, key=position)
 
     def _formula(self, expression: FNode, binding: Binding) -> list[Token]:
         """The formula of `expression`, or _TRUE or _FALSE if the atoms that do not vary decide its value."""
