@@ -25,12 +25,18 @@ def contingent_plan(graph: _core.PlanGraph, problem: GroundProblem, deadline: _c
     nodes: dict[int, PlanNode] = {}
     # No function or generator is made per node, because the process may crash if there is no memory for it:
     # https://github.com/python/cpython/issues/122752
-    for number in _successors_first(graph.root, lambda n: [after for after in graph[n].next if after >= 0], int):
-        deadline.check()
-        step = graph[number]
-        instance = problem.actions[step.action]
-        after = zip(possible_values(instance), step.next, strict=False)
-        nodes[number] = PlanNode(instance, {value: nodes[n] for value, n in after if n != _core.PlanGraph.GOAL})
+    try:
+        for number in _successors_first(graph.root, lambda n: [after for after in graph[n].next if after >= 0], int):
+            deadline.check()
+            step = graph[number]
+            instance = problem.actions[step.action]
+            after = zip(possible_values(instance), step.next, strict=False)
+            nodes[number] = PlanNode(instance, {value: nodes[n] for value, n in after if n != _core.PlanGraph.GOAL})
+    except BaseException:
+        # Python frees a chain of nodes recursively, but without memory the stack may not grow.
+        for node in nodes.values():
+            node.unlink()
+        raise
     return ContingentPlan(nodes[graph.root], environment)
 
 
@@ -52,6 +58,11 @@ class PlanNode(ContingentPlanNode):
         self._hash = super().__hash__()  # the same as that of an equal ContingentPlanNode
         parts = [(value, node._digest) for value, node in successors.items()]
         self._digest: int = hash((action_instance.action, action_instance.actual_parameters, *parts))  # collides less
+
+    def unlink(self) -> None:
+        """Forgets the successors of a node that is not needed any more."""
+        self._successors.clear()
+        self._children.clear()
 
     def add_child(self, observation: dict[FNode, FNode], node: ContingentPlanNode) -> None:
         raise UPUsageError("a node of a finished plan cannot be changed")
