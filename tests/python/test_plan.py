@@ -2,8 +2,10 @@
 """Contingent plans made from plan graphs, and what unified-planning does with them."""
 
 import pickle
+import sys
 from collections import OrderedDict
-from types import SimpleNamespace
+from dis import opname
+from types import CodeType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -107,6 +109,29 @@ def test_the_deadline_stops_the_export():
     graph = Graph([SimpleNamespace(action=0, next=[GOAL, OPEN])])
     with pytest.raises(_core.Interrupted):
         contingent_plan(graph, GroundProblem(problem(), None, [], instances(problem()), {}), run.deadline)
+
+
+def test_the_export_makes_no_function_per_node():
+    if sys.version_info < (3, 12):
+        pytest.skip("every comprehension is a function there")
+    of, steps = problem(), [(6, 1, 2), (7, 2, 3), (7, 3, GOAL), (1, 4, OPEN), (0, GOAL, OPEN)]
+    exported(steps, of)  # makes the expressions, whose number does not depend on that of the nodes
+    makers = []
+
+    def record(code: CodeType, offset: int) -> None:
+        if opname[code.co_code[offset]] == "MAKE_FUNCTION":
+            makers.append(code)
+
+    monitoring, tool = sys.monitoring, sys.monitoring.PROFILER_ID
+    monitoring.use_tool_id(tool, "test")
+    monitoring.register_callback(tool, monitoring.events.INSTRUCTION, record)
+    monitoring.set_events(tool, monitoring.events.INSTRUCTION)
+    try:
+        exported(steps, of)
+    finally:
+        monitoring.set_events(tool, 0)
+        monitoring.free_tool_id(tool)
+    assert sorted(code.co_name for code in makers) == ["contingent_plan", "exported"]
 
 
 STEPS = [(6, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)]

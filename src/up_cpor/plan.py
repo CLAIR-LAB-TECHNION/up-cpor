@@ -23,6 +23,8 @@ def contingent_plan(graph: _core.PlanGraph, problem: GroundProblem, deadline: _c
     if graph.root == _core.PlanGraph.GOAL:
         return ContingentPlan(None, environment)
     nodes: dict[int, PlanNode] = {}
+    # No function or generator is made per node, because the process may crash if there is no memory for it:
+    # https://github.com/python/cpython/issues/122752
     for number in _successors_first(graph.root, lambda n: [after for after in graph[n].next if after >= 0], int):
         deadline.check()
         step = graph[number]
