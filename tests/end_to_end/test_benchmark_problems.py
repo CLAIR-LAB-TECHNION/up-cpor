@@ -81,9 +81,9 @@ def test_reuse_makes_plans_smaller(name):
 
 
 def test_a_large_plan_stays_compact():
-    """doors15 has 15**7 initial states."""
-    result: Any = CPORImpl(random_seed=1).solve(load("doors15"))
-    assert len(PlanGraph.from_plan(result.plan).nodes) < 1200
+    """doors15 has 15**7 initial states. The size depends on the seed: 939 to 1285 nodes with the seeds 0 to 23."""
+    result: Any = CPORImpl().solve(load("doors15"))
+    assert len(PlanGraph.from_plan(result.plan).nodes) < 1500
 
 
 def test_a_time_limit_below_the_time_for_grounding():
