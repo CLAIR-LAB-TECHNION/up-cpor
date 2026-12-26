@@ -41,11 +41,8 @@ class SatSolver {
  private:
   class Engine;
 
-  bool search();
-
   std::unique_ptr<Engine> engine_;
   int variables_;
-  Deadline& deadline_;
 };
 
 }  // namespace cpor

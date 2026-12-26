@@ -116,32 +116,18 @@ TEST_CASE("the empty clause has no model") {
   CHECK_FALSE(Solver(1, {{}}, deadline).solve());
 }
 
-TEST_CASE("a search that is stopped gives no verdict and can be repeated") {
-  int checks_left = 2;
+TEST_CASE("a search polls the deadline often, can be stopped there, and then be repeated") {
+  int polls = 0, last = 0;
   Deadline deadline(
       [&] {
-        if (--checks_left == 0) throw Interrupted("stop");
+        if (++polls == last) throw Interrupted("stop");
       },
       std::chrono::milliseconds(0));
+  CHECK_FALSE(Solver(8 * 7, pigeons(7), deadline).solve());
+  CHECK(polls > 10000);
+  last = polls / 2;
+  polls = 0;
   Solver solver(8 * 7, pigeons(7), deadline);
-  CHECK_THROWS_AS(solver.solve(), Interrupted);  // after the first conflict budget
+  CHECK_THROWS_AS(solver.solve(), Interrupted);
   CHECK_FALSE(solver.solve());
-}
-
-TEST_CASE("the deadline is also polled in a search with few conflicts that each take long") {
-  constexpr int kPigeons = 6 * 5, kImplied = 5000;
-  int polls = 0;
-  Deadline deadline([&] { ++polls; }, std::chrono::milliseconds(0));
-  SatSolver solver(kPigeons, kPigeons * kImplied, deadline);
-  for (const std::vector<Literal>& clause : pigeons(5)) solver.add_clause(clause);
-  for (int v = 0; v < kPigeons; ++v) {
-    Literal last(v, false);
-    for (int i = 0; i < kImplied; ++i) {
-      const Literal next(kPigeons + v * kImplied + i, true);
-      solver.add_clause({~last, next});
-      last = next;
-    }
-  }
-  CHECK_FALSE(solver.solve());
-  CHECK(polls > 1);
 }

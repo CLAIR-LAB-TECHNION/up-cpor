@@ -3,8 +3,6 @@
 
 #include <minisat/core/Solver.h>
 
-#include <cstdint>
-
 namespace cpor {
 
 namespace {
@@ -15,6 +13,18 @@ Minisat::Lit to_minisat(Literal l) { return Minisat::mkLit(l.fact(), !l.value())
 
 class SatSolver::Engine : public Minisat::Solver {
  public:
+  explicit Engine(Deadline& deadline) : deadline_(deadline) {}
+
+  /// Whether the clauses have a model. An exception from the deadline leaves them ready for another search.
+  bool search() {
+    try {
+      return solve();
+    } catch (...) {
+      cancelUntil(0);
+      throw;
+    }
+  }
+
   /// Decides the variables from now on in the order of `order`, each first with the value it has there.
   ///
   /// The first model found is then the most preferred one: a variable that differs from its preferred value was not
@@ -29,10 +39,19 @@ class SatSolver::Engine : public Minisat::Solver {
     var_inc = 0;  // conflicts no longer change the order
     rebuildOrderHeap();
   }
+
+ private:
+  /// Throws an exception when the search has to stop.
+  bool withinBudget() const override {
+    deadline_.check();
+    return true;
+  }
+
+  Deadline& deadline_;
 };
 
 SatSolver::SatSolver(int variables, int auxiliary, Deadline& deadline)
-    : engine_(std::make_unique<Engine>()), variables_(variables), deadline_(deadline) {
+    : engine_(std::make_unique<Engine>(deadline)), variables_(variables) {
   for (int v = 0; v < variables + auxiliary; ++v) engine_->newVar(Minisat::l_Undef, v < variables);
 }
 
@@ -50,7 +69,7 @@ std::optional<bool> SatSolver::fixed(int variable) const {
   return value == Minisat::l_True;
 }
 
-bool SatSolver::solve() { return search(); }
+bool SatSolver::solve() { return engine_->search(); }
 
 bool SatSolver::solve_preferring(const std::vector<Literal>& preferences) {
   std::vector<Literal> order;
@@ -63,19 +82,7 @@ bool SatSolver::solve_preferring(const std::vector<Literal>& preferences) {
     if (!placed[v]) order.emplace_back(v, false);
   }
   engine_->fix_decisions(order);
-  return search();
-}
-
-bool SatSolver::search() {
-  // The search starts again after each budget, so the budgets have to grow for it to end at all. How long a conflict
-  // takes depends on the clauses, so the number of implied values is limited as well.
-  for (std::int64_t conflicts = 1000;; conflicts += conflicts / 10) {
-    deadline_.check();
-    engine_->setConfBudget(conflicts);
-    engine_->setPropBudget(1000 * conflicts);
-    const Minisat::lbool result = engine_->solveLimited({});
-    if (result != Minisat::l_Undef) return result == Minisat::l_True;
-  }
+  return engine_->search();
 }
 
 bool SatSolver::value(int variable) const { return engine_->modelValue(variable) == Minisat::l_True; }
