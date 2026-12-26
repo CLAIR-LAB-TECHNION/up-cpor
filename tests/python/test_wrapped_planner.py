@@ -175,6 +175,16 @@ def test_ctrl_c_stops_an_engine_that_cannot_clean_up():
         solve(answer)
 
 
+def test_an_engine_that_raises_after_an_earlier_ctrl_c():
+    def answer(*_):
+        raise ValueError
+
+    try:
+        raise KeyboardInterrupt
+    except KeyboardInterrupt:
+        assert solve(answer).outcome == Outcome.INTERNAL_ERROR
+
+
 def test_the_engine_gets_the_time_that_is_left():
     timeouts = []
 

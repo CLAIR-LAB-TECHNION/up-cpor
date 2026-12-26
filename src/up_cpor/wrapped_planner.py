@@ -2,6 +2,7 @@
 """Any oneshot planner of unified-planning as the classical planner of the core."""
 
 import logging
+import sys
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
@@ -62,10 +63,17 @@ def _is_of_package(engine: type[Engine]) -> bool:
     )
 
 
-def _hides_ctrl_c(error: BaseException) -> bool:
-    """Whether the engine raised the error because it could not clean up after Ctrl-C."""
+def _hides_ctrl_c(error: BaseException, before: BaseException | None) -> bool:
+    """Whether the engine raised the error because it could not clean up after Ctrl-C.
+
+    :param before: What was already being handled when the engine was called.
+    """
     context = error.__context__
-    return context is not None and (isinstance(context, KeyboardInterrupt) or _hides_ctrl_c(context))
+    while context is not None and context is not before:
+        if isinstance(context, KeyboardInterrupt):
+            return True
+        context = context.__context__
+    return False
 
 
 class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
@@ -91,6 +99,7 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
     def solve(self, task: ClassicalTask, deadline: _core.Deadline) -> ClassicalResult:
         if set(task.goal) <= set(task.initial):
             return ClassicalResult(Outcome.PLAN)
+        before = sys.exception()
         try:
             deadline.check()
             return self._solve(task, deadline)
@@ -101,7 +110,7 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
         except MemoryError:
             return ClassicalResult(Outcome.OUT_OF_MEMORY, reason=f"{self._engine.name} ran out of memory")
         except (Exception, SystemExit) as error:
-            if _hides_ctrl_c(error):
+            if _hides_ctrl_c(error, before):
                 raise KeyboardInterrupt from error
             reason = f"{self._engine.name} raised {type(error).__name__}: {error}"
             return ClassicalResult(Outcome.INTERNAL_ERROR, reason=reason)
