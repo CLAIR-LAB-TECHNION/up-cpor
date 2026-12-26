@@ -73,12 +73,11 @@ def test_a_plan_starts_with_an_observation_where_nothing_else_is_possible():
 
 @pytest.mark.parametrize("name", ["blocks2", "blocks3", "blocks7", "doors5", "colorballs2-2", "wumpus05"])
 def test_reuse_makes_plans_smaller(name):
-    """Only blocks2 and blocks3 are too small for that."""
     problem = load(name)
     results: list[Any] = [CPORImpl(reuse=reuse).solve(problem) for reuse in (True, False)]
     assert [validate(problem, result.plan).result for result in results] == ["valid", "valid"]
     with_reuse, without = (len(PlanGraph.from_plan(result.plan).nodes) for result in results)
-    assert with_reuse < without or (with_reuse == without and name in ("blocks2", "blocks3"))
+    assert with_reuse < without
 
 
 def test_a_large_plan_stays_compact():
