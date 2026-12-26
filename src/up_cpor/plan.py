@@ -22,12 +22,12 @@ def contingent_plan(graph: _core.PlanGraph, problem: GroundProblem, deadline: _c
     environment = problem.original.environment
     if graph.root == _core.PlanGraph.GOAL:
         return ContingentPlan(None, environment)
-    steps = graph.nodes
     nodes: dict[int, PlanNode] = {}
-    for number in _successors_first(graph.root, lambda n: [after for after in steps[n].next if after >= 0], int):
+    for number in _successors_first(graph.root, lambda n: [after for after in graph[n].next if after >= 0], int):
         deadline.check()
-        instance = problem.actions[steps[number].action]
-        after = zip(possible_values(instance), steps[number].next, strict=False)
+        step = graph[number]
+        instance = problem.actions[step.action]
+        after = zip(possible_values(instance), step.next, strict=False)
         nodes[number] = PlanNode(instance, {value: nodes[n] for value, n in after if n != _core.PlanGraph.GOAL})
     return ContingentPlan(nodes[graph.root], environment)
 
@@ -46,7 +46,7 @@ class PlanNode(ContingentPlanNode):
         """
         super().__init__(action_instance)
         self._successors = dict(successors)
-        self._children.extend((observation(action_instance, value), node) for value, node in successors.items())
+        self._children.extend([(observation(action_instance, value), node) for value, node in successors.items()])
         self._hash = super().__hash__()  # the same as that of an equal ContingentPlanNode
         parts = [(value, node._digest) for value, node in successors.items()]
         self._digest: int = hash((action_instance.action, action_instance.actual_parameters, *parts))  # collides less
@@ -126,5 +126,5 @@ def _successors_first(root: T, successors: Callable[[T], Iterable[T]], key: Call
         elif key(node) not in visited:
             visited.add(key(node))
             stack.append((node, True))
-            stack.extend((successor, False) for successor in successors(node))
+            stack.extend([(successor, False) for successor in successors(node)])
     return order

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <cstddef>
+
 #include "bindings/bindings.hpp"
 #include "cpor/cpor_planner.hpp"
 #include "cpor/plan_graph.hpp"
@@ -12,9 +14,9 @@ void bind_cpor(py::module_& m) {
   py::class_<PlanGraph::Node>(graph, "Node")
       .def_readonly("action", &PlanGraph::Node::action)
       .def_readonly("next", &PlanGraph::Node::next);
-  graph.def_readonly("nodes", &PlanGraph::nodes, kCopied)
-      .def_readonly("root", &PlanGraph::root)
-      .def("__len__", [](const PlanGraph& g) { return g.nodes.size(); });
+  graph.def_readonly("root", &PlanGraph::root)
+      .def("__len__", [](const PlanGraph& g) { return g.nodes.size(); })
+      .def("__getitem__", [](const PlanGraph& g, std::size_t node) { return g.nodes.at(node); });
   graph.attr("GOAL") = PlanGraph::kGoal;
   graph.attr("OPEN") = PlanGraph::kOpen;
 

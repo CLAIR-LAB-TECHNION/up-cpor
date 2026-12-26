@@ -44,10 +44,17 @@ def instances(of: ContingentProblem) -> list[ActionInstance]:
     return actions + [ActionInstance(of.action("look"), [o]) for o in objects[:2]]
 
 
+class Graph(list):
+    """The nodes of a plan graph, and the number of the first one."""
+
+    root = 0
+
+
 def exported(steps: list[tuple[int, int, int]], of: ContingentProblem | None = None, root: int = 0) -> Any:
     """The plan of a graph whose nodes are given as an action and the successors after False and after True."""
     of = of or problem()
-    graph = SimpleNamespace(root=root, nodes=[SimpleNamespace(action=a, next=[n, m]) for a, n, m in steps])
+    graph = Graph(SimpleNamespace(action=a, next=[n, m]) for a, n, m in steps)
+    graph.root = root
     return contingent_plan(graph, GroundProblem(of, None, [], instances(of), {}), _core.Run().deadline)
 
 
@@ -97,7 +104,7 @@ def test_the_empty_plan():
 def test_the_deadline_stops_the_export():
     run = _core.Run()
     run.deadline.start(0)
-    graph = SimpleNamespace(root=0, nodes=[SimpleNamespace(action=0, next=[GOAL, OPEN])])
+    graph = Graph([SimpleNamespace(action=0, next=[GOAL, OPEN])])
     with pytest.raises(_core.Interrupted):
         contingent_plan(graph, GroundProblem(problem(), None, [], instances(problem()), {}), run.deadline)
 

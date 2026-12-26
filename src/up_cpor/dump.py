@@ -74,7 +74,7 @@ def plan_graph(core: _core.Problem, graph: _core.PlanGraph, deadline: _core.Dead
     deadline = deadline or _core.Run().deadline
     special = {_core.PlanGraph.GOAL: "goal", _core.PlanGraph.OPEN: "open"}
     nodes = []
-    for number, node in enumerate(graph.nodes):
+    for number, node in enumerate(graph):
         deadline.check()
         action = core.action(node.action)
         after = [special.get(successor, successor) for successor in node.next]
