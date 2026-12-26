@@ -75,7 +75,7 @@ bool SatSolver::solve_preferring(const std::vector<Literal>& preferences) {
   std::vector<Literal> order;
   std::vector<bool> placed(variables_);
   for (Literal l : preferences) {
-    if (!placed[l.fact()]) order.push_back(l);
+    if (!placed.at(l.fact())) order.push_back(l);
     placed[l.fact()] = true;
   }
   for (int v = 0; v < variables_; ++v) {

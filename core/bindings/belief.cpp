@@ -43,8 +43,8 @@ void bind_belief(py::module_& m) {
       .def("world", &Belief::world, py::arg("preferences"), py::arg("excluding") = std::vector<State>{}, Release())
       .def("witness", &Belief::witness, py::arg("formula"), Release());
   py::classh<RegressionBelief, Belief>(m, "RegressionBelief")
-      .def(py::init<std::shared_ptr<const Problem>, std::shared_ptr<Run>>(), py::arg("problem"), py::arg("run"),
-           Release());
+      .def(py::init<std::shared_ptr<const Problem>, std::shared_ptr<Run>>(), py::arg("problem").none(false),
+           py::arg("run").none(false), Release());
 }
 
 }  // namespace cpor::bindings

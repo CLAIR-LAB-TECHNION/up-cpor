@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <set>
+#include <stdexcept>
 #include <utility>
 
 namespace cpor {
@@ -172,6 +173,7 @@ void prune(ClassicalTask& task, std::vector<int>& action_of_operator, Deadline& 
 // its refutation makes every literal true there that anything requires, and switches off all later effects in it.
 KnowledgeTranslation::KnowledgeTranslation(const ConjunctiveForm& problem, const std::vector<World>& worlds,
                                            Deadline& deadline) {
+  if (worlds.empty()) throw std::invalid_argument("a translation needs at least one world");
   std::vector<State> states;
   states.reserve(worlds.size());
   for (const World& world : worlds) states.push_back(problem.extend(world.current));

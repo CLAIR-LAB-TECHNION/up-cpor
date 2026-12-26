@@ -49,23 +49,20 @@ void bind_sdr(py::module_& m) {
       .def(py::init<const Problem&, Deadline&>(), py::arg("problem"), py::arg("deadline"));
 
   py::class_<KnowledgeTranslation>(m, "KnowledgeTranslation")
-      .def(py::init([](const ConjunctiveForm& problem, const std::vector<World>& worlds, Deadline& deadline) {
-             if (worlds.empty()) throw py::value_error("a translation needs at least one world");
-             return KnowledgeTranslation(problem, worlds, deadline);
-           }),
-           py::arg("problem"), py::arg("worlds"), py::arg("deadline"))
+      .def(py::init<const ConjunctiveForm&, const std::vector<World>&, Deadline&>(), py::arg("problem"),
+           py::arg("worlds"), py::arg("deadline"))
       .def_property_readonly("task", &KnowledgeTranslation::task)
       .def("actions_of", &KnowledgeTranslation::actions_of, py::arg("plan"));
 
   py::class_<OnlinePlanner>(m, "OnlinePlanner")
       .def(py::init<std::shared_ptr<Problem>, std::shared_ptr<ClassicalPlanner>, std::shared_ptr<Sampler>, int,
                     std::shared_ptr<Run>>(),
-           py::arg("problem"), py::arg("classical_planner"), py::arg("sampler"), py::arg("sample_size"),
-           py::arg("run"));
+           py::arg("problem").none(false), py::arg("classical_planner").none(false), py::arg("sampler").none(false),
+           py::arg("sample_size"), py::arg("run").none(false));
 
   using Release = py::call_guard<py::gil_scoped_release>;
   py::class_<SdrSession>(m, "SdrSession")
-      .def(py::init<OnlinePlanner, Belief::Ptr>(), py::arg("planner"), py::arg("belief"), Release())
+      .def(py::init<OnlinePlanner, Belief::Ptr>(), py::arg("planner"), py::arg("belief").none(false), Release())
       .def("next_action", &SdrSession::next_action, Release())
       .def("update", &SdrSession::update, py::arg("observed"), Release())
       .def("__copy__", [](const SdrSession& session) { return session; })

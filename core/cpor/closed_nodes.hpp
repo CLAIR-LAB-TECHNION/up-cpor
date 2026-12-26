@@ -53,7 +53,7 @@ class ClosedNodes {
   std::optional<int> find(const Situation& situation) const;
 
   /// Nothing while the node is not closed or if it cannot be reused.
-  const std::optional<Requirements>& requirements(int node) const { return nodes_[node].closed; }
+  const std::optional<Requirements>& requirements(int node) const { return nodes_.at(node).closed; }
 
  private:
   struct Node {

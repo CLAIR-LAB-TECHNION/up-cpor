@@ -82,8 +82,8 @@ std::optional<State> InitialBelief::preferred_state(const FormulaPool& formulas,
   query.require(formulas, f);
   for (const State& state : excluding) {
     std::vector<Literal> differs;
-    differs.reserve(state.facts());
-    for (int p = 0; p < state.facts(); ++p) differs.emplace_back(p, !state[p]);
+    differs.reserve(known_.facts());
+    for (int p = 0; p < known_.facts(); ++p) differs.emplace_back(p, !state[p]);
     query.clauses.push_back(std::move(differs));
   }
   Search search(*this, query);

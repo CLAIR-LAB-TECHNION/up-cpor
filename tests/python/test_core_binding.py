@@ -41,6 +41,22 @@ def test_problem_round_trip():
     assert pr.holds(pr.goal, State([True, False]))
 
 
+def larger_problem() -> Problem:
+    result = Problem(["p", "q", "r"])
+    result.set_goal([P.code, Q.code, AND2, Literal(2, True).code, OR2])
+    return result
+
+
+def belief() -> _core.Belief:
+    return _core.RegressionBelief(problem(), _core.Run())
+
+
+def plan_of_no_node() -> _core.CporPlanner:
+    empty, run = Problem([]), _core.Run()
+    online = _core.OnlinePlanner(empty, OnePlan(), _core.RandomSampler(empty), 1, run)
+    return _core.CporPlanner(online, _core.RegressionBelief(empty, run))
+
+
 @pytest.mark.parametrize(
     "call",
     [
@@ -53,11 +69,27 @@ def test_problem_round_trip():
         lambda pr: LiteralSet(1, [Literal(1, True)]),
         lambda pr: Literal(1, True) in LiteralSet(1, []),
         lambda pr: pr.progress(2, State([True, True])),
+        lambda pr: Literal(-1, False),
+        lambda pr: Literal(2**30, True),
+        lambda pr: pr.progress(0, State([])),
+        lambda pr: pr.holds(pr.goal, State([True])),
+        lambda pr: Problem([]).text(larger_problem().goal),
+        lambda pr: belief().world([Literal(2, True)]),
+        lambda pr: belief().world([], [State([True])]),
+        lambda pr: plan_of_no_node().requirements(-1),
     ],
 )
-def test_facts_and_actions_are_checked(call):
+def test_arguments_that_do_not_fit_are_rejected(call):
     with pytest.raises(IndexError):
         call(problem())
+
+
+@pytest.mark.parametrize("missing", ["problem", "classical_planner", "sampler", "run"])
+def test_a_planner_needs_all_its_parts(missing):
+    pr = problem()
+    parts = {"problem": pr, "classical_planner": OnePlan(), "sampler": _core.RandomSampler(pr), "run": _core.Run()}
+    with pytest.raises(TypeError):
+        _core.OnlinePlanner(sample_size=1, **parts | {missing: None})
 
 
 def test_malformed_formulas_are_rejected():

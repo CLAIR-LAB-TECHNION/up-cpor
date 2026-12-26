@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -49,7 +50,11 @@ void bind_model(py::module_& m) {
   m.def("disjunction_token", &FormulaPool::disjunction_token, py::arg("operands"));
 
   py::class_<Literal>(m, "Literal")
-      .def(py::init<int, bool>(), py::arg("fact"), py::arg("value"))
+      .def(py::init([](int fact, bool value) {
+             check_fact(fact, std::numeric_limits<int>::max() / 2);  // the code has to be an int, too
+             return Literal(fact, value);
+           }),
+           py::arg("fact"), py::arg("value"))
       .def_property_readonly("fact", &Literal::fact)
       .def_property_readonly("value", &Literal::value)
       .def_property_readonly("code", &Literal::code)
@@ -62,19 +67,14 @@ void bind_model(py::module_& m) {
 
   py::class_<LiteralSet>(m, "LiteralSet")
       .def(py::init([](int facts, const std::vector<Literal>& literals) {
+             if (facts < 0) throw py::value_error("a negative number of facts");
              LiteralSet set(facts);
-             for (Literal l : literals) {
-               check_fact(l.fact(), facts);
-               set.insert(l);
-             }
+             for (Literal l : literals) set.insert(l);
              return set;
            }),
            py::arg("facts"), py::arg("literals"))
       .def("literals", &LiteralSet::literals)
-      .def("__contains__", [](const LiteralSet& set, Literal l) {
-        check_fact(l.fact(), set.facts());
-        return set.contains(l);
-      });
+      .def("__contains__", &LiteralSet::contains);
 
   py::class_<State>(m, "State")
       .def(py::init([](const std::vector<bool>& values) {
@@ -84,11 +84,7 @@ void bind_model(py::module_& m) {
            }),
            py::arg("values"))
       .def("__len__", &State::facts)
-      .def("__getitem__",
-           [](const State& state, int fact) {
-             check_fact(fact, state.facts());
-             return state[fact];
-           })
+      .def("__getitem__", &State::operator[])
       .def(
           "__eq__", [](const State& a, const State& b) { return a == b; }, py::is_operator())
       .def("__hash__", &State::hash);
@@ -118,12 +114,8 @@ void bind_model(py::module_& m) {
       "n-ary conjunction and disjunction tokens.")
       .def(py::init<std::vector<std::string>>(), py::arg("fact_names"))
       .def(
-          "set_known",
-          [](Problem& p, Literal l) {
-            check_fact(l.fact(), p.facts());
-            p.initial.known.insert(l);
-          },
-          py::arg("literal"), "Makes a literal true in every initial state.")
+          "set_known", [](Problem& p, Literal l) { p.initial.known.insert(l); }, py::arg("literal"),
+          "Makes a literal true in every initial state.")
       .def(
           "add_constraint",
           [](Problem& p, const Postfix& f) { p.initial.constraints.push_back(p.formulas.from_postfix(f)); },
@@ -139,13 +131,7 @@ void bind_model(py::module_& m) {
       .def(
           "text", [](const Problem& p, Formula f) { return text(p, p.formulas, f); }, py::arg("formula"),
           "The formula with the names of the facts.")
-      .def(
-          "is_hidden",
-          [](const Problem& p, int fact) {
-            check_fact(fact, p.facts());
-            return p.is_hidden(fact);
-          },
-          py::arg("fact"))
+      .def("is_hidden", &Problem::is_hidden, py::arg("fact"))
       .def(
           "holds", [](const Problem& p, Formula f, const State& s) { return holds(p.formulas, f, s); },
           py::arg("formula"), py::arg("state"))

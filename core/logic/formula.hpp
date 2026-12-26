@@ -109,9 +109,10 @@ class FormulaPool {
   void keep_only(std::size_t size, const std::vector<std::vector<Formula>*>& used);
 
  private:
-  /// Whether `f` is the result of as_one_part(). Its node has a single part, the conjunction it stands for.
+  /// Whether `f` is the result of as_one_part(). Its node has a single part, the conjunction it stands for. Throws
+  /// std::out_of_range if the pool has no such node.
   bool is_one_part(Formula f) const {
-    return f.node() >= atoms_ && begin_[f.node() - atoms_ + 1] - begin_[f.node() - atoms_] == 1;
+    return f.node() >= atoms_ && begin_.at(f.node() - atoms_ + 1) - begin_[f.node() - atoms_] == 1;
   }
   template <class Visit>
   void for_each_part(Formula f, Visit&& visit) const {
