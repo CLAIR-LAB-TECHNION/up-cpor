@@ -14,7 +14,7 @@ namespace cpor {
 /// Deviation: SDR Alg. 2 draws a new sample for every plan. Here the sample stays until an observation contradicts s',
 /// and a plan that fails only adds a witness (SDR §5.1), on top of the size of the sample. A plan that ends without the
 /// goal adds one as well, and witnesses stay as long as they are possible, also after observations. So no plan fails in
-/// a world in which an earlier one did, which SDR §5.2 asks for to ensure progress.
+/// a world in which an earlier one did.
 struct Situation {
   Belief::Ptr belief;
   std::vector<World> sample;     // s' first; empty when a fresh sample is needed

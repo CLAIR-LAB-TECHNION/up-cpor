@@ -15,7 +15,7 @@ namespace cpor {
 /// A call that throws leaves the session as it was.
 ///
 /// Deviation: Alg. 2 executes all actions of a plan and looks at the goal when the plan is used up. Here the goal is
-/// tested before every action, and a sensing action whose outcome is known is skipped, so that nothing is done in vain.
+/// tested before every action, and a sensing action whose outcome is known is skipped.
 class SdrSession {
  public:
   SdrSession(OnlinePlanner planner, Belief::Ptr initial);

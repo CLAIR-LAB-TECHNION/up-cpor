@@ -8,14 +8,16 @@
 * Keep it clean and straightforward, and as short as clarity and function allow. Every line has to be read and maintained.
 * Solve the general problem, not the instance that came up.
 * If a workaround needs a paragraph to justify it, fix the code instead.
-* Where the code departs from the papers, a comment that starts with `Deviation:` says what differs, why, and with what
-  effect. `git grep Deviation:` lists them all. Code that implements a step of a paper names it, for example "CPOR Alg. 3".
+* Where the code departs from the papers, a comment that starts with `Deviation:` says what differs. `git grep Deviation:`
+  lists them all. Code that implements a step of a paper names it, for example "CPOR Alg. 3".
 
 **Documentation**
 
 * Document functions and classes, briefly.
 * Everything is documented in one place, next to its code. Do not repeat it elsewhere, not even in other words; when you
   find copies, merge them.
+* [docs/DECISIONS.md](docs/DECISIONS.md) says why: the reasons for a decision, what else was tried and what was measured.
+  Whoever changes a decision changes it there, with new measurements.
 * Point to another file only if the reader needs it to use or change this code.
 * Say what this repository does, not how other packages behave. The exception is a link that explains a workaround for a
   bug of theirs.
