@@ -421,6 +421,23 @@ for given in (problem, rooms()):
     assert second.startswith("SOLVED_SATISFICING")
 
 
+def test_the_memory_of_a_solve_can_be_used_after_it(output_of):
+    """Also for other purposes than that which it had."""
+    script = """
+from python.test_engine import *
+def fail(*_):
+    blocks = [bytes(2**16) for _ in range(300)]
+    limit_memory(0)
+    raise MemoryError
+bytes(2**24)  # from now on, malloc() keeps that much
+ground, engine.ground = engine.ground, fail
+print(CPORImpl().solve(rooms()).status.name)
+engine.ground = ground
+print(CPORImpl().solve(rooms()).status.name)
+"""
+    assert output_of(script).split() == ["MEMOUT", "SOLVED_SATISFICING"]
+
+
 # Parameters
 
 INVALID: dict[str, list[Any]] = {

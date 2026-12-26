@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <cstdlib>  // defines __GLIBC__
 #include <memory>
 #include <utility>
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include "bindings/bindings.hpp"
 #include "util/errors.hpp"
@@ -18,11 +23,20 @@ void poll_signals() {
   if (PyErr_CheckSignals() != 0) throw py::error_already_set();
 }
 
+/// Gives freed memory back to the system, so that it can also be used otherwise than by malloc().
+void release_memory() {
+#ifdef __GLIBC__
+  malloc_trim(0);
+#endif
+}
+
 }  // namespace
 
 void bind_util(py::module_& m) {
   py::register_exception<Interrupted>(m, "Interrupted", PyExc_RuntimeError);
   py::register_exception<UnsupportedProblem>(m, "UnsupportedProblem", PyExc_ValueError);
+
+  m.def("release_memory", &release_memory);
 
   py::enum_<TraceLevel>(m, "TraceLevel")
       .value("OFF", TraceLevel::Off)

@@ -243,6 +243,7 @@ def _explain(error: Exception) -> tuple[Status, str]:
     """The status and the reason that an exception stands for."""
     if isinstance(error, MemoryError):  # its traceback holds what the failed stage has built, maybe all the memory
         error.__traceback__ = error.__context__ = None
+        _core.release_memory()  # the next call may need it to start the classical planner
     match error:
         case _core.Interrupted():
             return Status.TIMEOUT, "the time limit was reached"
