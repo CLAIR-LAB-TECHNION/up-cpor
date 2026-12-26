@@ -26,6 +26,8 @@ namespace cpor {
 /// Deviation: this follows the paper's equations 7-11 and §5.5, not Alg. 4 as printed. The printed version replaces
 /// the O sets of the true child by those of the false child, so that it accepts plans that are not valid, and it
 /// leaves the observed literal in K.
+///
+/// Deviation: in equation 10, H has the observed fact only if K of a child has it. Here it always does.
 class ClosedNodes {
  public:
   /// O: for a literal that the plan reasons about, the sets of observations each of which must prove it.

@@ -62,7 +62,7 @@ with OneshotPlanner(name="CPORPlanning", params={"random_seed": 1}) as planner:
 ```
 
 The result has a plan, or a status and a log message that say why there is none. A conformant problem, which has no
-sensing actions, is solved in the same way; its plan is a sequence.
+sensing actions, is solved in the same way; its plan is a `ContingentPlan` without branches.
 
 ### Online
 

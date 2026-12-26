@@ -17,9 +17,15 @@ namespace cpor {
 /// Deviation: Alg. 2 plans again at both children of a sensing action. Here the plan goes on at the child that s'
 /// predicts, and only the other child is planned for.
 ///
-/// Deviation: Alg. 2 looks for a closed node only when it takes a node from the stack. Here every node is tested, also
-/// those within a plan. And when a closed node takes the place of a node, Alg. 2 updates the replaced node; here its
-/// parent is updated, because otherwise its ancestors would never close.
+/// Deviation: Alg. 2 looks for a closed node only when it takes a node from the stack, and for the goal then and at the
+/// end of a plan. Here every node is tested for both, also those within a plan. And when a closed node takes the place
+/// of a node, Alg. 2 updates the replaced node; here its parent is updated, because otherwise its ancestors would never
+/// close.
+///
+/// Deviation: Alg. 2 branches at every sensing action. Here one whose outcome is known is skipped.
+///
+/// Deviation: Alg. 2 puts a node back on the stack only where a precondition is not known. Here a node where a plan
+/// ends and the goal is not known is put back as well; Alg. 2 would leave it unfinished.
 class CporPlanner {
  public:
   /// With `reuse`, looks for finished parts of the graph that solve a node.

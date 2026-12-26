@@ -61,12 +61,21 @@ child that *s′* predicts, and only the other child is planned for.
 
 ### A sensing action with a known outcome is skipped
 
-The outcome of a sensing action can follow from what is already known. Such an action is neither a plan node nor given to
-the agent. CPOR's Example 5.2 skips one in the same way. It also makes the proof simpler: every observation that is made
-excludes at least one possible world.
+The outcome of a sensing action can follow from what is already known. Such an action is not added to the plan and not given
+to the agent. CPOR §2.3 defines the plans of an online planner that way, but Alg. 2 does not check it. It also makes the
+proof simpler: every observation that is made excludes at least one possible world.
+
+FF never proposes such an action, because it would change nothing in the classical problem: none was skipped in 435 solves.
+The test is for other classical planners.
 
 A consequence is that both outcomes of every sensing action given to the agent are possible, so no observation can
 contradict the belief, and there is no exception for that case.
+
+### A plan that ends without the goal is followed by another one
+
+A plan is made for a few worlds, so all its actions can be safe and the goal still not known at its end. CPOR Alg. 2 does
+nothing then, and the node would stay unfinished. Here it goes back on the stack with a world in which the goal fails, as
+after an action that is not safe. This happened on 21 of the 85 solved problems, among them most conformant ones.
 
 ### Online, the goal is tested before every action
 
@@ -139,10 +148,40 @@ literal in *K*. The first accepts plans that are not valid. A small case: the co
 version reuses it where *c* is false, and there the plan fails after observing *q* and *r*. Equations 7 to 11 and §5.5 reject
 it, and they reproduce the paper's Example 5.2.
 
-### Reuse also where an action sets a hidden fact
+### Whether a part can be reused is decided at every node
 
-CPOR defines reuse for simple problems, whose hidden facts never change. Here an action may set a hidden fact
-unconditionally, which covers 15 of the 21 benchmark problems. `ClosedNodes` explains why this is sound.
+CPOR defines reuse for simple problems: hidden facts never change, and no effect depends on one. Then it is always known
+what an action does. Here this is asked at every action of a finished plan instead. The facts that were known there must
+prove what the action does to everything that the rest of the plan depends on, and they become requirements of the part.
+Where they prove nothing, that part is not reused, and neither are the parts that contain it. `ClosedNodes` has the exact
+rule and [GUARANTEE.md](GUARANTEE.md) the proof.
+
+* **Why.** An earlier version decided once for the whole problem, and gave up if a single action had an effect with a
+  condition, or a condition with a disjunction, even if no plan used it. That was narrower than the paper, which allows
+  conditions on facts that are never hidden. In a chain of independent choices, one such effect on an unused action made
+  the plan grow from 33 to 6,141 nodes.
+* **Evidence.** Medians over five seeds, old rule against new rule: viplan-organizing-file-cabinet 290 and 46 nodes,
+  viplan-putting-away-toys 62 and 24, keys 31 and 19, viplan-cleaning-out-drawers 9 and 6, localize5 102 and 97, lights 15
+  and 14. viplan-sorting-books changes with two of the seeds. All other problems have the same plans as before. The plans of
+  1.1 million random problems with such effects were all valid.
+* **A trap.** A literal may become a requirement only if it was known at the node, not merely if it would be sufficient. A
+  draft without this rule reused a part where an observation contradicts what the part needs, and gave a wrong plan on one
+  of 400,000 random problems.
+* **What is still not reused.** Parts above an action that changes a needed fact depending on something that is hidden at
+  that point, such as most of localize5. The observations would have to be carried through the action. CPOR §5.6 leaves
+  this out as well.
+
+### An observed fact is always in *H*
+
+A part is only reused where the facts in *H* are not known. *CPOR eq. 10* puts the observed fact there only if the rest of the
+plan needs its value. In wumpus it does not: a stench only proves where the wumpus is.
+
+* **Why.** With it, reused parts hardly ever observe what is already known, and most candidates are rejected without a
+  question to the SAT solver. The guarantee does not rest on *H*: with each of the variants below all plans were valid.
+* **Evidence.** Of 85 problems, eq. 10 makes a difference on wumpus05 and wumpus10 only. On wumpus10 it gives 21 % fewer nodes
+  and takes 3.5 times as long.
+* **What *H* costs.** Without any condition on *H*, doors15 has 20 % fewer nodes, but wumpus10 was not finished after 25
+  minutes, nearly all of them spent on the reuse test.
 
 ### Tried and dropped
 
@@ -154,8 +193,8 @@ unconditionally, which covers 15 of the 21 benchmark problems. `ClosedNodes` exp
 
 CPOR Table 1 reports 514 nodes for doors15 and 1,726 for wumpus10; ours have about 1,020 and 11,300. The reason is only
 partly known. In doors, 84 % of the nodes are moves between doors that the classical planner tries in an order that depends
-on the seed, and the paper does not say how its planner breaks such ties. On wumpus10 the printed loop comes closer, with
-about 6,300 nodes.
+on the seed, and the paper does not say how its planner breaks such ties. Another part is *H*: Alg. 4 as printed leaves out the
+observed fact, which gives 831 nodes for doors15. On wumpus10 the printed loop comes closer, with about 6,300 nodes.
 
 ## Belief tracking
 

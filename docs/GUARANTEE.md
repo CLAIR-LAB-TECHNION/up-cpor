@@ -30,8 +30,8 @@ it was published is not complete, because its sample does not have to grow (SDR 
    (`Situation`).
 5. **Reuse is sound.** A finished part of the graph is reused only where it is a valid plan (`ClosedNodes`).
 
-Formulas, and the effects of a classical task, are numbered with 32 bits. A problem that needs more of them ends with a
-status that says so.
+Formulas, and the effects of a classical task, are numbered with 32 bits. A problem that needs more of them ends without
+a plan, and the reason that is reported says so.
 
 ## The proof
 
