@@ -83,6 +83,14 @@ def test_reuse_makes_plans_smaller(name):
     assert with_reuse < without
 
 
+def test_wumpus_with_many_seeds():
+    """The plans need conclusions from several observations. A wrong reuse of nodes shows in them."""
+    problem = load("wumpus05")
+    for seed in range(20):
+        result: Any = CPORImpl(random_seed=seed).solve(problem)
+        assert validate(problem, result.plan).result == "valid", seed
+
+
 def test_a_large_plan_stays_compact():
     """doors15 has 15**7 initial states. The size depends on the seed: 939 to 1285 nodes with the seeds 0 to 23."""
     result: Any = CPORImpl().solve(load("doors15"))
