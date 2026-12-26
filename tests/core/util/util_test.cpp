@@ -2,16 +2,24 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "util/bitset.hpp"
 #include "util/deadline.hpp"
 #include "util/metrics.hpp"
+#include "util/narrow.hpp"
 #include "util/rng.hpp"
 #include "util/trace.hpp"
 
 using namespace cpor;
+
+TEST_CASE("numbers that do not fit into 32 bits are an error") {
+  CHECK(narrow(UINT32_MAX) == UINT32_MAX);
+  CHECK_THROWS_AS(narrow(std::size_t{UINT32_MAX} + 1), std::length_error);
+}
 
 TEST_CASE("bit sets") {
   BitSet a(100), b(100);

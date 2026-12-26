@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "util/narrow.hpp"
+
 namespace cpor {
 
 FormulaPool::FormulaPool(int facts) : atoms_(static_cast<std::uint32_t>(facts) + 1), begin_{0} {}
@@ -55,9 +57,10 @@ Formula FormulaPool::node_of(const std::vector<Formula>& parts) {
       return Formula::from_code(2 * it->second);
     }
   }
-  const auto node = static_cast<std::uint32_t>(size());
+  const std::uint32_t node = narrow(2 * size() + 1) / 2;  // the codes of the formulas have to fit
+  const std::uint32_t end = narrow(parts_.size() + parts.size());
   parts_.insert(parts_.end(), parts.begin(), parts.end());
-  begin_.push_back(static_cast<std::uint32_t>(parts_.size()));
+  begin_.push_back(end);
   nodes_by_hash_.emplace(hash, node);
   return Formula::from_code(2 * node);
 }
