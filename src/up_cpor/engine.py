@@ -263,8 +263,9 @@ class _ContingentPlanner:
     """What the engines say about themselves."""
 
     @property
+    @abstractmethod
     def name(self) -> str:
-        raise NotImplementedError
+        """The name of the engine."""
 
     @staticmethod
     def supported_kind() -> ProblemKind:
