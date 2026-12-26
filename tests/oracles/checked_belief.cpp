@@ -67,8 +67,7 @@ bool CheckedBelief::entails(Formula f, const std::vector<Literal>& assuming) con
           [&] { return "entails(" + describe(*problem_, f) + ", " + describe(*problem_, assuming) + ")"; });
   if (answer && assuming.empty()) {
     const FormulaPool& formulas = problem_->formulas;
-    const bool conjunction = formulas.kind(f) == FormulaPool::Kind::Conjunction;
-    for (Formula part : conjunction ? formulas.parts(f) : std::vector<Formula>{f}) {
+    for (Formula part : formulas.conjuncts(f)) {
       if (formulas.kind(part) == FormulaPool::Kind::Literal) proved_.insert(formulas.literal(part));
     }
   }

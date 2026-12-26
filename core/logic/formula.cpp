@@ -22,6 +22,10 @@ std::vector<Formula> FormulaPool::parts(Formula f) const {
   return result;
 }
 
+std::vector<Formula> FormulaPool::conjuncts(Formula f) const {
+  return kind(f) == Kind::Conjunction ? parts(f) : std::vector<Formula>{f};
+}
+
 std::size_t FormulaPool::hash_parts(const Formula* first, const Formula* last) const {
   std::uint64_t h = static_cast<std::uint64_t>(last - first);
   for (const Formula* part = first; part != last; ++part) h = (h ^ part->code_) * 0x9E3779B97F4A7C15u, h ^= h >> 32;

@@ -19,7 +19,8 @@ namespace cpor {
 /// Deviation: the papers keep the history and regress every query through all of it. Here a belief keeps the regression
 /// of every fact through its history instead. An action extends it by one step, because regress(c, h·a) =
 /// regress(regress(c, a), h), and a query is a substitution. The answers are the same, but a query takes no time for
-/// the steps that do not matter to it.
+/// the steps that do not matter to it. So the literals that a query or an observation shows to have held at earlier
+/// steps, which the papers record to shorten later regressions, are not needed.
 ///
 /// A fact whose value is known is replaced by the value, so formulas remain only for what depends on hidden facts. They
 /// share their parts, also between beliefs: an action adds to them in proportion to its effects, a query adds nothing.

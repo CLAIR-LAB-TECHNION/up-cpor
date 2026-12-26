@@ -173,7 +173,7 @@ TEST_CASE("a plan is reused only where its observations prove the same") {
 
 TEST_CASE("both outcomes of a sensing action count if they lead to the same node") {
   // The plan senses q, whatever that shows goes on with sensing r, and then needs p. It was made where c holds; where
-  // c is false, r proves p only together with q.
+  // c is false, r proves p only together with q. So r alone has to prove p.
   const Literal c(0, true), q(1, true), r(2, true), p(3, true), done(4, true);
   Fixture x({"c", "q", "r", "p", "done"});
   FormulaPool& pool = x.problem->formulas;
@@ -193,19 +193,21 @@ TEST_CASE("both outcomes of a sensing action count if they lead to the same node
     x.graph.nodes[leaf].next[0] = kGoal;
     closed.successor_closed(x.graph, leaf);
   }
-  CHECK(closed.requirements(root)->observations->at(p) == Sets{{~q, r}, {q, r}});
+  CHECK(closed.requirements(root)->observations->at(p) == Sets{{r}});
   CHECK(closed.find(with_c) == shared);
   CHECK_FALSE(closed.find(x.situation().after(~c)));
 }
 
 TEST_CASE("only the smallest observation sets are kept, and observations about other things stay out") {
-  // a implies p. A constraint also has c in it, which proves nothing; b has nothing to do with the others.
-  const Literal a(0, true), b(1, true), c(2, true), p(3, true);
-  // The plan senses b. After `direct` it senses a, and otherwise first c and then a.
+  // a implies p. A clause also has c in it, which proves nothing; b is in the same constraint, but in no clause with
+  // the others.
+  const Literal a(0, true), b(1, true), c(2, true), p(3, true), d(4, true);
+  // The plan senses b. After `direct` it senses a, and otherwise first c, and a only if c is false.
   for (Literal direct : {b, ~b}) {
-    Fixture x({"a", "b", "c", "p"});
-    x.problem->initial.constraints = {x.problem->formulas.disjunction({~a, p}),
-                                      x.problem->formulas.disjunction({~a, c, p})};
+    Fixture x({"a", "b", "c", "p", "d"});
+    FormulaPool& pool = x.problem->formulas;
+    x.problem->initial.constraints = {
+        pool.conjunction({pool.disjunction({~a, p}), pool.disjunction({~a, c, p}), pool.disjunction({b, d})})};
     x.problem->goal = p;
     const int sense_a = x.sense(a), sense_b = x.sense(b), sense_c = x.sense(c), make = x.act(always, {p});
     ClosedNodes closed(*x.problem, x.deadline);
@@ -221,19 +223,44 @@ TEST_CASE("only the smallest observation sets are kept, and observations about o
     x.graph.nodes[root].next[direct.value()] = by_a(root, s0.after(direct));
     const int by_c = x.node(closed, root, sense_c, other);
     x.graph.nodes[root].next[!direct.value()] = by_c;
-    const int without_c = by_a(by_c, other.after(~c)), with_c = by_a(by_c, other.after(c));
-    x.graph.nodes[by_c].next = {without_c, with_c};
+    const int without_c = by_a(by_c, other.after(~c));
+    last.push_back(x.node(closed, by_c, make, other.after(c)));
+    x.graph.nodes[by_c].next = {without_c, last.back()};
     for (int n : last) {
       x.graph.nodes[n].next[0] = kGoal;
       closed.successor_closed(x.graph, n);
     }
-    CHECK(closed.requirements(by_c)->observations->at(p) == Sets{{a, ~c}, {a, c}});
+    CHECK(closed.requirements(by_c)->observations->at(p) == Sets{{a, ~c}});
     const auto& needs = *closed.requirements(root);
     CHECK(needs.known.literals().empty());
     CHECK(needs.hidden == std::vector<int>{0, 1, 2, 3});
     CHECK(needs.observations->at(p) == Sets{{a}});
     CHECK(closed.find(s0.after(b)) == last.front());  // its plan needs nothing
   }
+}
+
+TEST_CASE("an observation counts for a fact that it is connected to by effects") {
+  // Two actions turned the light y on, by a or by b or c. The plan senses a, then b, and if both are false it needs c.
+  const Literal a(0, true), b(1, true), c(2, true), y(3, true), done(4, true);
+  Fixture x({"a", "b", "c", "y", "done"});
+  for (Literal l : {~y, ~done}) x.problem->initial.known.insert(l);
+  x.problem->goal = done;
+  const int by_first = x.act_if(always, {{a, y}}), by_second = x.act_if(always, {{b, y}, {c, y}});
+  const int sense_a = x.sense(a), sense_b = x.sense(b), finish = x.act(c, {done}), other = x.act(always, {done});
+  ClosedNodes closed(*x.problem, x.deadline);
+  const Situation on = x.situation().after(*x.problem, by_first).after(*x.problem, by_second).after(y);
+  const int first = x.node(closed, -1, sense_a, on);
+  const int second = x.node(closed, first, sense_b, on.after(~a));
+  const int by_a = x.node(closed, first, other, on.after(a));
+  const int by_b = x.node(closed, second, other, on.after(~a).after(b));
+  const int by_c = x.node(closed, second, finish, on.after(~a).after(~b));
+  x.graph.nodes[first].next = {second, by_a};
+  x.graph.nodes[second].next = {by_c, by_b};
+  for (int leaf : {by_a, by_b, by_c}) {
+    x.graph.nodes[leaf].next[0] = kGoal;
+    closed.successor_closed(x.graph, leaf);
+  }
+  CHECK(closed.requirements(first)->observations->at(c) == Sets{{~a, ~b}});
 }
 
 TEST_CASE("a hidden fact that an action has set is no longer hidden") {

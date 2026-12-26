@@ -58,6 +58,8 @@ class FormulaPool {
   Literal literal(Formula f) const { return Literal::from_code(static_cast<int>(f.code_) - 2); }
   /// The parts of a conjunction or disjunction in a fixed order; none for the other kinds.
   std::vector<Formula> parts(Formula f) const;
+  /// The formulas whose conjunction `f` is: the parts of a conjunction, or else `f` alone.
+  std::vector<Formula> conjuncts(Formula f) const;
 
   /// Nested conjunctions, constants, repeated and contradictory parts are simplified away.
   Formula conjunction(const std::vector<Formula>& parts);

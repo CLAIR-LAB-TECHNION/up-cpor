@@ -86,8 +86,7 @@ Formula RegressionBelief::at_start(Formula f) const {
 
 void RegressionBelief::learn(Formula f) const {
   const FormulaPool& formulas = shared_->formulas;
-  const bool is_conjunction = formulas.kind(f) == FormulaPool::Kind::Conjunction;
-  for (Formula part : is_conjunction ? formulas.parts(f) : std::vector<Formula>{f}) {
+  for (Formula part : formulas.conjuncts(f)) {
     if (formulas.kind(part) == FormulaPool::Kind::Literal) known_.insert(formulas.literal(part));
   }
 }

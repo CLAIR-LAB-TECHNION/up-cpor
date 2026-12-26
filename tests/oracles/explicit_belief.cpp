@@ -31,15 +31,11 @@ class InitialStates {
       }
     }
     const FormulaPool& formulas = problem.formulas;
-    const auto add_formula = [&](Formula f) {
-      add_constraint(formulas.facts_of(f),
-                     [this, &formulas, f] { return formulas.evaluate(f, [this](int fact) { return values_[fact]; }); });
-    };
-    for (Formula f : problem.initial.constraints) {
-      if (formulas.kind(f) == FormulaPool::Kind::Conjunction) {
-        for (Formula part : formulas.parts(f)) add_formula(part);
-      } else {
-        add_formula(f);
+    for (Formula constraint : problem.initial.constraints) {
+      for (Formula f : formulas.conjuncts(constraint)) {
+        add_constraint(formulas.facts_of(f), [this, &formulas, f] {
+          return formulas.evaluate(f, [this](int fact) { return values_[fact]; });
+        });
       }
     }
     for (const std::vector<Literal>& oneof : problem.initial.oneofs) {

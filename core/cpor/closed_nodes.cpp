@@ -68,11 +68,22 @@ std::vector<int> components(int facts, const std::vector<std::vector<int>>& grou
 }  // namespace
 
 ClosedNodes::ClosedNodes(const Problem& problem, Deadline& deadline) : problem_(problem), deadline_(deadline) {
+  const FormulaPool& formulas = problem.formulas;
   std::vector<std::vector<int>> groups;
-  for (Formula constraint : problem.initial.constraints) groups.push_back(problem.formulas.facts_of(constraint));
+  for (Formula constraint : problem.initial.constraints) {
+    for (Formula part : formulas.conjuncts(constraint)) groups.push_back(formulas.facts_of(part));
+  }
   for (const std::vector<Literal>& oneof : problem.initial.oneofs) {
     std::vector<int>& group = groups.emplace_back();
     for (Literal l : oneof) group.push_back(l.fact());
+  }
+  for (const Action& action : problem.actions) {
+    for (const auto& [fact, add, del] : action.writes) {
+      for (Formula condition : {add, del}) {
+        groups.push_back(formulas.facts_of(condition));
+        groups.back().push_back(fact);
+      }
+    }
   }
   component_ = components(problem.facts(), groups);
 }
@@ -141,18 +152,20 @@ std::optional<ClosedNodes::Requirements> ClosedNodes::after_sensing(const Node& 
   Proofs proofs;
   for (bool value : {false, true}) {
     const Requirements& next = value ? *if_true : *if_false;
+    const Proofs& other = *(value ? *if_false : *if_true).observations;
     const Literal observed(*action.observed, value);
     const auto relevant = [&](Literal l) { return component_[l.fact()] == component_[observed.fact()]; };
     hidden.insert(next.hidden.begin(), next.hidden.end());
     for (const auto& [literal, sets] : *next.observations) {
+      const auto by_other = other.find(literal);
       for (Observations set : sets) {
         deadline_.check();
-        if (relevant(literal)) {  // no such set contains another one: they were minimal, or have opposite observations
+        const bool either_way =
+            by_other != other.end() && std::count(by_other->second.begin(), by_other->second.end(), set);
+        if (relevant(literal) && !either_way) {
           set.insert(std::upper_bound(set.begin(), set.end(), observed), observed);
-          proofs[literal].push_back(std::move(set));
-        } else {
-          add_minimal(proofs[literal], std::move(set));
         }
+        add_minimal(proofs[literal], std::move(set));
       }
     }
     for (Literal l : next.known.literals()) {

@@ -63,6 +63,8 @@ TEST_CASE("negation pushes to the literals") {
   CHECK(pool.kind(Formula(false)) == Kind::Constant);
   CHECK(pool.parts(pool.disjunction({p, ~q})) == std::vector<Formula>{p, ~q});
   CHECK(pool.parts(p).empty());
+  CHECK(pool.conjuncts(pool.conjunction({p, ~q})) == std::vector<Formula>{p, ~q});
+  CHECK(pool.conjuncts(pool.disjunction({p, ~q})) == std::vector<Formula>{pool.disjunction({p, ~q})});
 }
 
 TEST_CASE("three-valued evaluation") {

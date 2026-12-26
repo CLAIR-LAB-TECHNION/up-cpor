@@ -27,6 +27,11 @@ namespace cpor {
 /// the O sets of the true child by those of the false child, so that it accepts plans that are not valid, and it
 /// leaves the observed literal in K.
 ///
+/// Deviation: §5.5 adds an observation to the sets in O if clauses of the initial formula connect it to the literal.
+/// Here a conditional effect connects facts as well, because observing one of them can then tell about another. And a
+/// set that both outcomes have stays without the observation, because it proves the literal either way. Without this,
+/// the number of sets can double with every observation. None of it matters for whether a plan that is reused is valid.
+///
 /// Deviation: in equation 10, H has the observed fact only if K of a child has it. Here it always does.
 class ClosedNodes {
  public:
@@ -78,7 +83,7 @@ class ClosedNodes {
 
   const Problem& problem_;
   Deadline& deadline_;
-  std::vector<int> component_;  // facts with equal numbers are connected by initial constraints
+  std::vector<int> component_;  // facts with equal numbers are connected by initial constraints or by effects
   std::vector<Node> nodes_;
   std::vector<int> closed_;  // in the order of closing
 };
