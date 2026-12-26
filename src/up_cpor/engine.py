@@ -5,10 +5,10 @@ planner FF. `CPORMetaEngineImpl` and `SDRMetaEngineImpl` do the same with any cl
 Every way to fail has a status of unified-planning. `solve()` returns it, the online engine raises it in an
 `ActionSelectionError`:
 
-* UNSOLVABLE_INCOMPLETELY: the classical planner found no plan at some point;
+* UNSOLVABLE_INCOMPLETELY: at some point the classical planner found no plan, or does not support its classical problem;
 * TIMEOUT: the time limit was reached;
 * MEMOUT: the memory was exhausted, here or in the classical planner;
-* UNSUPPORTED_PROBLEM: the problem uses something that cannot be handled, or no initial state is possible;
+* UNSUPPORTED_PROBLEM: the given problem uses something that cannot be handled, or no initial state is possible;
 * INTERNAL_ERROR: anything else.
 """
 
@@ -261,6 +261,9 @@ def _explain(error: Exception) -> tuple[Status, str]:
             return Status.UNSUPPORTED_PROBLEM, str(error)
         case _core.PlanningFailure(outcome=_core.ClassicalResult.Outcome.EXHAUSTED):
             meaning = "the problem has no solution, or the plan led into a dead end; the planner cannot tell which"
+            return Status.UNSOLVABLE_INCOMPLETELY, f"{error}: {meaning}"
+        case _core.PlanningFailure(outcome=_core.ClassicalResult.Outcome.UNSUPPORTED):
+            meaning = "this is about a classical problem that was made from the given one, which is supported"
             return Status.UNSOLVABLE_INCOMPLETELY, f"{error}: {meaning}"
         case _core.PlanningFailure(outcome=_core.ClassicalResult.Outcome.INTERNAL_ERROR):
             return Status.INTERNAL_ERROR, str(error)

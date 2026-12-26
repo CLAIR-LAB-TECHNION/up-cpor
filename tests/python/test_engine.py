@@ -296,7 +296,7 @@ UNSOLVABLE, UNSUPPORTED = Status.UNSOLVABLE_INCOMPLETELY, Status.UNSUPPORTED_PRO
 FAILURES: dict[str, tuple[ContingentProblem, list[ClassicalResult | Exception], Status, str, str]] = {
     "no plan": (without(rooms(), "finish"), [], UNSOLVABLE, "planning", "no solution, or the plan led into a dead end"),
     "search given up": (rooms(), [answer(Outcome.CUT_OFF, "too large")], UNSOLVABLE, "planning", "too large"),
-    "task not understood": (rooms(), [answer(Outcome.UNSUPPORTED, "strange")], UNSOLVABLE, "planning", "strange"),
+    "task not understood": (rooms(), [answer(Outcome.UNSUPPORTED, "strange")], UNSOLVABLE, "planning", "strange: this"),
     "planner broken": (rooms(), [answer(Outcome.INTERNAL_ERROR, "oh")], Status.INTERNAL_ERROR, "planning", "oh"),
     "exception": (rooms(), [KeyError("lost")], Status.INTERNAL_ERROR, "planning", "KeyError: 'lost'"),
     "no memory for the helper": (rooms(), [answer(Outcome.OUT_OF_MEMORY)], Status.MEMOUT, "planning", "memory"),

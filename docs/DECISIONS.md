@@ -289,6 +289,11 @@ variants SDR-Obs and SDR-SR are optional in the paper, and nothing measured here
 
 * **Statuses.** Reaching a limit of time or memory has its own status, and no error is turned into "unsolvable". The
   earlier planners did that for several different causes.
+* **A classical problem that a wrapped engine does not support** ends the solve with `UNSOLVABLE_INCOMPLETELY` and the
+  engine's reason, not with `UNSUPPORTED_PROBLEM`. The given problem is supported, and which classical problems come up
+  depends on the sampled worlds: over Fast Downward's `astar(lmcut())`, which has no conditional effects, doors5 with
+  `sample_size=1` is solved for some seeds, and for others not, after 11 classical plans. unified-planning's own
+  meta-engine for oversubscription has the same status for it.
 * **Online errors are exceptions.** `get_action()` returns None only when the goal is known, because unified-planning's
   interface has no room for a status.
 * **Plan nodes visit shared parts once.** unified-planning's own printing and hashing unfold them. An earlier doors15 plan
