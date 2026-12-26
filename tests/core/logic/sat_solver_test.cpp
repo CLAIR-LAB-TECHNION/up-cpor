@@ -116,18 +116,33 @@ TEST_CASE("the empty clause has no model") {
   CHECK_FALSE(Solver(1, {{}}, deadline).solve());
 }
 
-TEST_CASE("a search polls the deadline often, can be stopped there, and then be repeated") {
+TEST_CASE("a search polls the deadline often") {
+  int polls = 0;
+  Deadline deadline([&] { ++polls; }, std::chrono::milliseconds(0));
+  CHECK_FALSE(Solver(8 * 7, pigeons(7), deadline).solve());
+  CHECK(polls > 10000);
+}
+
+TEST_CASE("a search can be stopped at every poll of the deadline and then be repeated") {
   int polls = 0, last = 0;
   Deadline deadline(
       [&] {
         if (++polls == last) throw Interrupted("stop");
       },
       std::chrono::milliseconds(0));
-  CHECK_FALSE(Solver(8 * 7, pigeons(7), deadline).solve());
-  CHECK(polls > 10000);
-  last = polls / 2;
-  polls = 0;
-  Solver solver(8 * 7, pigeons(7), deadline);
-  CHECK_THROWS_AS(solver.solve(), Interrupted);
-  CHECK_FALSE(solver.solve());
+  const auto stop_everywhere = [&](int variables, const Clauses& clauses, bool has_model) {
+    last = polls = 0;
+    CHECK(Solver(variables, clauses, deadline).solve() == has_model);
+    const int all = polls;
+    CHECK(all > 1);
+    for (last = 1; last <= all; ++last) {
+      polls = 0;
+      Solver solver(variables, clauses, deadline);
+      CHECK_THROWS_AS(solver.solve(), Interrupted);
+      CHECK_FALSE((has_model && solver.fixed(0)));
+      CHECK(solver.solve() == has_model);
+    }
+  };
+  stop_everywhere(6 * 5, pigeons(5), false);
+  stop_everywhere(2, {{a, b}}, true);
 }

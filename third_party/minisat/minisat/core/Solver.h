@@ -266,7 +266,7 @@ protected:
     CRef     reason           (Var x) const;
     int      level            (Var x) const;
     double   progressEstimate ()      const; // DELETE THIS ?? IT'S NOT VERY USEFUL ...
-    virtual bool withinBudget ()      const; // Called before every decision.
+    virtual bool withinBudget ()      const; // Called before every decision and restart.
     void     relocAll         (ClauseAllocator& to);
 
     // Static helpers:
