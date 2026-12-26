@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <deque>
+#include <cstddef>
+#include <memory>
 #include <optional>
+#include <vector>
 
 #include "sdr/online_planner.hpp"
 #include "sdr/situation.hpp"
@@ -31,7 +33,8 @@ class SdrSession {
  private:
   OnlinePlanner planner_;
   Situation situation_;
-  std::optional<std::deque<int>> plan_;  // what is left of the current plan
+  std::shared_ptr<const std::vector<int>> plan_;  // the current plan, or nothing; copies of the session share it
+  std::size_t position_ = 0;                      // of its next action
   std::optional<int> given_;
 };
 

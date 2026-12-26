@@ -3,7 +3,6 @@
 
 #include <stdexcept>
 #include <utility>
-#include <vector>
 
 namespace cpor {
 
@@ -16,33 +15,36 @@ std::optional<int> SdrSession::next_action() {
   if (situation_.knows(problem, problem.goal)) return std::nullopt;
 
   Situation situation = situation_;
-  std::optional<std::deque<int>> plan = plan_;
+  std::shared_ptr<const std::vector<int>> plan = plan_;
+  std::size_t position = position_;
   std::optional<int> given;
   while (!given) {
     planner_.run().deadline.check();
     if (!plan) {
-      const std::vector<int> actions = planner_.plan(situation);
-      plan.emplace(actions.begin(), actions.end());
+      plan = std::make_shared<const std::vector<int>>(planner_.plan(situation));
+      position = 0;
     }
-    if (plan->empty()) {
+    if (position == plan->size()) {
       planner_.reaches_goal(situation);  // it does not: adds the witness for the next plan
       plan.reset();
       continue;
     }
-    const Action& action = problem.actions[plan->front()];
-    if (action.observed && situation.knows_value(problem, *action.observed)) {
-      plan->pop_front();
-    } else if (!planner_.is_safe(situation, plan->front())) {
+    const int next = (*plan)[position];
+    const std::optional<int> observed = problem.actions[next].observed;
+    if (observed && situation.knows_value(problem, *observed)) {
+      ++position;
+    } else if (!planner_.is_safe(situation, next)) {
       plan.reset();
     } else {
-      given = plan->front();
-      plan->pop_front();
+      ++position;
+      given = next;
     }
   }
   planner_.run().trace.emit(TraceLevel::Branches, "action", {{"action", problem.actions[*given].name}});
   given_ = given;
   situation_ = std::move(situation);
   plan_ = std::move(plan);
+  position_ = position;
   return given_;
 }
 

@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cstddef>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -10,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include "core/allocations.hpp"
 #include "core/planning.hpp"
 #include "model/transition.hpp"
 #include "oracles/belief_space.hpp"
@@ -150,6 +152,22 @@ TEST_CASE("a goal that is only assumed to hold needs no action until a witness s
   CHECK(setup.run->metrics.counts.at("classical_planner") == 2);
   session.update(std::nullopt);
   CHECK(session.next_action() == std::nullopt);
+}
+
+TEST_CASE("copies of a session share its plan") {
+  const auto pr = empty_problem();
+  pr->add_action("wait", always, {});
+  using Outcome = ClassicalResult::Outcome;
+  const auto script =
+      std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{Outcome::Plan, std::vector<int>(100000, 0), ""}});
+  Setup setup(pr, 0, 1, script);
+  SdrSession session(setup.planner, setup.belief);
+  session.next_action();
+  const std::size_t before = allocated_bytes;
+  SdrSession copy = session;
+  copy.update(std::nullopt);
+  CHECK(copy.next_action() == 0);
+  CHECK(allocated_bytes - before < 10000);
 }
 
 TEST_CASE("a session reports what it does and why it plans again") {
