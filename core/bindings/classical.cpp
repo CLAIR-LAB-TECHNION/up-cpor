@@ -9,11 +9,12 @@ namespace cpor::bindings {
 
 namespace {
 
-/// Lets Python classes implement ClassicalPlanner.
+/// Lets Python classes implement ClassicalPlanner. They may keep what they get: Python gets copies, except of an object
+/// that it already has.
 class PyClassicalPlanner : public ClassicalPlanner, public py::trampoline_self_life_support {
  public:
   ClassicalResult solve(const ClassicalTask& task, Deadline& deadline) override {
-    PYBIND11_OVERRIDE_PURE(ClassicalResult, ClassicalPlanner, solve, task, std::ref(deadline));
+    PYBIND11_OVERRIDE_PURE(ClassicalResult, ClassicalPlanner, solve, task, deadline);
   }
 };
 

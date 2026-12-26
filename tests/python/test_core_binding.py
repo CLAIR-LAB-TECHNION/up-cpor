@@ -128,6 +128,22 @@ def test_python_classes_implement_the_interfaces():
     assert _core.Belief.entails(belief, Formula(P))
 
 
+def test_a_planner_may_keep_what_it_gets():
+    class Keeping(ClassicalPlanner):
+        def solve(self, task, deadline):
+            self.task, self.deadline = task, deadline
+            return ClassicalResult(ClassicalResult.Outcome.CUT_OFF)
+
+    pr, planner, run = problem(), Keeping(), _core.Run()
+    online = _core.OnlinePlanner(pr, planner, _core.RandomSampler(pr), 1, run)
+    session = _core.SdrSession(online, _core.RegressionBelief(pr, run))
+    with pytest.raises(_core.PlanningFailure):
+        session.next_action()
+    run.deadline.start(0.0)
+    planner.deadline.check()  # its own, so it can outlive the run
+    assert planner.task.goal
+
+
 def test_a_run_reports_its_deadline():
     run = _core.Run(seed=3)
     run.deadline.start(0.0)
