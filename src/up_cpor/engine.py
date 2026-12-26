@@ -428,7 +428,7 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
         return self._work.metrics()
 
     def _get_action(self) -> ActionInstance | None:  # type: ignore[override]
-        with self._work.run, self._call():
+        with self._work.run.use(), self._call():
             action = self._work.during("planning", self._session.next_action)
         return None if action is None else self._work.problem.actions[action]
 
@@ -438,7 +438,7 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
             session.update(value)
             return session
 
-        with self._work.run:
+        with self._work.run.use():
             given = self._session.given
             if given is None:
                 raise UPUsageError("update() reports on the action that get_action() has given, but there is none")

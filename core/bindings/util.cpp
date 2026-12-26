@@ -37,6 +37,24 @@ Run& unused(Run& run) {
   return run;
 }
 
+/// The use of a run by one call. It ends with this object at the latest, so also if Ctrl-C comes before a `with` block
+/// has begun.
+class Use {
+ public:
+  explicit Use(std::shared_ptr<Run> run) : run_(std::move(run)) { unused(*run_).in_use = true; }
+  Use(const Use&) = delete;
+  Use& operator=(const Use&) = delete;
+  ~Use() { end(); }
+
+  void end() {
+    if (run_) run_->in_use = false;
+    run_.reset();
+  }
+
+ private:
+  std::shared_ptr<Run> run_;
+};
+
 }  // namespace
 
 void bind_util(py::module_& m) {
@@ -66,16 +84,18 @@ void bind_util(py::module_& m) {
       .def("remaining", &Deadline::remaining)
       .def("check", &Deadline::check);
 
-  py::class_<Run, std::shared_ptr<Run>>(
-      m, "Run",
-      "A `with` block has it alone: until it ends, a second one raises RuntimeError, and so does reading the metrics.")
+  py::class_<Use>(m, "Use").def("__enter__", [](const Use&) {}).def("__exit__", [](Use& use, const py::args&) {
+    use.end();
+  });
+
+  py::class_<Run, std::shared_ptr<Run>>(m, "Run")
       .def(py::init([](std::uint64_t seed, TraceLevel level, Trace::Sink sink) {
              return std::make_shared<Run>(seed, Trace(level, std::move(sink)), Deadline(poll_signals));
            }),
            py::arg("seed") = 0, py::arg("trace_level") = TraceLevel::Off, py::arg("trace_sink") = nullptr)
-      // These are native because Ctrl-C can then not come between them and the block.
-      .def("__enter__", [](Run& run) { unused(run).in_use = true; })
-      .def("__exit__", [](Run& run, const py::args&) { run.in_use = false; })
+      .def(
+          "use", [](std::shared_ptr<Run> run) { return std::make_unique<Use>(std::move(run)); },
+          "For a `with` block that has the run alone. Until it ends, another use and the metrics raise RuntimeError.")
       .def_property_readonly("deadline", [](Run& run) -> Deadline& { return run.deadline; })
       .def_property_readonly("counts", [](Run& run) { return unused(run).metrics.counts; })
       .def_property_readonly("seconds", [](Run& run) { return unused(run).metrics.seconds; });

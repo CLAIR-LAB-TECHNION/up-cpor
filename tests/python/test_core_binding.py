@@ -201,4 +201,4 @@ def test_other_threads_run_while_a_planner_is_made():
             time.sleep(0.01)
             turns += 1
     assert isinstance(planner.exception(), _core.Interrupted)
-    assert turns > 10
+    assert turns > 2  # one, if they had to wait
