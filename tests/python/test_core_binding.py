@@ -67,14 +67,12 @@ def plan_of_no_node() -> _core.CporPlanner:
         lambda pr: pr.set_known(Literal(2, True)),
         lambda pr: pr.add_oneof([Literal(2, True)]),
         lambda pr: pr.add_sensing_action("s", TRUE, 2),
-        lambda pr: pr.add_action("a", TRUE, [(TRUE, Literal(-1, True))]),
+        lambda pr: pr.add_action("a", TRUE, [(TRUE, Literal(2, True))]),
         lambda pr: pr.is_hidden(2),
         lambda pr: State([True])[1],
         lambda pr: LiteralSet(1, [Literal(1, True)]),
         lambda pr: Literal(1, True) in LiteralSet(1, []),
         lambda pr: pr.progress(2, State([True, True])),
-        lambda pr: Literal(-1, False),
-        lambda pr: Literal(2**30, True),
         lambda pr: pr.progress(0, State([])),
         lambda pr: pr.holds(pr.goal, State([True])),
         lambda pr: Problem([]).text(larger_problem().goal),
@@ -94,6 +92,12 @@ def test_a_planner_needs_all_its_parts(missing):
     parts = {"problem": pr, "classical_planner": OnePlan(), "sampler": _core.RandomSampler(pr), "run": _core.Run()}
     with pytest.raises(TypeError):
         _core.OnlinePlanner(sample_size=1, **parts | {missing: None})
+
+
+@pytest.mark.parametrize("fact", [-1, 2**30])
+def test_a_literal_has_a_number(fact):
+    with pytest.raises(ValueError, match="31 bits"):
+        Literal(fact, True)
 
 
 def test_malformed_formulas_are_rejected():

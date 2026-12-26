@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <climits>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -16,9 +17,13 @@
 
 using namespace cpor;
 
-TEST_CASE("numbers that do not fit into 32 bits are an error") {
-  CHECK(narrow(UINT32_MAX) == UINT32_MAX);
-  CHECK_THROWS_AS(narrow(std::size_t{UINT32_MAX} + 1), std::length_error);
+TEST_CASE("numbers that do not fit are an error") {
+  CHECK(narrow<std::uint32_t>(UINT32_MAX) == UINT32_MAX);
+  CHECK_THROWS_AS(narrow<std::uint32_t>(std::size_t{UINT32_MAX} + 1), std::length_error);
+  CHECK(narrow<int>(INT_MAX) == INT_MAX);
+  CHECK_THROWS_AS(narrow<int>(std::size_t{INT_MAX} + 1), std::length_error);
+  CHECK((narrow<int, 27>((1 << 27) - 1)) == (1 << 27) - 1);
+  CHECK_THROWS_AS((narrow<int, 27>(1 << 27)), std::length_error);
 }
 
 TEST_CASE("bit sets") {

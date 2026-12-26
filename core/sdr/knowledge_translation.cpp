@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "util/narrow.hpp"
+
 namespace cpor {
 
 namespace {
@@ -17,13 +19,13 @@ using Literals = std::vector<Literal>;
 /// for each world if it is copied, and one for all worlds otherwise. In a world that is not refuted they are opposites.
 class Facts {
  public:
-  Facts(const std::vector<bool>& copied, int worlds) : copied_(copied) {
+  Facts(const std::vector<bool>& copied, std::size_t worlds) : copied_(copied) {
     for (bool is_copied : copied) {
       first_.push_back(count_);
-      count_ += is_copied ? 2 * worlds : 2;
+      count_ = narrow<int>(count_ + (is_copied ? 2 * worlds : 2));
     }
     first_alive_ = count_ - 1;
-    count_ += worlds - 1;
+    count_ = narrow<int>(count_ + worlds - 1);
   }
 
   int count() const { return count_; }
@@ -88,7 +90,7 @@ std::vector<bool> reachable(const ClassicalTask& task, Deadline& deadline) {
     int op;
   };
   std::vector<Rule> rules;
-  std::vector<std::vector<std::size_t>> rules_with(task.operators.size() + static_cast<std::size_t>(task.facts));
+  std::vector<std::vector<std::size_t>> rules_with(narrow<int>(task.facts + task.operators.size()));
   std::vector<int> open = task.initial;
   const auto add_rule = [&](const std::vector<int>& condition, const ClassicalTask::Effect* effect, int op) {
     for (int fact : condition) rules_with[fact].push_back(rules.size());
@@ -185,8 +187,8 @@ KnowledgeTranslation::KnowledgeTranslation(const ConjunctiveForm& problem, const
   std::vector<State> states;
   states.reserve(worlds.size());
   for (const World& world : worlds) states.push_back(problem.extend(world.current));
-  const int count = static_cast<int>(worlds.size());
-  const Facts facts(variables_to_copy(problem, states, deadline), count);
+  const int count = narrow<int>(worlds.size());
+  const Facts facts(variables_to_copy(problem, states, deadline), worlds.size());
   task_.facts = facts.count();
   for (int w = 0; w < count; ++w) {
     for (int v = 0; v < problem.variables(); ++v) {

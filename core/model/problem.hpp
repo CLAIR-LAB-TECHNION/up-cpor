@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "logic/formula.hpp"
+#include "util/narrow.hpp"
 
 namespace cpor {
 
@@ -43,7 +44,7 @@ struct Problem {
   explicit Problem(std::vector<std::string> names)
       : fact_names(std::move(names)), formulas(facts()), initial{LiteralSet(facts()), {}, {}} {}
 
-  int facts() const { return static_cast<int>(fact_names.size()); }
+  int facts() const { return narrow<int>(fact_names.size()); }
   bool is_hidden(int fact) const {
     return !initial.known.contains({fact, true}) && !initial.known.contains({fact, false});
   }

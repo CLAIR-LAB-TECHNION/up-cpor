@@ -4,8 +4,6 @@
 #include <algorithm>
 #include <stdexcept>
 
-#include "util/narrow.hpp"
-
 namespace cpor {
 
 FormulaPool::FormulaPool(int facts) : atoms_(static_cast<std::uint32_t>(facts) + 1), begin_{0} {}
@@ -61,8 +59,8 @@ Formula FormulaPool::node_of(const std::vector<Formula>& parts) {
       return Formula::from_code(2 * it->second);
     }
   }
-  const std::uint32_t node = narrow(2 * size() + 1) / 2;  // the codes of the formulas have to fit
-  const std::uint32_t end = narrow(parts_.size() + parts.size());
+  const std::uint32_t node = narrow<std::uint32_t>(2 * size() + 1) / 2;  // the codes of the formulas have to fit
+  const std::uint32_t end = narrow<std::uint32_t>(parts_.size() + parts.size());
   parts_.insert(parts_.end(), parts.begin(), parts.end());
   begin_.push_back(end);
   nodes_by_hash_.emplace(hash, node);
@@ -199,13 +197,12 @@ Formula FormulaPool::from_postfix(const std::vector<int>& tokens) {
   for (int token : tokens) {
     if (token >= 0) {
       const int part = token / 2 - facts();
-      if (part >= static_cast<int>(completed.size())) {
-        throw std::invalid_argument("a formula names a fact that does not exist");
-      }
       if (part < 0) {
         stack.emplace_back(Literal::from_code(token));
-      } else {
+      } else if (static_cast<std::size_t>(part) < completed.size()) {
         stack.push_back(token % 2 == 0 ? completed[part] : ~completed[part]);
+      } else {
+        throw std::invalid_argument("a formula names a fact that does not exist");
       }
     } else {
       const std::size_t operands = token == kNot ? 1 : static_cast<std::size_t>((-2 - token) / 2);
@@ -238,8 +235,8 @@ std::vector<int> FormulaPool::to_postfix(Formula f) const {
     } else if (name != written.end()) {
       tokens.push_back((g.negated() ? ~name->second : name->second).code());
     } else if (operands_written) {
-      const int count = static_cast<int>(parts(g).size());
-      written.emplace(g.node(), Literal(facts() + static_cast<int>(tokens.size()), !g.negated()));
+      const std::size_t count = parts(g).size();
+      written.emplace(g.node(), Literal(narrow<int>(facts() + tokens.size()), !g.negated()));
       tokens.push_back(g.negated() ? disjunction_token(count) : conjunction_token(count));
     } else {
       stack.emplace_back(g, true);

@@ -2,17 +2,21 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace cpor {
 
-/// The number in 32 bits. Throws std::length_error if it does not fit.
-inline std::uint32_t narrow(std::size_t number) {
-  if (number > std::numeric_limits<std::uint32_t>::max())
-    throw std::length_error("the problem needs too many formulas");
-  return static_cast<std::uint32_t>(number);
+[[noreturn]] inline void does_not_fit(int bits) {
+  throw std::length_error("a number that the problem needs does not fit into " + std::to_string(bits) + " bits");
+}
+
+/// The number in a smaller type. Throws std::length_error if it needs more than `bits` bits.
+template <class To, int bits = std::numeric_limits<To>::digits>
+constexpr To narrow(std::size_t number) {
+  if (number >> bits != 0) does_not_fit(bits);
+  return static_cast<To>(number);
 }
 
 }  // namespace cpor

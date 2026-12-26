@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -9,6 +8,7 @@
 #include "model/problem.hpp"
 #include "model/state.hpp"
 #include "model/transition.hpp"
+#include "util/narrow.hpp"
 
 namespace py = pybind11;
 
@@ -50,11 +50,7 @@ void bind_model(py::module_& m) {
   m.def("disjunction_token", &FormulaPool::disjunction_token, py::arg("operands"));
 
   py::class_<Literal>(m, "Literal")
-      .def(py::init([](int fact, bool value) {
-             check_fact(fact, std::numeric_limits<int>::max() / 2);  // the code has to be an int, too
-             return Literal(fact, value);
-           }),
-           py::arg("fact"), py::arg("value"))
+      .def(py::init<int, bool>(), py::arg("fact"), py::arg("value"))
       .def_property_readonly("fact", &Literal::fact)
       .def_property_readonly("value", &Literal::value)
       .def_property_readonly("code", &Literal::code)
@@ -67,7 +63,6 @@ void bind_model(py::module_& m) {
 
   py::class_<LiteralSet>(m, "LiteralSet")
       .def(py::init([](int facts, const std::vector<Literal>& literals) {
-             if (facts < 0) throw py::value_error("a negative number of facts");
              LiteralSet set(facts);
              for (Literal l : literals) set.insert(l);
              return set;
@@ -78,7 +73,7 @@ void bind_model(py::module_& m) {
 
   py::class_<State>(m, "State")
       .def(py::init([](const std::vector<bool>& values) {
-             State state(static_cast<int>(values.size()));
+             State state(narrow<int>(values.size()));
              for (std::size_t p = 0; p < values.size(); ++p) state.assign({static_cast<int>(p), values[p]});
              return state;
            }),

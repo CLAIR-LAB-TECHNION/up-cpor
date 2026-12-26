@@ -3,6 +3,8 @@
 
 #include <doctest/doctest.h>
 
+#include <stdexcept>
+
 using namespace cpor;
 
 TEST_CASE("a literal's codes and negation") {
@@ -12,6 +14,12 @@ TEST_CASE("a literal's codes and negation") {
   CHECK((~q).fact() == 1);
   CHECK_FALSE((~q).value());
   CHECK(~~q == q);
+}
+
+TEST_CASE("a literal whose code does not fit into an int is an error") {
+  constexpr int kLast = (1 << 30) - 1;
+  CHECK(Literal(kLast, false).fact() == kLast);
+  CHECK_THROWS_AS(Literal(kLast + 1, true), std::length_error);
 }
 
 TEST_CASE("a set of literals gives values to some facts") {

@@ -3,6 +3,8 @@
 
 #include <minisat/core/Solver.h>
 
+#include "util/narrow.hpp"
+
 namespace cpor {
 
 namespace {
@@ -52,7 +54,9 @@ class SatSolver::Engine : public Minisat::Solver {
 
 SatSolver::SatSolver(int variables, int auxiliary, Deadline& deadline)
     : engine_(std::make_unique<Engine>(deadline)), variables_(variables) {
-  for (int v = 0; v < variables + auxiliary; ++v) engine_->newVar(Minisat::l_Undef, v < variables);
+  // MiniSat stores the size of a clause, which is at most the number of variables, in 27 bits.
+  const int all = narrow<int, 27>(variables + static_cast<std::size_t>(auxiliary));
+  for (int v = 0; v < all; ++v) engine_->newVar(Minisat::l_Undef, v < variables);
 }
 
 SatSolver::~SatSolver() = default;

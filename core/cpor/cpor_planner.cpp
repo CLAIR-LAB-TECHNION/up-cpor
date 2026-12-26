@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "sdr/planning_failure.hpp"
+#include "util/narrow.hpp"
 
 namespace cpor {
 
@@ -21,7 +22,7 @@ int& CporPlanner::target(Edge edge) {
 }
 
 CporPlanner::Edge CporPlanner::add_node(const OpenNode& open, int action) {
-  const int node = static_cast<int>(graph_.nodes.size());
+  const int node = narrow<int>(graph_.nodes.size());
   graph_.nodes.push_back({action});
   target(open.edge) = node;
   if (closed_) closed_->add(open.edge.node, open.situation.belief->known());

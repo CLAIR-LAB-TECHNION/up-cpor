@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <stdexcept>
 #include <utility>
 
 #include "core/small_stack.hpp"
@@ -158,4 +159,9 @@ TEST_CASE("a wide clause needs no deep recursion, whatever the order of its lite
     Deadline deadline;
     CHECK(Solver(2 * kHalf + 2, {clause}, deadline).solve());
   });
+}
+
+TEST_CASE("more variables than a clause of the solver can have literals are an error") {
+  Deadline deadline;
+  CHECK_THROWS_AS(SatSolver((1 << 27) - 1, 1, deadline), std::length_error);
 }

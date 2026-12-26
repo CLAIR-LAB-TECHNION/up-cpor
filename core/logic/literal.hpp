@@ -6,13 +6,15 @@
 #include <vector>
 
 #include "util/bitset.hpp"
+#include "util/narrow.hpp"
 
 namespace cpor {
 
 /// A fact or its negation. The two literals of a fact have consecutive codes, the positive one first.
 class Literal {
  public:
-  constexpr Literal(int fact, bool value) : code_(2 * fact + (value ? 0 : 1)) {}
+  /// Throws std::length_error if the code does not fit into an int.
+  constexpr Literal(int fact, bool value) : code_(narrow<int>(2 * static_cast<std::size_t>(fact) + (value ? 0 : 1))) {}
   static constexpr Literal from_code(int code) { return Literal(code / 2, code % 2 == 0); }
 
   constexpr int fact() const { return code_ / 2; }
@@ -32,7 +34,7 @@ class Literal {
 /// the known literals of a belief without a possible state can.
 class LiteralSet {
  public:
-  explicit LiteralSet(int facts = 0) : codes_(2 * static_cast<std::size_t>(facts)) {}
+  explicit LiteralSet(int facts = 0) : codes_(narrow<int>(2 * static_cast<std::size_t>(facts))) {}
 
   int facts() const { return static_cast<int>(codes_.size() / 2); }
   bool contains(Literal l) const { return codes_.test(l.code()); }

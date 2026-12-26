@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "logic/literal.hpp"
+#include "util/narrow.hpp"
 
 namespace cpor {
 
@@ -19,7 +20,7 @@ namespace cpor {
 class Formula {
  public:
   explicit constexpr Formula(bool constant) : code_(constant ? 0 : 1) {}
-  constexpr Formula(Literal l) : code_(l.code() + 2) {}  // NOLINT(google-explicit-constructor): a literal is a formula
+  constexpr Formula(Literal l) : code_(l.code() + 2u) {}  // NOLINT(google-explicit-constructor): a literal is a formula
 
   constexpr Formula operator~() const { return from_code(code_ ^ 1); }
   friend constexpr bool operator==(Formula a, Formula b) { return a.code_ == b.code_; }
@@ -55,7 +56,7 @@ class FormulaPool {
 
   Kind kind(Formula f) const;
   /// The literal that `f` is; its kind must be Literal.
-  Literal literal(Formula f) const { return Literal::from_code(static_cast<int>(f.code_) - 2); }
+  Literal literal(Formula f) const { return Literal::from_code(static_cast<int>(f.code_ - 2)); }
   /// The parts of a conjunction or disjunction in a fixed order; none for the other kinds.
   std::vector<Formula> parts(Formula f) const;
   /// The formulas whose conjunction `f` is: the parts of a conjunction, or else `f` alone.
@@ -95,8 +96,8 @@ class FormulaPool {
   /// fact name the formulas that the tokens before this one completed, in their order, so that a part that occurs
   /// several times is written once.
   static constexpr int kNot = -1;
-  static constexpr int conjunction_token(int operands) { return -2 - 2 * operands; }
-  static constexpr int disjunction_token(int operands) { return -3 - 2 * operands; }
+  static constexpr int conjunction_token(std::size_t operands) { return -narrow<int>(2 + 2 * operands); }
+  static constexpr int disjunction_token(std::size_t operands) { return -narrow<int>(3 + 2 * operands); }
   /// Throws std::invalid_argument if the tokens are not one formula over the facts of the pool.
   Formula from_postfix(const std::vector<int>& tokens);
   /// Writes a conjunction or disjunction once, however often it or its negation occurs in `f`.

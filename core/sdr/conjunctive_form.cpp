@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "model/transition.hpp"
+#include "util/narrow.hpp"
 
 namespace cpor {
 
@@ -296,7 +297,7 @@ std::vector<Formula> disjunctions_to_keep(const Problem& problem, const std::vec
     std::vector<Formula> formulas{problem.actions[a].precondition};
     for (const Write& write : problem.actions[a].writes) {
       Upkeep& of_fact = upkeep[Literal(write.fact, true)];
-      of_fact.actions.push_back(static_cast<int>(a));
+      of_fact.actions.push_back(narrow<int>(a));
       of_fact.size += size_of(pool, {write.add, write.del});
       formulas.insert(formulas.end(), {write.add, write.del});
     }
@@ -353,7 +354,7 @@ ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline, std
   for (Formula f : compounds_in(problem.formulas, kept)) {
     if (literal_of.count(f) > 0) continue;
     const Formula conjunction = problem.formulas.kind(f) == Kind::Conjunction ? f : ~f;
-    const Literal variable(facts_ + static_cast<int>(definitions_.size()), true);
+    const Literal variable(narrow<int>(facts_ + definitions_.size()), true);
     Literals& definition = definitions_.emplace_back();
     for (Formula part : problem.formulas.parts(conjunction)) {
       const bool is_literal = problem.formulas.kind(part) == Kind::Literal;
@@ -363,7 +364,7 @@ ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline, std
     literal_of.emplace(~conjunction, ~variable);
   }
 
-  FormulaPool pool(facts_ + static_cast<int>(definitions_.size()));
+  FormulaPool pool(narrow<int>(facts_ + definitions_.size()));
   const auto copy = [&](Formula f) {
     FormulaPool::Memo memo;
     return pool.substitute(problem.formulas, f, [](int fact) { return Literal(fact, true); }, memo);
@@ -393,7 +394,7 @@ ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline, std
     Action action = problem.actions[a];
     for (Write& write : action.writes) write = {write.fact, copy(write.add), copy(write.del)};
     Operator op = builder.build(*precondition, updates_of(pool, std::move(action), definitions_, deadline));
-    op.action = static_cast<int>(a);
+    op.action = narrow<int>(a);
     op.observed = problem.actions[a].observed;
     operators_.push_back(std::move(op));
   }
