@@ -40,6 +40,8 @@ class RandomSampler : public Sampler {
 };
 
 /// Prefers worlds that differ from the chosen ones: first the opposite of every value on which those agree.
+///
+/// Deviation: SDR §5.3.2 chooses every value at random, as RandomSampler does.
 class DiverseSampler : public Sampler {
  public:
   using Sampler::Sampler;

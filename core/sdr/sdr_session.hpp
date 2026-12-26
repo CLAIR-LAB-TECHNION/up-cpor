@@ -16,6 +16,9 @@ namespace cpor {
 ///
 /// Deviation: Alg. 2 executes all actions of a plan and looks at the goal when the plan is used up. Here the goal is
 /// tested before every action, and a sensing action whose outcome is known is skipped.
+///
+/// Deviation: a plan is dropped before an action that is not known to be applicable, as the text of §5.4 says. Alg. 2
+/// l. 14 as printed drops it before one that is.
 class SdrSession {
  public:
   SdrSession(OnlinePlanner planner, Belief::Ptr initial);

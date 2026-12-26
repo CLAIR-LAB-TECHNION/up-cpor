@@ -44,6 +44,9 @@ class Facts {
 
 /// The variables that can differ between the worlds: those that do now and, repeatedly, those that an effect writes
 /// whose condition reads such a variable.
+///
+/// Deviation: SDR §3.3 leaves out the copies of a fact only if its value is always known. Here it is enough that the
+/// given worlds always agree on it.
 std::vector<bool> variables_to_copy(const ConjunctiveForm& problem, const std::vector<State>& states,
                                     Deadline& deadline) {
   std::vector<const ConjunctiveForm::Effect*> effects;  // null once its variables are in `open`

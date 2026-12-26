@@ -83,6 +83,12 @@ after an action that is not safe. This happened on 21 of the 85 solved problems,
 stops as soon as it is known. The test is a question about the belief, which takes microseconds, and it saves actions in
 the real world.
 
+### A plan is dropped before an action that is not safe
+
+*SDR Alg. 2*, l. 14, is printed the wrong way round. It drops the plan if the negated precondition is *inconsistent* with
+what is known, that is, if the action is safe. The text of SDR §5.4 and CPOR Alg. 2, l. 15, say the opposite, and so does
+the code. The printed planner would never execute a safe action, and would execute the others.
+
 ### Several mechanisms of the earlier native planner are left out
 
 It extended the papers' loop by heuristics for where to sense, a search inside the loop, fallbacks from FF to breadth-first
@@ -237,9 +243,21 @@ satisfies every requirement from then on.
   problems without a mismatch. The guarantee needs both directions: a valid plan is never excluded, and a plan never fails
   in a world it was made for.
 
+### Only facts that can differ between the worlds have copies
+
+*SDR §3.2* has a copy of every fact for every world, and §3.3 leaves out those of a fact whose value is always known. Here
+they are also left out if the sampled worlds agree on the fact and no action can change that. The tags of §3.2, which
+would share a copy between some of the worlds, are not used here either.
+
+* **Why.** The classical problems have the same plans and are smaller.
+* **Evidence.** With the rule of §3.3, a classical problem of doors15 has twice as many facts and the solve takes 1.8 s
+  instead of 0.9 s; with a copy of everything it takes 3.4 s. On average over the 85 problems it has 17 % more facts, and
+  the numbers of calls and plan nodes are the same.
+
 ### Conditions with disjunctions
 
-FF accepts only conjunctions. Four encodings were measured on real problems.
+*SDR §2* and FF have only conjunctions of literals. *CPOR §2.1* and unified-planning allow any formula, and 11 of the 87
+problems have a disjunction in a precondition or the goal after grounding. Four encodings were measured on real problems.
 
 * **A disjunction in a precondition or the goal** becomes a fact that every action keeps up to date. On a ViPlan problem
   with 8 worlds, FF then needs 15 to 20 ms per call, against 48 ms with helper actions per nesting level, 236 ms with
@@ -248,7 +266,8 @@ FF accepts only conjunctions. Four encodings were measured on real problems.
   otherwise evaluated by helper actions. On localize5 with 2 worlds that is 2.2 ms, against 74 ms with helpers per world.
 * **What stays small** means at most 8 times the size of the original. Limits from 1 to unlimited were tried: below 8,
   localize5 needs helper actions and longer plans, and above 8 the problems grow without a gain. Without a limit, one
-  artificial grid of 32 × 32 places grew to 4.1 million literals; with it, it has 21 thousand.
+  artificial grid of 32 × 32 places grew to 4.1 million literals; with it, it has 21 thousand. None of the 87 problems
+  needs helper actions, which would count as steps of the classical plan.
 
 The chosen encoding is not the best everywhere. Some artificial problems were up to 1.8 times as fast with another one.
 

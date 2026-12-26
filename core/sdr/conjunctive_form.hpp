@@ -12,8 +12,10 @@
 
 namespace cpor {
 
-/// A problem rewritten so that every condition is a conjunction of literals, as in the papers and in a classical task.
-/// Its variables are the facts of the problem, under the same numbers, and some more.
+/// A problem rewritten so that every condition is a conjunction of literals, as in a classical task. Its variables are
+/// the facts of the problem, under the same numbers, and some more.
+///
+/// Deviation: SDR §2 has only such conditions. CPOR §2.1 allows any formula, but does not say how to translate it.
 ///
 /// * A disjunction in a precondition or in the goal becomes a variable that the actions keep up to date.
 /// * The condition of an effect is distributed: the action gets an effect for each term of its disjunctive normal form.
