@@ -457,7 +457,11 @@ def test_invalid_parameters_of_one_engine(make):
         make()
 
 
-@pytest.mark.parametrize("call", [CPORImpl().solve, SDRImpl], ids=["CPOR", "SDR"])
+def change_time_limit(problem: ContingentProblem, timeout: Any) -> None:
+    SDRImpl(problem).timeout = timeout
+
+
+@pytest.mark.parametrize("call", [CPORImpl().solve, SDRImpl, change_time_limit], ids=["CPOR", "SDR", "SDR later"])
 @pytest.mark.parametrize("timeout", [-1, "1", float("nan"), True])
 def test_invalid_time_limits(call, timeout):
     with pytest.raises(UPUsageError, match="timeout"):

@@ -377,13 +377,12 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
     an ActionSelectionError if they fail, and `update()` a UPUsageError for a report that does not fit the action.
     """
 
-    timeout: float | None
-    """At first that of the parameters. It may be changed between calls."""
+    _timeout: float | None
     _work: _Work
     _session: _core.SdrSession
 
     def _start(self, problem: AbstractProblem, parameters: OnlineParameters, components: Components) -> None:
-        self.timeout = parameters.timeout
+        self._timeout = parameters.timeout
         self._work = _Work(parameters, components)
 
         def session() -> _core.SdrSession:
@@ -396,6 +395,16 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
         except BaseException:
             self.destroy()
             raise
+
+    @property
+    def timeout(self) -> float | None:
+        """At first that of the parameters. It may be changed between calls."""
+        return self._timeout
+
+    @timeout.setter
+    def timeout(self, seconds: float | None) -> None:
+        _check_timeout(seconds)
+        self._timeout = seconds
 
     @property
     def metrics(self) -> dict[str, str]:
@@ -428,7 +437,7 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
 
         This is not a context manager, because its exceptions would keep alive what a task without memory has built.
         """
-        self._work.deadline.start(self.timeout)
+        self._work.deadline.start(self._timeout)
         try:
             return task()
         except Exception as error:
