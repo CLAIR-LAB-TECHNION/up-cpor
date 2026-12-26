@@ -12,9 +12,7 @@ class InitialBelief::Search {
  public:
   Search(const InitialBelief& belief, const Cnf& query)
       : facts_(belief.known_.facts()), solver_(facts_, query.variables - facts_, belief.run_->deadline) {
-    for (int p = 0; p < facts_; ++p) {
-      if (const std::optional<bool> value = belief.known_.value(p)) solver_.add_clause({Literal(p, *value)});
-    }
+    for (Literal l : belief.known_.literals()) solver_.add_clause({l});
     for (const InitialBelief* b = &belief; b != nullptr; b = b->base_.get()) add(b->added_);
     add(query);
   }

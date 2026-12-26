@@ -28,7 +28,8 @@ class Literal {
   int code_;
 };
 
-/// A set of literals over a fixed number of facts.
+/// A set of literals over a fixed number of facts. It has both literals of a fact where they contradict each other, as
+/// the known literals of a belief without a possible state can.
 class LiteralSet {
  public:
   explicit LiteralSet(int facts = 0) : codes_(2 * static_cast<std::size_t>(facts)) {}

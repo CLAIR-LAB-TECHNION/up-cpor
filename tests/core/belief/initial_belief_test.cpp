@@ -107,9 +107,12 @@ TEST_CASE("a long chain of additions needs no recursion") {
 }
 
 TEST_CASE("contradictory conditions leave no state") {
-  Problem pr = problem();
-  pr.initial.constraints.push_back(pr.formulas.conjunction({b, c}));
-  const InitialBelief belief(pr, std::make_shared<Run>());
-  CHECK_FALSE(belief.possible(pr.formulas, Formula(true)));
-  CHECK_FALSE(belief.preferred_state(pr.formulas, Formula(true), {}, {}).has_value());
+  Problem constraint = problem(), known = problem();
+  constraint.initial.constraints.push_back(constraint.formulas.conjunction({b, c}));
+  known.initial.known.insert(e);  // it is known to be false as well
+  for (const Problem& pr : {constraint, known}) {
+    const InitialBelief belief(pr, std::make_shared<Run>());
+    CHECK_FALSE(belief.possible(pr.formulas, Formula(true)));
+    CHECK_FALSE(belief.preferred_state(pr.formulas, Formula(true), {}, {}).has_value());
+  }
 }
