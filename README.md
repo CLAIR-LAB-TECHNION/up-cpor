@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # up-cpor
 
-> **Version 2 is being built on this branch.** The previous C# planner is the tag `archive/master-csharp`.
+> **Version 2 is being built on the branch `cpp-migrate`.** Until it is merged, there are no wheels, and the command that
+> builds from source needs `@cpp-migrate` at its end. The previous C# planner is the tag `archive/master-csharp`.
 
 Planners for agents that do not know everything about their initial state, for
 [unified-planning](https://github.com/aiplan4eu/unified-planning):
@@ -121,7 +122,8 @@ up-cpor-run domain.pddl problem.pddl --online --world-seed 3
 
 * **Problems.** Contingent and conformant problems with deterministic actions and exact sensing. Actions may have
   conditional effects, and conditions may be any formula with quantifiers and equality over Boolean fluents. A sensing
-  action observes one fluent and has no effects. Numbers, costs and time are not supported.
+  action observes one fluent and has no effects; CPOR §2.1 says how to split others. Numbers, costs and time are not
+  supported.
 * **Guarantee.** Every problem that has a solution and no dead ends is solved, given time and memory;
   [docs/GUARANTEE.md](docs/GUARANTEE.md) has the exact statement and the proof.
 * **No solution.** The planner cannot prove that a problem has none, and it does not search for a way around dead ends.
@@ -134,8 +136,9 @@ up-cpor-run domain.pddl problem.pddl --online --world-seed 3
 
 The engine parameter `verbosity`, from 1 to 3, reports the classical plans, the branches and the questions about what is
 known to the logger `up_cpor` and to the `output_stream` of `solve()`; `trace_path` names a file for the same as JSON.
-`result.metrics` has counters and the time of each stage. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and
-debug the code.
+`result.metrics` has counters and the time of each stage. The functions of `up_cpor.dump` show the ground problem, a plan
+graph, and what is known after a history of actions and observations. [CONTRIBUTING.md](CONTRIBUTING.md) says how to
+build, test and debug the code.
 
 [notebooks/](notebooks) has a worked example.
 

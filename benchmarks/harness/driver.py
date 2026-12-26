@@ -3,6 +3,8 @@
 
     cd benchmarks; python -m harness.driver RESULTS cpor baseline --suites problems --workers 4
 
+The configurations that start with `cpor` run the up-cpor that is installed, not the one in this repository.
+
 Every run has the folder `RESULTS/<configuration>/<problem>/seed<k>` with `run.json` (the result of `harness.run` and
 what the driver adds), `log.txt` and, if a plan was found, `verdict.json`. What exists is not done again, so an
 interrupted driver is resumed by starting it again. The same command can be started on several machines that share the

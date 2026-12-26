@@ -41,6 +41,7 @@ arguments = ["--output-stream", "output_stream.txt"]
 problems = ["blocks2"]
 seeds = 1
 
+# What the next two did is in earlier_planners.json.
 # BASELINE_DIR is a checkout of the tag `baseline/trunk` with `libcpor_core.so` built by its `build.sh` on this machine.
 [baseline]
 arguments = ["--adapter", "baseline", "--package-dir", "$BASELINE_DIR"]
