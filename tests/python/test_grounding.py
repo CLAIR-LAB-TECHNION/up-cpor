@@ -185,6 +185,7 @@ LEVELS = {
     "negated conjunction": lambda f: Not(And(f, Not(And(Q(A), R())))),
     "iff": lambda f: Iff(f, Q(A)),
     "part that occurs twice": lambda f: And(Or(f, Q(A)), Or(f, R())),
+    "conjunction that occurs twice": lambda f: And(And(f, Not(Q(A))), And(f, Not(R()))),
 }
 
 
@@ -195,9 +196,12 @@ def test_deep_formulas(level):
     for _ in range(3_000):
         formula = level(formula)
     problem.add_goal(formula)
-    core = grounding.ground(problem, Countdown(100_000)).core
-    for value in (False, True):
-        assert core.holds(core.goal, State([value, *[False] * 4])) == value
+    action = InstantaneousAction("act")
+    action.add_precondition(formula)
+    problem.add_action(action)
+    core = grounding.ground(problem, Countdown(200_000)).core
+    for value, condition in product((False, True), (core.goal, core.actions[-1].precondition)):
+        assert core.holds(condition, State([value, *[False] * 4])) == value
 
 
 def initial_states(problem: ContingentProblem) -> set[frozenset]:

@@ -3,6 +3,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 namespace cpor {
@@ -12,6 +13,7 @@ void Cnf::require(const FormulaPool& formulas, Formula f) {
   // positively, so it does no harm to make it true exactly where its formula holds.
   std::vector<std::pair<std::optional<Literal>, Formula>> pending{{std::nullopt, f}};  // (variable, its formula)
   std::map<Formula, Literal> variable_of;
+  std::set<Formula> required;  // parts of a conjunction of conjunctions
   const auto literal_of = [&](Formula part) {
     if (formulas.kind(part) == FormulaPool::Kind::Literal) return formulas.literal(part);
     const auto [entry, is_new] = variable_of.try_emplace(part, variables, true);
@@ -28,7 +30,7 @@ void Cnf::require(const FormulaPool& formulas, Formula f) {
       for (Formula part : formulas.parts(formula)) {
         if (variable) {
           clauses.push_back({~*variable, literal_of(part)});
-        } else {
+        } else if (required.insert(part).second) {
           pending.emplace_back(std::nullopt, part);
         }
       }

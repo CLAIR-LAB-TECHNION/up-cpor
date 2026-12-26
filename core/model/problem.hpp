@@ -58,7 +58,8 @@ struct Problem {
   Formula goal{true};
 };
 
-/// `f` with the names of the facts, for people. `formulas` is any pool over the facts of the problem.
+/// `f` with the names of the facts, for people. `formulas` is any pool over the facts of the problem. A conjunction or
+/// disjunction that occurs several times is written once and numbered: "((#2=(p and q) or r) and (not #2 or s))".
 std::string text(const Problem& problem, const FormulaPool& formulas, Formula f);
 
 }  // namespace cpor

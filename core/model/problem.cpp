@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "model/problem.hpp"
 
+#include <cstddef>
 #include <map>
+#include <set>
 #include <utility>
 
 namespace cpor {
@@ -26,17 +28,22 @@ void Problem::add_sensing_action(std::string name, Formula precondition, int obs
 }
 
 std::string text(const Problem& problem, const FormulaPool& formulas, Formula f) {
+  const std::vector<int> tokens = formulas.to_postfix(f);
+  std::set<int> used;  // the facts and, numbered after them, the tokens whose formulas occur again
+  for (int token : tokens) used.insert(token / 2);
   std::vector<std::string> operands;
-  for (int token : formulas.to_postfix(f)) {
-    if (token >= 0) {
-      const Literal l = Literal::from_code(token);
-      operands.push_back((l.value() ? "" : "not ") + problem.fact_names[l.fact()]);
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    if (tokens[i] >= 0) {
+      const Literal l = Literal::from_code(tokens[i]);
+      const int part = l.fact() - problem.facts();
+      const std::string name = part < 0 ? problem.fact_names[l.fact()] : "#" + std::to_string(part);
+      operands.push_back((l.value() ? "" : "not ") + name);
       continue;
     }
-    const bool conjunction = token % 2 == 0;
-    const auto count = static_cast<std::ptrdiff_t>(-2 - token) / 2;
+    const bool conjunction = tokens[i] % 2 == 0;
+    const auto count = static_cast<std::ptrdiff_t>(-2 - tokens[i]) / 2;
     const auto first = operands.end() - count;
-    std::string joined = "(";
+    std::string joined = used.count(problem.facts() + static_cast<int>(i)) > 0 ? "#" + std::to_string(i) + "=(" : "(";
     for (auto operand = first; operand != operands.end(); ++operand) {
       if (operand != first) joined += conjunction ? " and " : " or ";
       joined += *operand;

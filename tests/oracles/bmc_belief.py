@@ -138,13 +138,15 @@ def _value(literal: Literal, values: Values) -> z3.BoolRef:
 
 def _holds(problem: Problem, formula: Formula, values: Values) -> z3.BoolRef:
     stack: Values = []
+    named = [*values]  # and what each token completes
     for token in problem.postfix(formula):
         if token >= 0:
-            stack.append(_value(Literal(token // 2, token % 2 == 0), values))
-            continue
-        operands, is_disjunction = divmod(-2 - token, 2)
-        first = len(stack) - operands
-        stack[first:] = [z3.Or(stack[first:]) if is_disjunction else z3.And(stack[first:])]
+            stack.append(_value(Literal(token // 2, token % 2 == 0), named))
+        else:
+            operands, is_disjunction = divmod(-2 - token, 2)
+            first = len(stack) - operands
+            stack[first:] = [z3.Or(stack[first:]) if is_disjunction else z3.And(stack[first:])]
+        named.append(stack[-1])
     return stack[0]
 
 

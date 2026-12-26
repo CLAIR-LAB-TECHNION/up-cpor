@@ -44,10 +44,13 @@ bool conjoin(const FormulaPool& pool, std::vector<Formula> formulas, LiteralSet&
     return true;
   };
   std::vector<Formula>& disjunctions = conjunction.disjunctions;
+  std::set<Formula> added(disjunctions.begin(), disjunctions.end());
   while (!formulas.empty()) {
     const Formula f = formulas.back();
     formulas.pop_back();
-    if (pool.kind(f) == Kind::Disjunction) {
+    if (!added.insert(f).second) {
+      // Several disjunctions can come down to the same part.
+    } else if (pool.kind(f) == Kind::Disjunction) {
       disjunctions.push_back(f);
     } else if (pool.kind(f) == Kind::Conjunction) {
       for (Formula part : pool.parts(f)) formulas.push_back(part);
@@ -361,7 +364,10 @@ ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline, std
   }
 
   FormulaPool pool(facts_ + static_cast<int>(definitions_.size()));
-  const auto copy = [&](Formula f) { return pool.from_postfix(problem.formulas.to_postfix(f)); };
+  const auto copy = [&](Formula f) {
+    FormulaPool::Memo memo;
+    return pool.substitute(problem.formulas, f, [](int fact) { return Literal(fact, true); }, memo);
+  };
   for (std::optional<Conjunction>& conjunction : required) {
     if (!conjunction) continue;
     std::vector<Formula> without_variable;

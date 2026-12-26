@@ -83,6 +83,16 @@ Problem search(int places, bool in_goal) {
   return problem;
 }
 
+/// The equivalence of f0, f1 and so on, where every part of the chain occurs twice in the next one.
+Formula equivalence(FormulaPool& pool, int count) {
+  Formula all(true);
+  for (int i = 0; i < count; ++i) {
+    const Literal next(i, true);
+    all = pool.conjunction({pool.disjunction({~all, next}), pool.disjunction({all, ~next})});
+  }
+  return all;
+}
+
 /// The conjunction of (f0 or f1), (f2 or f3) and so on.
 Formula clauses(FormulaPool& pool, int count) {
   Formula all(true);
@@ -207,6 +217,37 @@ TEST_CASE("a condition with more terms than parts takes one helper operator for 
   for (const ConjunctiveForm::Operator& op : form.operators())
     applicable.push_back(satisfies(between, op.precondition));
   CHECK(applicable == std::vector<bool>{false, true, false, false, false, false});
+}
+
+TEST_CASE("formulas that share their parts are not unfolded") {
+  const auto problem_with = [](int count) {
+    Problem problem(std::vector<std::string>(static_cast<std::size_t>(count) + 1, "f"));
+    const Formula all = equivalence(problem.formulas, count);
+    problem.add_action("needs", all, {{Formula(true), Literal(0, false)}});
+    problem.add_action("reads", Formula(true), {{all, Literal(count, true)}});
+    problem.goal = ~all;
+    return problem;
+  };
+  for (std::size_t growth : {std::size_t{0}, ConjunctiveForm::kGrowth}) {
+    CAPTURE(growth);
+    CHECK(size_of(form_of(problem_with(40), growth)) < 2.1 * size_of(form_of(problem_with(20), growth)));
+  }
+}
+
+TEST_CASE("a formula that several disjunctions come down to is required once") {
+  constexpr int kDepth = 15;
+  Problem problem(std::vector<std::string>(kDepth + 3, "f"));
+  FormulaPool& pool = problem.formulas;
+  Formula f = pool.disjunction({Literal(kDepth, true), Literal(kDepth + 1, true)});
+  std::vector<Formula> all;
+  for (int i = 0; i < kDepth; ++i) {
+    const Literal shown(i, true), other(kDepth + 2, true);
+    f = pool.conjunction({pool.disjunction({shown, f}), pool.disjunction({shown, other, f})});
+    all.insert(all.end(), {~shown, ~other});
+  }
+  all.push_back(f);
+  problem.add_action("a", pool.conjunction(all), {});
+  CHECK(size_of(form_of(problem)) < 100);
 }
 
 TEST_CASE("contradictory preconditions and goals") {

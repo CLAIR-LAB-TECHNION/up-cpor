@@ -92,20 +92,21 @@ void FormulaPool::post_order(Formula f, Skip&& skip, Visit&& visit) const {
   }
 }
 
-Formula FormulaPool::substitute(Formula f, const std::function<Formula(int)>& replacement, Memo& memo) {
+Formula FormulaPool::substitute(const FormulaPool& from, Formula f, const std::function<Formula(int)>& replacement,
+                                Memo& memo) {
   const auto image = [&](Formula part) {
     const Formula of_node = memo.at(part.node());
     return part.negated() ? ~of_node : of_node;
   };
-  post_order(
+  from.post_order(
       f, [&](std::uint32_t node) { return memo.count(node) > 0; },
       [&](std::uint32_t node) {
         Formula result(true);
-        if (node >= atoms_) {
+        if (node >= from.atoms_) {
           std::vector<Formula> parts;
-          for_each_part(Formula::from_code(2 * node), [&](Formula part) { parts.push_back(image(part)); });
+          from.for_each_part(Formula::from_code(2 * node), [&](Formula part) { parts.push_back(image(part)); });
           result = conjunction(parts);
-          if (is_one_part(Formula::from_code(2 * node))) result = as_one_part(result);
+          if (from.is_one_part(Formula::from_code(2 * node))) result = as_one_part(result);
         } else if (node > 0) {
           result = replacement(static_cast<int>(node) - 1);
         }
@@ -221,22 +222,28 @@ Formula FormulaPool::from_postfix(const std::vector<int>& tokens) {
 }
 
 std::vector<int> FormulaPool::to_postfix(Formula f) const {
-  std::vector<int> reversed;  // operator before operands, last operand first
-  std::vector<Formula> stack{f};
+  std::vector<int> tokens;
+  std::unordered_map<std::uint32_t, Literal> written;       // by node: how later tokens name its conjunction
+  std::vector<std::pair<Formula, bool>> stack{{f, false}};  // (formula, operands written)
   while (!stack.empty()) {
-    const Formula g = stack.back();
+    const auto [g, operands_written] = stack.back();
     stack.pop_back();
+    const auto name = written.find(g.node());
     if (kind(g) == Kind::Literal) {
-      reversed.push_back(literal(g).code());
-      continue;
+      tokens.push_back(literal(g).code());
+    } else if (name != written.end()) {
+      tokens.push_back((g.negated() ? ~name->second : name->second).code());
+    } else if (operands_written) {
+      const int count = static_cast<int>(parts(g).size());
+      written.emplace(g.node(), Literal(facts() + static_cast<int>(tokens.size()), !g.negated()));
+      tokens.push_back(g.negated() ? disjunction_token(count) : conjunction_token(count));
+    } else {
+      stack.emplace_back(g, true);
+      const std::vector<Formula> operands = parts(g);
+      for (auto operand = operands.rbegin(); operand != operands.rend(); ++operand) stack.emplace_back(*operand, false);
     }
-    const std::vector<Formula> operands = parts(g);
-    const int count = static_cast<int>(operands.size());
-    reversed.push_back(g.negated() ? disjunction_token(count) : conjunction_token(count));
-    stack.insert(stack.end(), operands.begin(), operands.end());
   }
-  std::reverse(reversed.begin(), reversed.end());
-  return reversed;
+  return tokens;
 }
 
 void FormulaPool::truncate(std::size_t size) {

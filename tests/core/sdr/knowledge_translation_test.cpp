@@ -358,7 +358,8 @@ TEST_CASE("random problems: the plans of the task are those of the definition, w
     FormulaPool pool(facts);  // formulas do not use the last two facts
     const auto formula = [&] {
       const Formula f = random_formula(pool, rng, rng.below(4), rng.coin());
-      return problem.formulas.from_postfix(pool.to_postfix(f));
+      FormulaPool::Memo memo;
+      return problem.formulas.substitute(pool, f, [](int fact) { return Literal(fact, true); }, memo);
     };
     for (std::uint64_t a = 0, n = 2 + rng.below(2); a < n; ++a) {
       std::vector<Effect> effects;

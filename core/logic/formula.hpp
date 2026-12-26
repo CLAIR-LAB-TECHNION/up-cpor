@@ -41,7 +41,7 @@ class Formula {
   std::uint32_t code_;
 };
 
-/// Formulas in negation normal form, stored once each. No operation recurses over a formula.
+/// Formulas in negation normal form, stored once each. No operation recurses over a formula or visits a part twice.
 class FormulaPool {
  public:
   enum class Kind { Constant, Literal, Conjunction, Disjunction };
@@ -69,7 +69,11 @@ class FormulaPool {
   Formula as_one_part(Formula f);
 
   /// Replaces every fact p by replacement(p).
-  Formula substitute(Formula f, const std::function<Formula(int)>& replacement, Memo& memo);
+  Formula substitute(Formula f, const std::function<Formula(int)>& replacement, Memo& memo) {
+    return substitute(*this, f, replacement, memo);
+  }
+  /// The same for a formula of the pool `from`. The replacements and the result are formulas of this pool.
+  Formula substitute(const FormulaPool& from, Formula f, const std::function<Formula(int)>& replacement, Memo& memo);
   /// Replaces the facts whose value is in `known` by that value.
   Formula simplify(Formula f, const LiteralSet& known, Memo& memo);
   Formula simplify(Formula f, const LiteralSet& known) {
@@ -93,7 +97,7 @@ class FormulaPool {
   static constexpr int disjunction_token(int operands) { return -3 - 2 * operands; }
   /// Throws std::invalid_argument if the tokens are not one formula over the facts of the pool.
   Formula from_postfix(const std::vector<int>& tokens);
-  /// Writes a part every time it occurs.
+  /// Writes a conjunction or disjunction once, however often it or its negation occurs in `f`.
   std::vector<int> to_postfix(Formula f) const;
 
   /// The number of nodes. truncate() forgets the nodes added after the pool had `size` nodes, and with them

@@ -115,9 +115,9 @@ TEST_CASE("wrong yes-or-no answers of a belief are caught") {
   CHECK_THROWS_WITH_AS(example.check<Contradictory>().consistent(),
                        "consistent() is false, but should be true; history: none", std::logic_error);
   CHECK_THROWS_WITH_AS(example.check<Credulous>().entails(example.p_or_r, {~r, q}),
-                       "entails(or(p, r), [not r, q]) is true, but should be false; history: none", std::logic_error);
+                       "entails((p or r), [not r, q]) is true, but should be false; history: none", std::logic_error);
   CHECK_THROWS_WITH_AS(example.check<Inattentive>().apply(0)->observe(~r)->entails(example.q_and_not_r),
-                       "entails(and(q, not r), []) is false, but should be true; history: (copy) (observe not r)",
+                       "entails((q and not r), []) is false, but should be true; history: (copy) (observe not r)",
                        std::logic_error);
 }
 

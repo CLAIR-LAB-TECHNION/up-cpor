@@ -108,6 +108,15 @@ TEST_CASE("substitution replaces both signs and is remembered by the memo") {
   CHECK(calls == 2);
 }
 
+TEST_CASE("a formula of another pool can be substituted into") {
+  FormulaPool from(3), pool(4);
+  from.conjunction({p, r});
+  const Formula f = from.disjunction({from.conjunction({p, q}), ~r});
+  FormulaPool::Memo memo;
+  const auto next = [](int fact) { return Literal(fact + 1, true); };
+  CHECK(pool.substitute(from, f, next, memo) == pool.disjunction({pool.conjunction({q, r}), Literal(3, false)}));
+}
+
 TEST_CASE("conjunctions of literals are recognised") {
   FormulaPool pool(3);
   CHECK(pool.as_literals(Formula(true)) == std::vector<Literal>{});
@@ -150,6 +159,10 @@ TEST_CASE("postfix notation names the parts that earlier tokens completed") {
         pool.conjunction({pool.disjunction({both, ~r}), pool.disjunction({~both, r})}));
   CHECK(pool.from_postfix({P, part(0, true), AND(2)}) == Formula(p));
   CHECK_THROWS_AS(pool.from_postfix({P, part(1, true), AND(2)}), std::invalid_argument);
+
+  const Formula f = pool.disjunction({both, pool.conjunction({~both, r})});
+  CHECK(pool.to_postfix(f).size() == 3 + 3 + 1);
+  CHECK(pool.from_postfix(pool.to_postfix(f)) == f);
 }
 
 TEST_CASE("truncating forgets the newer formulas only") {

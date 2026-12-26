@@ -359,8 +359,12 @@ class _Grounder:
         """
         relations: list[tuple[Sequence[FNode], _Relation]] = [((v,), self._objects_of(v.type)) for v in variables]
         conjuncts = [condition]
+        seen = set()  # a conjunction can be a part of many others
         while conjuncts:
             conjunct = conjuncts.pop()
+            if conjunct in seen:
+                continue
+            seen.add(conjunct)
             if conjunct.is_and():
                 conjuncts.extend(conjunct.args)
             elif conjunct.is_fluent_exp() and (number := self._fluents[conjunct.fluent()]) in self._possible:

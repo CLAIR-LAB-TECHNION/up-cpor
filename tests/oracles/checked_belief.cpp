@@ -18,22 +18,7 @@ std::string describe(const Problem& problem, const std::vector<Literal>& literal
   return text + "]";
 }
 
-/// Every operator before its operands.
-std::string describe(const Problem& problem, Formula f) {
-  std::vector<std::string> stack;
-  for (int token : problem.formulas.to_postfix(f)) {
-    if (token >= 0) {
-      stack.push_back(describe(problem, Literal::from_code(token)));
-      continue;
-    }
-    const auto first = stack.end() - (-2 - token) / 2;
-    std::string text = token % 2 == 0 ? "and(" : "or(";
-    for (auto operand = first; operand != stack.end(); ++operand) text += (operand == first ? "" : ", ") + *operand;
-    stack.erase(first, stack.end());
-    stack.push_back(text + ")");
-  }
-  return stack.front();
-}
+std::string describe(const Problem& problem, Formula f) { return text(problem, problem.formulas, f); }
 
 /// The facts that are true.
 std::string describe(const Problem& problem, const State& state) {

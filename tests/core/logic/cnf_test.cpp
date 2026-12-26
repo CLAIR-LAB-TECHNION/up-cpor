@@ -69,6 +69,22 @@ TEST_CASE("clauses are linear in a formula that would explode if it was distribu
   CHECK(cnf.clauses.size() == 1 + kFacts);
 }
 
+TEST_CASE("a conjunction that is a part of many others is required once") {
+  constexpr int kFacts = 40, kDepth = 15;
+  FormulaPool pool(kFacts);
+  std::vector<Formula> literals[2];
+  for (int p = 0; p < kFacts; ++p) literals[p % 2].emplace_back(Literal(p, true));
+  Formula left(true), right(true);
+  for (int i = 0; i < kDepth; ++i) {
+    const Formula both = pool.conjunction({left, right});
+    left = pool.as_one_part(pool.conjunction({both, pool.conjunction(literals[0])}));
+    right = pool.as_one_part(pool.conjunction({both, pool.conjunction(literals[1])}));
+  }
+  Cnf cnf{kFacts, {}};
+  cnf.require(pool, pool.conjunction({left, right}));
+  CHECK(cnf.clauses.size() == kFacts);
+}
+
 TEST_CASE("exactly one of the literals holds") {
   for (int count = 0; count <= 9; ++count) {
     std::vector<Literal> literals;
