@@ -22,7 +22,7 @@ void bind_cpor(py::module_& m) {
   py::class_<Requirements>(m, "Requirements")
       .def_readonly("known", &Requirements::known, kCopied)
       .def_readonly("hidden", &Requirements::hidden)
-      .def_readonly("observations", &Requirements::observations, kCopied);
+      .def_property_readonly("observations", [](const Requirements& needs) { return *needs.observations; });
 
   py::class_<CporPlanner>(m, "CporPlanner")
       .def(py::init([](OnlinePlanner planner, Belief::Ptr belief, bool continue_plan, bool reuse) {

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -9,6 +10,7 @@
 #include "cpor/plan_graph.hpp"
 #include "model/problem.hpp"
 #include "sdr/situation.hpp"
+#include "util/deadline.hpp"
 
 namespace cpor {
 
@@ -25,17 +27,20 @@ namespace cpor {
 /// leaves the observed literal in K.
 class ClosedNodes {
  public:
+  /// O: for a literal that the plan reasons about, the sets of observations each of which must prove it.
+  using Proofs = std::map<Literal, std::vector<std::vector<Literal>>>;
+
   /// What a finished plan needs to be valid in another belief.
   struct Requirements {
-    LiteralSet known;         // K: literals that must be known
-    std::vector<int> hidden;  // H: facts that the plan learns, in ascending order
-    /// O: for a literal that the plan reasons about, the sets of observations each of which must prove it.
-    std::map<Literal, std::vector<std::vector<Literal>>> observations;
+    LiteralSet known;                            // K: literals that must be known
+    std::vector<int> hidden;                     // H: facts that the plan learns, in ascending order
+    std::shared_ptr<const Proofs> observations;  // shared with the next node unless the action is a sensing one
   };
 
   static bool applies_to(const Problem& problem);
 
-  explicit ClosedNodes(const Problem& problem);
+  /// The deadline is that of all calls.
+  ClosedNodes(const Problem& problem, Deadline& deadline);
 
   /// Records a new node of the graph, the node it was attached to (or -1) and F(n), the literals that were known
   /// when its action was chosen. Nodes are added in the order of their numbers.
@@ -67,6 +72,7 @@ class ClosedNodes {
   bool is_served_by(const Situation& situation, const LiteralSet& known, const Requirements& needs) const;
 
   const Problem& problem_;
+  Deadline& deadline_;
   Requirements goal_;
   std::vector<int> component_;  // facts with equal numbers are connected by initial constraints
   std::vector<Node> nodes_;

@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -48,6 +49,8 @@ struct Fixture {
 
   std::shared_ptr<Problem> problem;
   PlanGraph graph;
+  int polls = 0;
+  Deadline deadline{[this] { ++polls; }, std::chrono::milliseconds(0)};
 };
 
 }  // namespace
@@ -74,7 +77,7 @@ TEST_CASE("an action needs its precondition and what the rest needs except its e
   for (Literal l : {p, ~q, r}) f.problem->initial.known.insert(l);
   const int a = f.act(p, {q, ~p});
   f.problem->goal = f.problem->formulas.conjunction({q, ~p, r});
-  ClosedNodes closed(*f.problem);
+  ClosedNodes closed(*f.problem, f.deadline);
   const int n = f.node(closed, -1, a, f.situation());
   CHECK_FALSE(closed.requirements(n));
   CHECK_FALSE(closed.find(f.situation()));
@@ -83,7 +86,7 @@ TEST_CASE("an action needs its precondition and what the rest needs except its e
   REQUIRE(closed.requirements(n));
   CHECK(closed.requirements(n)->known.literals() == std::vector<Literal>{p, r});
   CHECK(closed.requirements(n)->hidden.empty());
-  CHECK(closed.requirements(n)->observations.empty());
+  CHECK(closed.requirements(n)->observations->empty());
   CHECK(closed.find(f.situation()) == n);
   CHECK_FALSE(closed.find(f.situation().after(*f.problem, a)));  // p is not known there
 }
@@ -100,7 +103,7 @@ TEST_CASE("the doors of CPOR Example 5.2") {
   const auto through = [&](Literal door) { return x.act(x.problem->formulas.conjunction({at, door}), {up, ~at}); };
   const int go_d = through(d), go_e = through(e), go_f = through(f);
 
-  ClosedNodes closed(*x.problem);
+  ClosedNodes closed(*x.problem, x.deadline);
   const Situation start = x.situation(), s0 = start.after(*x.problem, climb), locked = s0.after(~d);
   const int root = x.node(closed, -1, climb, start);
   const int first = x.node(closed, root, try_d, s0);
@@ -121,18 +124,20 @@ TEST_CASE("the doors of CPOR Example 5.2") {
   const auto& needs = *closed.requirements(second);
   CHECK(needs.known.literals() == std::vector<Literal>{at});
   CHECK(needs.hidden == std::vector<int>{1, 2});
-  CHECK(needs.observations.size() == 1);
-  CHECK(needs.observations.at(f) == Sets{{~e}});
+  CHECK(needs.observations->size() == 1);
+  CHECK(needs.observations->at(f) == Sets{{~e}});
   CHECK(closed.find(locked) == second);
   CHECK_FALSE(closed.find(s0));  // d may be unlocked, so that e is locked does not prove f
   CHECK_FALSE(closed.find(start.after(~d)));
 
+  x.polls = 0;
   finish(via_d);
+  CHECK(x.polls == 3 + 1);  // it closes three nodes, and there is one set of observations
   CHECK(closed.requirements(first)->known.literals() == std::vector<Literal>{at});
   CHECK(closed.requirements(root)->known.literals() == std::vector<Literal>{below});
   for (int node : {first, root}) {
     CHECK(closed.requirements(node)->hidden == std::vector<int>{0, 1, 2});
-    CHECK(closed.requirements(node)->observations.at(f) == Sets{{~d, ~e}});
+    CHECK(closed.requirements(node)->observations->at(f) == Sets{{~d, ~e}});
   }
   CHECK(closed.find(start) == root);
   CHECK(closed.find(s0) == first);
@@ -151,7 +156,7 @@ TEST_CASE("a plan is reused only where its observations prove the same") {
   const int sense_q = x.sense(q), sense_r = x.sense(r), sense_s = x.sense(s);
   const int finish = x.act(p, {done}), without_r = x.act(~r, {done}), without_s = x.act(~s, {done});
 
-  ClosedNodes closed(*x.problem);
+  ClosedNodes closed(*x.problem, x.deadline);
   const Situation with_c = x.situation().after(c);
   const int root = x.node(closed, -1, sense_q, with_c);
   std::vector<int> leaves;
@@ -173,7 +178,7 @@ TEST_CASE("a plan is reused only where its observations prove the same") {
   }
   for (int leaf : leaves) closed.successor_closed(x.graph, leaf);
 
-  CHECK(closed.requirements(root)->observations.at(p) == Sets{{~q, s}, {q, r}});
+  CHECK(closed.requirements(root)->observations->at(p) == Sets{{~q, s}, {q, r}});
   CHECK(closed.find(with_c) == root);
   CHECK_FALSE(closed.find(x.situation().after(~c)));
   CHECK_FALSE(closed.find(x.situation()));
@@ -189,7 +194,7 @@ TEST_CASE("both outcomes of a sensing action count if they lead to the same node
   x.problem->initial.constraints = {pool.disjunction({~c, ~r, p}), pool.disjunction({~q, ~r, p})};
   x.problem->goal = done;
   const int sense_q = x.sense(q), sense_r = x.sense(r), finish = x.act(p, {done}), without_r = x.act(~r, {done});
-  ClosedNodes closed(*x.problem);
+  ClosedNodes closed(*x.problem, x.deadline);
   const Situation with_c = x.situation().after(c), with_q = with_c.after(q);
   const int root = x.node(closed, -1, sense_q, with_c);
   const int shared = x.node(closed, root, sense_r, with_q);
@@ -201,7 +206,7 @@ TEST_CASE("both outcomes of a sensing action count if they lead to the same node
     x.graph.nodes[leaf].next[0] = kGoal;
     closed.successor_closed(x.graph, leaf);
   }
-  CHECK(closed.requirements(root)->observations.at(p) == Sets{{~q, r}, {q, r}});
+  CHECK(closed.requirements(root)->observations->at(p) == Sets{{~q, r}, {q, r}});
   CHECK(closed.find(with_c) == shared);
   CHECK_FALSE(closed.find(x.situation().after(~c)));
 }
@@ -216,7 +221,7 @@ TEST_CASE("only the smallest observation sets are kept, and observations about o
                                       x.problem->formulas.disjunction({~a, c, p})};
     x.problem->goal = p;
     const int sense_a = x.sense(a), sense_b = x.sense(b), sense_c = x.sense(c), make = x.act(always, {p});
-    ClosedNodes closed(*x.problem);
+    ClosedNodes closed(*x.problem, x.deadline);
     std::vector<int> last;
     const auto by_a = [&](int parent, const Situation& at) {
       const int look = x.node(closed, parent, sense_a, at);
@@ -235,11 +240,11 @@ TEST_CASE("only the smallest observation sets are kept, and observations about o
       x.graph.nodes[n].next[0] = kGoal;
       closed.successor_closed(x.graph, n);
     }
-    CHECK(closed.requirements(by_c)->observations.at(p) == Sets{{a, ~c}, {a, c}});
+    CHECK(closed.requirements(by_c)->observations->at(p) == Sets{{a, ~c}, {a, c}});
     const auto& needs = *closed.requirements(root);
     CHECK(needs.known.literals().empty());
     CHECK(needs.hidden == std::vector<int>{0, 1, 2, 3});
-    CHECK(needs.observations.at(p) == Sets{{a}});
+    CHECK(needs.observations->at(p) == Sets{{a}});
     CHECK(closed.find(s0.after(b)) == last.front());  // its plan needs nothing
   }
 }
@@ -250,7 +255,7 @@ TEST_CASE("a hidden fact that an action has set is no longer hidden") {
   Fixture x({"p", "q"});
   x.problem->goal = x.problem->formulas.conjunction({p, q});
   const int sense_q = x.sense(q), set_p = x.act(always, {p}), set_q = x.act(always, {q});
-  ClosedNodes closed(*x.problem);
+  ClosedNodes closed(*x.problem, x.deadline);
   const Situation s0 = x.situation(), s1 = s0.after(*x.problem, set_p);
   const int first = x.node(closed, -1, set_p, s0);
   const int look = x.node(closed, first, sense_q, s1);
@@ -274,7 +279,7 @@ TEST_CASE("a needed literal that is known without being recorded is treated as r
   x.problem->initial.constraints = {x.problem->formulas.disjunction({p, q}), x.problem->formulas.disjunction({p, ~q})};
   x.problem->goal = done;
   const int sense_q = x.sense(q), finish = x.act(p, {done});
-  ClosedNodes closed(*x.problem);
+  ClosedNodes closed(*x.problem, x.deadline);
   const Situation s0 = x.situation();
   x.graph.nodes.push_back({sense_q});
   closed.add(0, -1, LiteralSet(3));
@@ -286,5 +291,5 @@ TEST_CASE("a needed literal that is known without being recorded is treated as r
   for (int n : {1, 2}) closed.successor_closed(x.graph, n);
   CHECK(closed.requirements(0)->known.literals().empty());
   CHECK(closed.requirements(0)->hidden == std::vector<int>{0, 1});
-  CHECK(closed.requirements(0)->observations.at(p) == Sets{{~q}, {q}});
+  CHECK(closed.requirements(0)->observations->at(p) == Sets{{~q}, {q}});
 }

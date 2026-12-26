@@ -56,7 +56,8 @@ bool ClosedNodes::applies_to(const Problem& problem) {
          });
 }
 
-ClosedNodes::ClosedNodes(const Problem& problem) : problem_(problem), goal_{LiteralSet(problem.facts()), {}, {}} {
+ClosedNodes::ClosedNodes(const Problem& problem, Deadline& deadline)
+    : problem_(problem), deadline_(deadline), goal_{LiteralSet(problem.facts()), {}, std::make_shared<Proofs>()} {
   for (Literal l : literals_of(problem.goal)) goal_.known.insert(l);
   std::vector<std::vector<int>> groups;
   for (Formula constraint : problem.initial.constraints) groups.push_back(problem.formulas.facts_of(constraint));
@@ -86,6 +87,7 @@ const ClosedNodes::Requirements& ClosedNodes::of_successor(int successor) const 
 
 void ClosedNodes::successor_closed(const PlanGraph& graph, int node) {
   for (int n = node; n >= 0; n = nodes_[n].parent) {
+    deadline_.check();
     const Action& action = problem_.actions[graph.nodes[n].action];
     const auto [first, second] = graph.nodes[n].next;
     if (!is_closed(first) || (action.observed && !is_closed(second))) return;
@@ -108,15 +110,21 @@ ClosedNodes::Requirements ClosedNodes::after_sensing(const Node& node, const Act
                                                      const Requirements& if_false, const Requirements& if_true) const {
   Requirements result{LiteralSet(problem_.facts()), {}, {}};
   std::set<int> hidden{*action.observed};
+  Proofs proofs;
   for (bool value : {false, true}) {
     const Requirements& next = value ? if_true : if_false;
     const Literal observed(*action.observed, value);
     const auto relevant = [&](Literal l) { return component_[l.fact()] == component_[observed.fact()]; };
     hidden.insert(next.hidden.begin(), next.hidden.end());
-    for (const auto& [literal, sets] : next.observations) {
+    for (const auto& [literal, sets] : *next.observations) {
       for (Observations set : sets) {
-        if (relevant(literal)) set.insert(std::upper_bound(set.begin(), set.end(), observed), observed);
-        add_minimal(result.observations[literal], std::move(set));
+        deadline_.check();
+        if (relevant(literal)) {  // no such set contains another one: they were minimal, or have opposite observations
+          set.insert(std::upper_bound(set.begin(), set.end(), observed), observed);
+          proofs[literal].push_back(std::move(set));
+        } else {
+          add_minimal(proofs[literal], std::move(set));
+        }
       }
     }
     for (Literal l : next.known.literals()) {
@@ -125,12 +133,13 @@ ClosedNodes::Requirements ClosedNodes::after_sensing(const Node& node, const Act
         result.known.insert(l);
       } else {  // it follows from the observation
         hidden.insert(l.fact());
-        add_minimal(result.observations[l], {observed});
+        add_minimal(proofs[l], {observed});
       }
     }
   }
   for (Literal l : literals_of(action.precondition)) result.known.insert(l);
   result.hidden.assign(hidden.begin(), hidden.end());
+  result.observations = std::make_shared<Proofs>(std::move(proofs));
   return result;
 }
 
@@ -147,7 +156,7 @@ bool ClosedNodes::is_served_by(const Situation& situation, const LiteralSet& kno
   for (int fact : needs.hidden) {
     if (known.contains({fact, true}) || known.contains({fact, false})) return false;
   }
-  for (const auto& [literal, sets] : needs.observations) {
+  for (const auto& [literal, sets] : *needs.observations) {
     for (const Observations& set : sets) {
       if (!situation.knows(problem_, literal, set)) return false;
     }
