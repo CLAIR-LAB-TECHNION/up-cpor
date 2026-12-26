@@ -180,7 +180,7 @@ checklist = [
 
 [[item]]
 id = "5-deviations"
-title = "The `Deviation:` notes and the scope section of the README name every departure from the papers, with its reason and effect; half the points if some that change behaviour are missing"
+title = "The `Deviation:` notes and the scope section of the README name every departure from the papers, and docs/DECISIONS.md gives its reason and effect; half the points if some that change behaviour are missing"
 points = 3
 
 # 6. Integration with unified-planning: 10 points
