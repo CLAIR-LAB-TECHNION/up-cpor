@@ -9,7 +9,11 @@ from up_cpor.engine import DEFAULT_COMPONENTS, Components
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption("--all-problems", action="store_true", help="run all benchmark problems, not only the small ones")
+    parser.addoption(
+        "--all-problems",
+        action="store_true",
+        help="also run what takes long: the large benchmark problems, more engines and many more random problems",
+    )
     parser.addoption(
         "--check-components",
         action="store_true",
