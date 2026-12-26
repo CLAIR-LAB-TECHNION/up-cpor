@@ -142,7 +142,7 @@ class Helper {
         next += std::max<ssize_t>(::send(socket_.number, next, static_cast<std::size_t>(end - next), kSendFlags), 0);
       }
       if (events.revents & ~POLLOUT) {
-        std::array<char, 65536> buffer;
+        std::array<char, 4096> buffer;
         const ssize_t count = ::recv(socket_.number, buffer.data(), buffer.size(), 0);
         if (count > 0) reply.insert(reply.end(), buffer.data(), buffer.data() + count);
         if (count == 0 || (count < 0 && errno == ECONNRESET)) return reply;

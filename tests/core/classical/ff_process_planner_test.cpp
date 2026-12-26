@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/small_stack.hpp"
 #include "util/rng.hpp"
 
 using namespace cpor;
@@ -129,6 +130,10 @@ TEST_CASE("an operator that only deletes can be needed") {
 TEST_CASE("a fact that one effect deletes and another one adds stays true") {
   const ClassicalTask task{3, {0, 1}, {0, 2}, {{{0}, {{{}, {0, 2}, {}}, {{1}, {}, {0}}}}}};
   CHECK(solve(task).plan == std::vector<int>{0});
+}
+
+TEST_CASE("a call needs little of the caller's stack") {
+  on_small_stack(64, [] { CHECK(solve({1, {}, {0}, {{{}, {{{}, {0}, {}}}}}}).plan == std::vector<int>{0}); });
 }
 
 TEST_CASE("FF agrees with an exhaustive search on random tasks, several helpers at a time") {
