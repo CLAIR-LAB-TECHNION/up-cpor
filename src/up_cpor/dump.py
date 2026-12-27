@@ -74,10 +74,10 @@ def plan_graph(core: _core.Problem, graph: _core.PlanGraph, deadline: _core.Dead
     deadline = deadline or _core.Run().deadline
     special = {_core.PlanGraph.GOAL: "goal", _core.PlanGraph.OPEN: "open"}
     nodes = []
-    for number, node in enumerate(graph):
+    for number, (chosen, *successors) in enumerate(graph.nodes.tolist()):
         deadline.check()
-        action = core.action(node.action)
-        after = [special.get(successor, successor) for successor in node.next]
+        action = core.action(chosen)
+        after = [special.get(successor, successor) for successor in successors]
         entry: dict[str, Any] = {"node": number, "action": action.name}
         if action.observed is None:
             entry["next"] = after[0]

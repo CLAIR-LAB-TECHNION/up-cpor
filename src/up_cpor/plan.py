@@ -28,14 +28,15 @@ def contingent_plan(graph: _core.PlanGraph, problem: GroundProblem, deadline: _c
 
 def _rows(graph: _core.PlanGraph, problem: GroundProblem, deadline: _core.Deadline) -> Iterator[Row]:
     """The nodes of a finished graph, each after its successors."""
+    steps = graph.nodes
     rows: dict[int, int] = {}
     # No function or generator is made per node, because the process may crash if there is no memory for it:
     # https://github.com/python/cpython/issues/122752
-    for number in _successors_first(graph.root, lambda n: [after for after in graph[n].next if after >= 0], int):
+    order = _successors_first(graph.root, lambda n: [after for after in (steps[n, 1], steps[n, 2]) if after >= 0], int)
+    for number in order:
         deadline.check()
-        step = graph[number]
-        instance = problem.actions[step.action]
-        after = zip(possible_values(instance), step.next, strict=False)
+        instance = problem.actions[steps[number, 0]]
+        after = zip(possible_values(instance), (steps[number, 1], steps[number, 2]), strict=False)
         rows[number] = len(rows)
         yield instance, {value: rows[n] for value, n in after if n != _core.PlanGraph.GOAL}
 

@@ -10,13 +10,18 @@ namespace py = pybind11;
 namespace cpor::bindings {
 
 void bind_cpor(py::module_& m) {
-  py::class_<PlanGraph> graph(m, "PlanGraph");
-  py::class_<PlanGraph::Node>(graph, "Node")
-      .def_readonly("action", &PlanGraph::Node::action)
-      .def_readonly("next", &PlanGraph::Node::next);
-  graph.def_readonly("root", &PlanGraph::root)
-      .def("__len__", [](const PlanGraph& g) { return g.nodes.size(); })
-      .def("__getitem__", [](const PlanGraph& g, std::size_t node) { return g.nodes.at(node); });
+  // Python reads the nodes as numbers from a memoryview, with a row for each: the action and next. If it got an object
+  // for every node and the memory ran out, the process could end.
+  static_assert(sizeof(PlanGraph::Node) == 3 * sizeof(int));
+  py::class_<PlanGraph> graph(m, "PlanGraph", py::buffer_protocol());
+  graph
+      .def_buffer([](PlanGraph& g) {
+        return py::buffer_info(reinterpret_cast<int*>(g.nodes.data()), {g.nodes.size(), std::size_t{3}},
+                               {sizeof(PlanGraph::Node), sizeof(int)}, /*readonly=*/true);
+      })
+      .def_property_readonly("nodes", [](const py::object& g) { return py::memoryview(g); })
+      .def_readonly("root", &PlanGraph::root)
+      .def("__len__", [](const PlanGraph& g) { return g.nodes.size(); });
   graph.attr("GOAL") = PlanGraph::kGoal;
   graph.attr("OPEN") = PlanGraph::kOpen;
 

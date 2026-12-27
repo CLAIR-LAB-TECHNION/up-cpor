@@ -47,19 +47,13 @@ def instances(of: ContingentProblem) -> list[ActionInstance]:
     return actions + [ActionInstance(of.action("look"), [o]) for o in objects[:2]]
 
 
-class Graph(list):
-    """The nodes of a plan graph, and the number of the first one."""
-
-    root = 0
-
-
 def exported(
     steps: list[tuple[int, int, int]], of: ContingentProblem | None = None, root: int = 0, deadline: Any = None
 ) -> Any:
     """The plan of a graph whose nodes are given as an action and the successors after False and after True."""
     of = of or problem()
-    graph = Graph(SimpleNamespace(action=a, next=[n, m]) for a, n, m in steps)
-    graph.root = root
+    numbers = {(row, column): number for row, step in enumerate(steps) for column, number in enumerate(step)}
+    graph = SimpleNamespace(root=root, nodes=numbers)
     return contingent_plan(graph, GroundProblem(of, None, [], instances(of), {}), deadline or _core.Run().deadline)
 
 
@@ -161,7 +155,7 @@ def test_the_export_makes_no_function_per_node():
     finally:
         monitoring.set_events(tool, 0)
         monitoring.free_tool_id(tool)
-    assert sorted(code.co_name for code in makers) == ["_rows", "exported"]
+    assert sorted(code.co_name for code in makers) == ["_rows"]
 
 
 STEPS = [(6, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)]

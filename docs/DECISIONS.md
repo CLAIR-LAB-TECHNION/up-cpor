@@ -486,10 +486,14 @@ variants SDR-Obs and SDR-SR are optional in the paper, and nothing measured here
   time limit, and a call from a log handler would wait for ever.
 * **Plan nodes visit shared parts once.** unified-planning's own printing and hashing unfold them. An earlier doors15
   plan with 607 nodes has 1.4 billion when unfolded.
-* **Memory.** The planner answers `MEMOUT` instead of ending the process. This was tested with more than 4,000 runs
-  under limits. Rare cases remain at the very edge of a limit: pybind11 can end the process if there is no memory to
-  register an object that Python gets (2 of about 2,100 cases), which only a change of pybind11 can repair; and a
-  following solve can answer `MEMOUT` again.
+* **Memory.** The planner answers `MEMOUT` instead of ending the process. It did so in all of 87,000 solves that ran
+  out of memory under random limits, with Python 3.12. Rare cases remain at the very edge of a limit:
+  * pybind11 can end the process if there is no memory to register an object that Python gets, which only a change of
+    pybind11 can repair. The export therefore reads the plan graph as numbers. With an object for every node, 167 of
+    81,000 exports that ran out of memory ended the process of a test build.
+  * A following solve can answer `MEMOUT` again: after fewer than 1 of 150 solves that had some megabytes, and after 1
+    of 18 that had less than one. Not all freed memory can be given back to the system, which may then have none left to
+    start the classical planner.
 
 ## Dependencies and packaging
 
