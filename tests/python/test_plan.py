@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Contingent plans made from plan graphs, and what unified-planning does with them."""
 
-import gc
 import pickle
 import sys
-import weakref
 from collections import OrderedDict
 from dis import opname
 from types import CodeType, SimpleNamespace
@@ -20,7 +18,6 @@ from unified_planning.plans import ActionInstance, ContingentPlan, ContingentPla
 from unified_planning.shortcuts import BoolType
 
 from up_cpor import _core
-from up_cpor import plan as plan_module
 from up_cpor.grounding import GroundProblem
 from up_cpor.plan import PlanNode, contingent_plan
 
@@ -116,24 +113,32 @@ def test_the_deadline_stops_the_export():
         exported([(0, GOAL, OPEN)], deadline=run.deadline)
 
 
-def test_the_nodes_of_a_failed_export_do_not_keep_each_other(monkeypatch):
-    """Python frees a chain of them recursively, and ends the process if there is no memory for the stack."""
-    nodes = []
-
-    def recorded(*arguments):
-        nodes.append(PlanNode(*arguments))
-        return nodes[-1]
-
-    monkeypatch.setattr(plan_module, "PlanNode", recorded)
-    with pytest.raises(MemoryError):
-        exported(
-            [(0, 1, OPEN), (0, 2, OPEN), (0, GOAL, OPEN)],
-            deadline=Mock(check=Mock(side_effect=[None, None, MemoryError])),
-        )
-    last, _ = map(weakref.ref, nodes)
-    del nodes[0]
-    gc.collect()
-    assert last() is None
+@pytest.mark.parametrize(
+    "script",
+    [
+        "plan = exported(STEPS); limit_memory(0); del plan",
+        "node = exported(STEPS).root_node.children[0][1]; limit_memory(0); del node",
+        """
+def check(checks=iter(STEPS[1:])):
+    if next(checks, None) is None:
+        limit_memory(0)
+        raise MemoryError
+try:
+    exported(STEPS, deadline=Mock(check=check))
+except MemoryError:
+    pass
+""",
+    ],
+    ids=["plan", "later node", "failed export"],
+)
+def test_a_long_plan_is_freed_without_memory_for_a_larger_stack(output_of, script):
+    """Python may free a chain of objects recursively."""
+    output_of(f"""
+from unittest.mock import Mock
+from python.test_plan import GOAL, OPEN, exported
+STEPS = [*[(0, i, OPEN) for i in range(1, 4000)], (0, GOAL, OPEN)]
+{script}
+""")
 
 
 def test_the_export_makes_no_function_per_node():
@@ -156,7 +161,7 @@ def test_the_export_makes_no_function_per_node():
     finally:
         monitoring.set_events(tool, 0)
         monitoring.free_tool_id(tool)
-    assert sorted(code.co_name for code in makers) == ["contingent_plan", "exported"]
+    assert sorted(code.co_name for code in makers) == ["_rows", "exported"]
 
 
 STEPS = [(6, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)]
@@ -237,6 +242,8 @@ def test_actions_are_replaced_and_removed():
     )
     assert replaced == exported([(6, 2, 1), (7, GOAL, 2), (1, GOAL, OPEN)], other)
     assert replaced.root_node.children[0][1] is replaced.root_node.children[1][1].children[0][1]
+    longer = exported([*STEPS, (2, 0, OPEN)], of, root=len(STEPS))
+    assert longer.replace_action_instances(lambda a: None if a.action.name == "act2" else a) == plan
     for removed in ("look", "act1"):  # it would be open what comes next
         with pytest.raises(UPUsageError, match=removed):
             plan.replace_action_instances(lambda a, name=removed: None if a.action.name == name else a)

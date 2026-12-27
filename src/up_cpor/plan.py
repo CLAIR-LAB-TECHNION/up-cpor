@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Plan graphs of the core as contingent plans of unified-planning."""
 
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from typing import Any, TypeVar
 
 from unified_planning.exceptions import UPUsageError
@@ -12,6 +12,7 @@ from up_cpor import _core
 from up_cpor.grounding import GroundProblem, observation, possible_values
 
 T = TypeVar("T")
+Row = tuple[ActionInstance, dict[bool | None, int]]  # what to do at a node, and the rows of its successors
 
 
 def contingent_plan(graph: _core.PlanGraph, problem: GroundProblem, deadline: _core.Deadline) -> ContingentPlan:
@@ -22,22 +23,21 @@ def contingent_plan(graph: _core.PlanGraph, problem: GroundProblem, deadline: _c
     environment = problem.original.environment
     if graph.root == _core.PlanGraph.GOAL:
         return ContingentPlan(None, environment)
-    nodes: dict[int, PlanNode] = {}
+    return ContingentPlan(_from_rows(_rows(graph, problem, deadline)), environment)
+
+
+def _rows(graph: _core.PlanGraph, problem: GroundProblem, deadline: _core.Deadline) -> Iterator[Row]:
+    """The nodes of a finished graph, each after its successors."""
+    rows: dict[int, int] = {}
     # No function or generator is made per node, because the process may crash if there is no memory for it:
     # https://github.com/python/cpython/issues/122752
-    try:
-        for number in _successors_first(graph.root, lambda n: [after for after in graph[n].next if after >= 0], int):
-            deadline.check()
-            step = graph[number]
-            instance = problem.actions[step.action]
-            after = zip(possible_values(instance), step.next, strict=False)
-            nodes[number] = PlanNode(instance, {value: nodes[n] for value, n in after if n != _core.PlanGraph.GOAL})
-    except BaseException:
-        # Python frees a chain of nodes recursively, but without memory the stack may not grow.
-        for node in nodes.values():
-            node.unlink()
-        raise
-    return ContingentPlan(nodes[graph.root], environment)
+    for number in _successors_first(graph.root, lambda n: [after for after in graph[n].next if after >= 0], int):
+        deadline.check()
+        step = graph[number]
+        instance = problem.actions[step.action]
+        after = zip(possible_values(instance), step.next, strict=False)
+        rows[number] = len(rows)
+        yield instance, {value: rows[n] for value, n in after if n != _core.PlanGraph.GOAL}
 
 
 class PlanNode(ContingentPlanNode):
@@ -45,6 +45,8 @@ class PlanNode(ContingentPlanNode):
 
     It is made after its successors and cannot be changed. No method recurses or visits a shared node more than once.
     """
+
+    __slots__ = ("_children", "_successors")  # released before the other attributes: see _from_rows()
 
     def __init__(self, action_instance: ActionInstance, successors: Mapping[bool | None, "PlanNode"]):
         """
@@ -59,16 +61,12 @@ class PlanNode(ContingentPlanNode):
         parts = frozenset([(value, node._digest) for value, node in successors.items()])
         # Collides less, and does not depend on the action's definition, which the user may still change.
         self._digest: int = hash((action_instance.action.name, action_instance.actual_parameters, parts))
+        self._earlier: tuple[list[PlanNode], ...] = ()
 
     @property
     def children(self) -> list[tuple[dict[FNode, FNode], ContingentPlanNode]]:
         """The observations with the nodes that follow them. The list and the observations are copies."""
         return [(dict(observed), node) for observed, node in self._children]
-
-    def unlink(self) -> None:
-        """Forgets the successors of a node that is not needed any more."""
-        self._successors.clear()
-        self._children.clear()
 
     def add_child(self, observation: dict[FNode, FNode], node: ContingentPlanNode) -> None:
         raise UPUsageError("a node of a finished plan cannot be changed")
@@ -76,17 +74,19 @@ class PlanNode(ContingentPlanNode):
     def replace_action_instances(
         self, replace_function: Callable[[ActionInstance], ActionInstance | None]
     ) -> "PlanNode":
-        replaced: dict[int, PlanNode] = {}
+        rows: list[Row] = []
+        numbers: dict[int, int] = {}
         for node in self._nodes():
-            successors = {value: replaced[id(successor)] for value, successor in node._successors.items()}
+            successors = {value: numbers[id(successor)] for value, successor in node._successors.items()}
             instance = replace_function(node.action_instance)
             if instance is not None:
-                replaced[id(node)] = PlanNode(instance, successors)
+                numbers[id(node)] = len(rows)
+                rows.append((instance, successors))
             elif None in successors:
-                replaced[id(node)] = successors[None]
+                numbers[id(node)] = successors[None]
             else:
                 raise UPUsageError(f"{node.action_instance} cannot be removed: it is a sensing action or the last one")
-        return replaced[id(self)]
+        return _from_rows(rows)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ContingentPlanNode) or (isinstance(other, PlanNode) and self._digest != other._digest):
@@ -125,11 +125,20 @@ class PlanNode(ContingentPlanNode):
         return _successors_first(self, lambda node: node._successors.values(), id)
 
 
-def _from_rows(rows: list[tuple[ActionInstance, dict[bool | None, int]]]) -> PlanNode:
-    """The last node of a list that gives the numbers of the successors of every node, which come before it."""
+def _from_rows(rows: Iterable[Row]) -> PlanNode:
+    """The node of the last row. Every row comes after those of its successors.
+
+    Python 3.13 and later free a chain of objects recursively, which ends the process if the stack is small, or if there
+    is no memory for it to grow. So every node also keeps the parts of 100 nodes that are complete when it is made, and
+    releases them after its successors: only nodes of one part are freed recursively, and the parts one by one.
+    """
     nodes: list[PlanNode] = []
+    parts: tuple[list[PlanNode], ...] = ()
     for instance, successors in rows:
-        nodes.append(PlanNode(instance, {value: nodes[number] for value, number in successors.items()}))
+        if nodes and len(nodes) % 100 == 0:
+            parts = (*parts, nodes[-100:])
+        nodes.append(PlanNode(instance, {value: nodes[row] for value, row in successors.items()}))
+        nodes[-1]._earlier = parts
     return nodes[-1]
 
 
