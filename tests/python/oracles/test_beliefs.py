@@ -112,7 +112,7 @@ def test_worlds_are_enumerated_by_excluding_the_ones_already_found(belief_of):
         {room1.fact, 4},
         {room1.fact, 4, 5},
     ]
-    assert len({world.current for world in found}) == 2
+    assert len({tuple(world.current) for world in found}) == 2
     assert initially_true(belief.world([room1])) == {room1.fact}
     assert initially_true(belief.world([room3])) == {room2.fact}
 

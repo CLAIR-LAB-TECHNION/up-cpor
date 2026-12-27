@@ -12,7 +12,7 @@ namespace cpor {
 /// A fixed-size set of small integers. A number beyond the size throws std::out_of_range.
 class BitSet {
  public:
-  explicit BitSet(std::size_t size = 0) : size_(size), words_((size + 63) / 64) {}
+  explicit BitSet(std::size_t size) : size_(size), words_((size + 63) / 64) {}
 
   std::size_t size() const { return size_; }
 
@@ -34,12 +34,6 @@ class BitSet {
       if (words_[w] & ~other.words_[w]) return false;
     }
     return true;
-  }
-
-  std::size_t hash() const {
-    std::uint64_t h = 0;
-    for (std::uint64_t word : words_) h = (h ^ word) * 0x9E3779B97F4A7C15u, h ^= h >> 32;
-    return static_cast<std::size_t>(h);
   }
 
   friend bool operator==(const BitSet& a, const BitSet& b) { return a.size_ == b.size_ && a.words_ == b.words_; }

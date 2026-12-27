@@ -146,7 +146,7 @@ class Driver:
             "also_expected": job.configuration.also_expected,
         }
         first = _read(replace(job, seed=0).folder(self._results) / "run.json")
-        if job.seed > 0 and first is not None and first["set_by"] == "harness" and first["status"] in LIMITS:
+        if first is not None and first["set_by"] == "harness" and first["status"] in LIMITS:
             error = "not run, because seed 0 ended this way"
             result = run | _killed(first["status"], error, first["declared_supported"])
             _write(folder / "run.json", result)
@@ -186,7 +186,6 @@ class Driver:
         verdict = _read(folder / "verdict.tmp")
         reason = f"the validator ended with {execution.exceeded or f'exit code {execution.returncode}'}"
         _write(folder / "verdict.json", verdict or {"result": "inconclusive", "reason": reason, "witness": None})
-        (folder / "verdict.tmp").unlink(missing_ok=True)
 
     def _run(self, job: Job, folder: Path, command: Sequence[str], log: str) -> Execution:
         return run_limited(

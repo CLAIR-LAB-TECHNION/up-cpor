@@ -80,9 +80,7 @@ void bind_model(py::module_& m) {
            py::arg("values"))
       .def("__len__", &State::facts)
       .def("__getitem__", &State::operator[])
-      .def(
-          "__eq__", [](const State& a, const State& b) { return a == b; }, py::is_operator())
-      .def("__hash__", &State::hash);
+      .def("__eq__", [](const State& a, const State& b) { return a == b; }, py::is_operator());
 
   py::class_<World>(m, "World")
       .def(py::init<State, State>(), py::arg("initial"), py::arg("current"))

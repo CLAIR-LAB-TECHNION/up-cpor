@@ -224,7 +224,6 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
             self._environment.factory.Compiler(problem_kind=kind, compilation_kinds=self._compilations) as compiler,
         ):
             compiled = compiler.compile(problem)
-            assert compiled.problem is not None and compiled.plan_back_conversion is not None
             kind = compiled.problem.kind
             if self._engine.supports(kind):
                 return compiled.problem, compiled.plan_back_conversion

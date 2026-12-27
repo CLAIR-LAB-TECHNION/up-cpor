@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import resource
-import sys
 import time
 import traceback
 from collections.abc import Iterator
@@ -124,4 +123,3 @@ def _solve(arguments: argparse.Namespace, result: dict[str, Any]) -> None:
 
 if __name__ == "__main__":
     main()
-    sys.stdout.flush()

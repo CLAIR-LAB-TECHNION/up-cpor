@@ -64,7 +64,6 @@ def validate(problem: ContingentProblem, plan: ContingentPlan | PlanGraph) -> Ve
 
 class _Invalid(Exception):
     def __init__(self, reason: str, witness: tuple[str, ...] | None = None) -> None:
-        super().__init__(reason)
         self.reason = reason
         self.witness = witness
 
@@ -275,7 +274,7 @@ class _Validation:
                 taken = self._condition(edge, state)
                 ending = _and([ending, _not(taken)])
                 arriving = _and([worlds, taken])
-                if arriving is worlds or self._possible(arriving):
+                if self._possible(arriving):
                     reaching.setdefault(edge.target, []).append((arriving, state))
             self._require_goal(ending, state, f"the plan ends after {self._describe(index)} and")
 
@@ -380,11 +379,7 @@ class _Validation:
     def _world(self) -> tuple[str, ...]:
         """The hidden atoms that are true in the initial world that the solver has just found."""
         model = self._solver.model()
-        return tuple(
-            " ".join(atom)
-            for atom, variable in self._semantics.hidden.items()
-            if z3.is_true(model.eval(variable, model_completion=True))
-        )
+        return tuple(" ".join(atom) for atom, variable in self._semantics.hidden.items() if z3.is_true(model[variable]))
 
 
 def main() -> None:

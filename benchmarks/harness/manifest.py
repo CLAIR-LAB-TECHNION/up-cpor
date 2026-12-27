@@ -33,7 +33,7 @@ class Problem:
     @property
     def guaranteed(self) -> bool:
         """Whether a planner that keeps the guarantee for solvable problems without dead ends finds a plan."""
-        return self.solvable and not self.dead_ends and "SOLVED_SATISFICING" in self.expected
+        return not self.dead_ends and "SOLVED_SATISFICING" in self.expected
 
 
 def load_manifest(benchmarks: Path = BENCHMARKS) -> dict[str, Problem]:

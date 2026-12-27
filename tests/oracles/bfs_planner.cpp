@@ -2,10 +2,10 @@
 #include "oracles/bfs_planner.hpp"
 
 #include <algorithm>
+#include <map>
 #include <new>
 #include <queue>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -19,17 +19,13 @@ namespace {
 
 using Outcome = ClassicalResult::Outcome;
 
-struct StateHash {
-  std::size_t operator()(const State& state) const { return state.hash(); }
-};
-
 /// How a state was reached first. The parent of the initial state is null.
 struct Arrival {
   const State* parent;
   int op;
 };
 
-using Visited = std::unordered_map<State, Arrival, StateHash>;
+using Visited = std::map<State, Arrival>;
 
 /// The operators from the initial state to `state`: walk the parents back, then reverse.
 std::vector<int> reconstruct_path(const State& state, const Visited& visited) {

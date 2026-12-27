@@ -40,7 +40,6 @@ TEST_CASE("bit sets") {
   CHECK_FALSE(a.is_subset_of(b));
   b.set(70, true);
   CHECK(a == b);
-  CHECK(a.hash() == b.hash());
   a.set(3, false);
   CHECK_FALSE(a.test(3));
 }

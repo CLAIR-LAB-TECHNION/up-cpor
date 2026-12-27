@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <set>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace cpor {
 
@@ -86,7 +87,7 @@ void FormulaPool::post_order(Formula f, Skip&& skip, Visit&& visit) const {
     const auto [node, parts_done] = stack.back();
     stack.pop_back();
     if (skip(node)) continue;
-    if (parts_done || node < atoms_) {
+    if (parts_done) {
       visit(node);
       continue;
     }
@@ -205,11 +206,11 @@ std::optional<std::vector<Literal>> FormulaPool::as_literals(Formula f) const {
 
 std::vector<int> FormulaPool::facts_of(Formula f) const {
   std::vector<int> facts;
-  std::unordered_map<std::uint32_t, bool> seen;
+  std::unordered_set<std::uint32_t> seen;
   post_order(
       f, [&](std::uint32_t node) { return seen.count(node) > 0; },
       [&](std::uint32_t node) {
-        seen.emplace(node, true);
+        seen.insert(node);
         if (node > 0 && node < atoms_) facts.push_back(static_cast<int>(node) - 1);
       });
   std::sort(facts.begin(), facts.end());
@@ -282,7 +283,7 @@ void FormulaPool::truncate(std::size_t size) {
     if (entry != last) nodes_by_hash_.erase(entry);
     begin_.pop_back();
   }
-  parts_.resize(begin_.back(), Formula(true));
+  parts_.erase(parts_.begin() + begin_.back(), parts_.end());
 }
 
 void FormulaPool::keep_only(std::size_t size, const std::vector<std::vector<Formula>*>& used) {

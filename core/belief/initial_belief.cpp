@@ -87,7 +87,7 @@ InitialBelief::InitialBelief(Ptr base, const FormulaPool& formulas, Formula f)
 
 InitialBelief::~InitialBelief() {
   // Frees a long chain of bases without recursion.
-  while (base_ && base_.use_count() == 1) base_ = std::move(base_->base_);
+  while (base_.use_count() == 1) base_ = std::move(base_->base_);
 }
 
 void InitialBelief::propagate() {

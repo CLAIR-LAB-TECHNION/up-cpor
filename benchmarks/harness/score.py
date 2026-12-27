@@ -21,7 +21,7 @@ from typing import Any
 
 from harness.driver import jobs, load_configurations
 from harness.manifest import BENCHMARKS, load_manifest
-from harness.results import Results, Run, solve_seconds
+from harness.results import Results, Run
 
 Item = dict[str, Any]
 Finding = tuple[float | None, str]
@@ -255,7 +255,7 @@ def broken_rules(results: Results, configurations: dict[str, Any], rules: dict[s
             broken.append(f"{name} needs {peak:.1f} GB")
 
     def seconds(configuration: str, name: str) -> float:
-        return solve_seconds(results.runs.get((configuration, name), [])) or float("inf")
+        return statistics.median(run.phases["solve"] for run in results.runs[configuration, name])
 
     solved = results.solved(scored, ["problems"])
     for name in sorted(solved & results.solved(baseline, ["problems"])):

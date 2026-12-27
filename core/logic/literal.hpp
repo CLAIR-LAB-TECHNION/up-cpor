@@ -34,7 +34,7 @@ class Literal {
 /// the known literals of a belief without a possible state can.
 class LiteralSet {
  public:
-  explicit LiteralSet(int facts = 0) : codes_(narrow<int>(2 * static_cast<std::size_t>(facts))) {}
+  explicit LiteralSet(int facts) : codes_(narrow<int>(2 * static_cast<std::size_t>(facts))) {}
 
   int facts() const { return static_cast<int>(codes_.size() / 2); }
   bool contains(Literal l) const { return codes_.test(l.code()); }

@@ -50,7 +50,6 @@ std::vector<int> OnlinePlanner::plan(Situation& situation) const {
   std::vector<int> actions = translation.actions_of(result.plan);
   if (run_->trace.shows(TraceLevel::Plans)) {
     std::vector<std::string> names;
-    names.reserve(actions.size());
     for (int action : actions) names.push_back(problem_->actions[action].name);
     run_->trace.emit(TraceLevel::Plans, "plan",
                      {{"worlds", static_cast<std::int64_t>(worlds.size())},

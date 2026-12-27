@@ -133,7 +133,6 @@ class Effects {
 
   std::vector<ConjunctiveForm::Effect> list() const {
     std::vector<ConjunctiveForm::Effect> effects;
-    effects.reserve(sets_.size());
     for (const auto& [condition, set] : sets_) effects.push_back({condition, set});
     return effects;
   }
@@ -349,21 +348,20 @@ ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline, std
   for (const Action& action : problem.actions) require(action.precondition);
   require(problem.goal);
 
-  // The disjunctions to keep and their parts at every depth get variables. A disjunction is the negation of one.
+  // The disjunctions to keep and their parts at every depth get variables. That of a disjunction says that it is false.
   const std::vector<Formula> kept =
       disjunctions_to_keep(problem, {disjunctions.begin(), disjunctions.end()}, growth, deadline);
-  std::map<Formula, Literal> literal_of;
+  std::map<Formula, Literal> literal_of;  // of the disjunctions
   for (Formula f : compounds_in(problem.formulas, kept)) {
-    if (literal_of.count(f) > 0) continue;
-    const Formula conjunction = problem.formulas.kind(f) == Kind::Conjunction ? f : ~f;
+    const Formula disjunction = problem.formulas.kind(f) == Kind::Disjunction ? f : ~f;
+    if (literal_of.count(disjunction) > 0) continue;
     const Literal variable(narrow<int>(facts_ + definitions_.size()), true);
     Literals& definition = definitions_.emplace_back();
-    for (Formula part : problem.formulas.parts(conjunction)) {
+    for (Formula part : problem.formulas.parts(~disjunction)) {
       const bool is_literal = problem.formulas.kind(part) == Kind::Literal;
       definition.push_back(is_literal ? problem.formulas.literal(part) : literal_of.at(part));
     }
-    literal_of.emplace(conjunction, variable);
-    literal_of.emplace(~conjunction, ~variable);
+    literal_of.emplace(disjunction, ~variable);
   }
 
   FormulaPool pool(narrow<int>(facts_ + definitions_.size()));

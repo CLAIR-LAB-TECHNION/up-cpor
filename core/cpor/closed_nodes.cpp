@@ -146,7 +146,7 @@ std::optional<ClosedNodes::Requirements> ClosedNodes::after_action(const Node& n
   }
   std::map<Formula, bool> proved;  // many effects can have the same condition
   const auto known = [&](Formula f) {
-    const auto [entry, is_new] = proved.try_emplace(f, false);
+    const auto [entry, is_new] = proved.try_emplace(f);
     if (is_new) entry->second = problem_.formulas.prove(f, node.known, result.known);
     return entry->second;
   };

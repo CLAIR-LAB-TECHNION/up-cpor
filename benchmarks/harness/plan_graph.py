@@ -16,7 +16,7 @@ Atom = tuple[str, ...]
 """A ground fluent: its name, then the names of its arguments."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Edge:
     """An edge to the node `target`, taken when every atom of `observation` has the given value.
 
@@ -27,14 +27,14 @@ class Edge:
     target: int
 
 
-@dataclass(slots=True)
+@dataclass
 class PlanNode:
     action: str
     parameters: tuple[str, ...]
     edges: list[Edge] = field(default_factory=list)
 
 
-@dataclass(slots=True)
+@dataclass
 class PlanGraph:
     """The nodes of a plan. The first one is the root; a plan without actions has no nodes."""
 
