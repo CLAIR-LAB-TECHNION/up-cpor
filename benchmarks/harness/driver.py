@@ -181,11 +181,13 @@ class Driver:
         """Store the verdict on the plan of a run. A validator that ends without one is inconclusive."""
         if not self._lacks_verdict(folder, result):
             return
-        command = [sys.executable, "-m", "harness.validator", *job.problem.source, "run.json", "--out", "verdict.tmp"]
+        output = folder / "verdict.tmp"
+        output.unlink(missing_ok=True)  # an interrupted validation of an earlier run may have left one
+        command = [sys.executable, "-m", "harness.validator", *job.problem.source, "run.json", "--out", output.name]
         execution = self._run(job, folder, command, "validator.txt")
         if self._stop.is_set():
             return
-        verdict = _read(folder / "verdict.tmp")
+        verdict = _read(output)
         reason = f"the validator ended with {execution.exceeded or f'exit code {execution.returncode}'}"
         _write(folder / "verdict.json", verdict or {"result": "inconclusive", "reason": reason, "witness": None})
 

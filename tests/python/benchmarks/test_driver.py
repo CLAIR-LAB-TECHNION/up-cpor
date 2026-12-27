@@ -184,6 +184,7 @@ def test_validation_can_be_left_to_a_later_call(tmp_path: Path, stub: str) -> No
 def test_validator_that_reaches_a_limit_is_inconclusive(tmp_path: Path, stub: str) -> None:
     job = Job(Configuration("a", python=stub, arguments=["plan"]), problem("p"), 0)
     drive(tmp_path, job, validate=False)
+    (job.folder(tmp_path) / "verdict.tmp").write_text('{"result": "valid"}')  # of an interrupted validation
     Driver(tmp_path, tmp_path, LIMITS | {"memory_gb": 0}).work([job], [os.sched_getaffinity(0)])
     verdict = json.loads((job.folder(tmp_path) / "verdict.json").read_text())
     assert (verdict["result"], verdict["reason"]) == ("inconclusive", "the validator ended with MEMOUT")
