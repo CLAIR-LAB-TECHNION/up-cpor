@@ -200,6 +200,7 @@ def test_actions_are_replaced_and_removed():
     for removed in ("look", "act1"):  # it would be open what comes next
         with pytest.raises(UPUsageError, match=removed):
             plan.replace_action_instances(lambda a, name=removed: None if a.action.name == name else a)
+    assert plan == exported(STEPS, of)  # replacing makes a new plan
 
 
 def test_a_finished_plan_cannot_be_changed():

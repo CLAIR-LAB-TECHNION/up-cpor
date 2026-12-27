@@ -116,6 +116,16 @@ TEST_CASE("a sensing action whose outcome is known is left out") {
   CHECK(graph.nodes.size() == 3);  // "look" once, and "jump" after each of its outcomes
 }
 
+TEST_CASE("the rest of a plan is left out where the goal is known") {
+  const auto pr = idle_look();
+  using Outcome = ClassicalResult::Outcome;
+  const Setup setup(pr, 0, 2,
+                    std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{Outcome::Plan, {1, 0}, ""}}));
+  const PlanGraph graph = solve(setup);
+  CHECK(first_flaw(*pr, graph) == "");
+  CHECK(graph.nodes.size() == 1);  // no "look" after "jump"
+}
+
 TEST_CASE("a sensing action branches, and the plan goes on where it was made for the outcome") {
   for (std::uint64_t seed = 0; seed < 10; ++seed) {
     const Setup setup(doors(), seed, 3);

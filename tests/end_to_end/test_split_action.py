@@ -14,18 +14,21 @@ from harness.validator import validate
 from up_cpor.engine import CPORImpl
 
 # Every cell is lit or not, and the light shows it for the cell that the agent is in. A step reports the light and then
-# changes it. No cell can be entered twice.
+# changes it. It also reports whether the cell that it leaves is hot. No cell can be entered twice.
 DOMAIN = """(define (domain corridor) (:requirements :adl :contingent) (:types cell) (:constants end - cell)
-    (:predicates (at ?c - cell) (next ?c ?d - cell) (lit ?c - cell) (light) (told ?c - cell))
+    (:predicates (at ?c - cell) (next ?c ?d - cell) (lit ?c - cell) (light) (hot ?c - cell) (told ?c - cell)
+                 (felt ?c - cell))
     (:action step :parameters (?c ?d - cell) :precondition (and (at ?c) (next ?c ?d))
      :effect (and (not (at ?c)) (at ?d) (when (lit ?d) (light)) (when (not (lit ?d)) (not (light))))
-     :observe (light))
+     :observe (and (light) (hot ?c)))
     (:action tell-lit :parameters (?c - cell) :precondition (and (at end) (lit ?c)) :effect (told ?c))
-    (:action tell-dark :parameters (?c - cell) :precondition (and (at end) (not (lit ?c))) :effect (told ?c)))"""
+    (:action tell-dark :parameters (?c - cell) :precondition (and (at end) (not (lit ?c))) :effect (told ?c))
+    (:action tell-hot :parameters (?c - cell) :precondition (and (at end) (hot ?c)) :effect (felt ?c))
+    (:action tell-cold :parameters (?c - cell) :precondition (and (at end) (not (hot ?c))) :effect (felt ?c)))"""
 PROBLEM = """(define (problem three-cells) (:domain corridor) (:objects c1 c2 c3 - cell)
     (:init (at c1) (next c1 c2) (next c2 c3) (next c3 end) (unknown (lit c1)) (unknown (lit c2)) (unknown (lit c3))
-           (oneof (light) (not (lit c1))))
-    (:goal (and (told c1) (told c2) (told c3))))"""
+           (oneof (light) (not (lit c1))) (unknown (hot c1)) (unknown (hot c2)) (unknown (hot c3)))
+    (:goal (and (told c1) (told c2) (told c3) (felt c1) (felt c2) (felt c3))))"""
 
 
 def split(problem: Any, name: str) -> None:

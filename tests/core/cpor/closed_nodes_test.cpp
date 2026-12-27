@@ -493,6 +493,19 @@ TEST_CASE("a goal needs what is known where it is reached") {
   CHECK(closed.requirements(first)->known.literals().empty());
   CHECK(closed.requirements(first)->observations->at(e) == Sets{{~d}});
   CHECK(closed.find(s0.after(other)) == first);
+
+  // Without a disjunction it needs all its literals, also one that is known without being recorded.
+  const Literal p(0, true), q(1, true);
+  Fixture y({"p", "q"});
+  y.problem->initial.known.insert(p);
+  y.problem->goal = y.problem->formulas.conjunction({p, q});
+  const int set_q = y.act(always, {q});
+  ClosedNodes literals(*y.problem, y.deadline);
+  const int n = y.node(literals, -1, set_q, y.situation());
+  y.graph.nodes[n].next[0] = kGoal;
+  literals.goal_reached(y.graph, n, 0, LiteralSet(2));
+  REQUIRE(literals.requirements(n));
+  CHECK(literals.requirements(n)->known.literals() == std::vector<Literal>{p});
 }
 
 TEST_CASE("a sensing action needs what proves its precondition, and a plan that an outcome makes wrong is not reused") {

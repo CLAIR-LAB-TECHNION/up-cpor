@@ -182,7 +182,10 @@ TEST_CASE("contradictory assumptions and observations") {
 TEST_CASE("known literals include what a query proved without assumptions") {
   Rooms rooms;
   const Formula not_3_and_not_b = conjunction(*rooms.problem, {~rooms.at3, ~rooms.free_b});
-  const Belief::Ptr belief = regression_belief(rooms.problem)->apply(Rooms::kCheck)->observe(rooms.free_a);
+  const auto belief_after = [&] {
+    return regression_belief(rooms.problem)->apply(Rooms::kCheck)->observe(rooms.free_a);
+  };
+  const Belief::Ptr belief = belief_after();
   const LiteralSet before = belief->known();
   CHECK_FALSE(before.contains(~rooms.at3));
   CHECK(belief->entails(~rooms.at3, {~rooms.at1}));
@@ -193,6 +196,12 @@ TEST_CASE("known literals include what a query proved without assumptions") {
   CHECK(belief->known().contains(~rooms.free_b));
   CHECK(belief->apply(Rooms::kSense)->known().contains(~rooms.at3));
   CHECK_FALSE(belief->witness(rooms.ok).has_value());
+
+  const Belief::Ptr other = belief_after();
+  CHECK(other->witness(rooms.at2).has_value());
+  CHECK(other->known() == before);
+  CHECK_FALSE(other->witness(not_3_and_not_b).has_value());
+  CHECK(other->known() == belief->known());
 }
 
 TEST_CASE("queries are counted, timed and traced") {
@@ -410,6 +419,19 @@ TEST_CASE("beliefs that were destroyed leave no formulas behind") {
     for (int step = 0; step < 100; ++step) belief = belief->apply(static_cast<int>(rng.below(2)));
   }
   CHECK(allocated_bytes - before < 100 * 1000);
+}
+
+TEST_CASE("queries leave no formulas behind") {
+  constexpr int kFacts = 12;
+  const auto problem = std::make_shared<Problem>(std::vector<std::string>(kFacts, "p"));
+  const Belief::Ptr belief = regression_belief(problem);
+  const std::size_t before = allocated_bytes;
+  for (unsigned bits = 0; bits < (1u << kFacts); ++bits) {
+    std::vector<Literal> assuming;
+    for (int fact = 1; fact < kFacts; ++fact) assuming.emplace_back(fact, ((bits >> fact) & 1) != 0);
+    CHECK_FALSE(belief->entails(Literal(0, bits % 2 == 0), assuming));
+  }
+  CHECK(allocated_bytes < before + 100000);
 }
 
 TEST_CASE("a history of 20,000 steps on a small stack") {

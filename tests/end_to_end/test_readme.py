@@ -3,15 +3,17 @@
 
 import re
 import shlex
+import tomllib
 from pathlib import Path
+from pkgutil import resolve_name
 from typing import Any
 
 import pytest
 
 from harness.manifest import BENCHMARKS
-from up_cpor import cli
 
-README = (Path(__file__).parents[2] / "README.md").read_text()
+ROOT = Path(__file__).parents[2]
+README = (ROOT / "README.md").read_text()
 
 
 def examples(language: str) -> list[str]:
@@ -35,6 +37,7 @@ def test_python_examples():
 
 def test_commands(capsys):
     commands = [shlex.split(line) for example in examples("bash") for line in example.splitlines()]
-    arguments = [command[1:] for command in commands if command[0] == "up-cpor-run"]
-    assert [cli.main(given) for given in arguments] == [0, 0]
+    installed = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
+    ours = [command for command in commands if command[0] in installed]
+    assert [resolve_name(installed[name])(arguments) for name, *arguments in ours] == [0, 0]
     assert "the goal is reached" in capsys.readouterr().out

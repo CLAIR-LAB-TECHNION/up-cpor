@@ -47,6 +47,7 @@ def test_an_execution():
     def reported(action, *parameters):
         return simulator.apply(ActionInstance(problem.action(action), parameters))
 
+    assert simulator.state.items() >= {IN(A): False, IN(B): True, AT(A): False, AT(B): False}.items()
     assert reported("look") == {FOUND(): FALSE()}
     for x, value in ((A, FALSE()), (B, TRUE())):
         assert reported("enter", x) == {}
@@ -54,6 +55,7 @@ def test_an_execution():
     assert simulator.is_goal_reached() is False
     assert reported("take", B) == {}
     assert simulator.is_goal_reached() is True
+    assert simulator.state.items() >= {IN(A): False, IN(B): False, AT(A): True, AT(B): True}.items()
 
 
 def test_an_inapplicable_action_is_refused_and_changes_nothing():
@@ -97,6 +99,16 @@ def test_the_seed_selects_one_of_the_possible_states():
     states = [hidden_state(SDRSimulator(search(), seed)) for seed in range(20)]
     assert set(states) == {(True, False), (False, True)}
     assert states == [hidden_state(SDRSimulator(search(), seed)) for seed in range(20)]
+
+
+def test_the_seed_selects_what_the_given_world_leaves_open():
+    problem = search()
+    problem.add_unknown_initial_constraint(FOUND())
+    states = [SDRSimulator(problem, seed, {IN(B): True}).state for seed in range(20)]
+    assert {(state[IN(A)], state[IN(B)], state[FOUND()]) for state in states} == {
+        (False, True, False),
+        (False, True, True),
+    }
 
 
 @pytest.mark.parametrize(

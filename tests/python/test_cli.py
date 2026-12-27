@@ -2,6 +2,7 @@
 """The command `up-cpor-run`."""
 
 import json
+import logging
 
 import pytest
 
@@ -34,8 +35,9 @@ def test_online(files, capsys):
     rooms = set()
     for seed in range(5):
         assert main([*files("found"), "--online", "--world-seed", str(seed)]) == 0
-        look, fetch, *_, last = capsys.readouterr().out.splitlines()
+        look, fetch, *metrics, last = capsys.readouterr().out.splitlines()
         assert last == "the goal is reached"
+        assert "facts: 3" in metrics
         room = fetch[len("fetch(") : -1]
         assert look in {f"look({r}) -> in({r}): {'true' if r == room else 'false'}" for r in "ab"}
         rooms.add(room)
@@ -43,9 +45,13 @@ def test_online(files, capsys):
 
 
 @pytest.mark.parametrize("mode", [[], ["--online"]])
-def test_failure(files, capsys, mode):
-    assert main([*files("both"), *mode]) == 1
-    assert "UNSOLVABLE_INCOMPLETELY: planning" in capsys.readouterr().out
+@pytest.mark.parametrize(
+    ("problem", "options", "message"),
+    [("both", [], "UNSOLVABLE_INCOMPLETELY: planning"), ("found", ["--timeout", "0"], "TIMEOUT: grounding")],
+)
+def test_failure(files, capsys, mode, problem, options, message):
+    assert main([*files(problem), *mode, *options]) == 1
+    assert message in capsys.readouterr().out
 
 
 def test_files_that_cannot_be_read(files, tmp_path, capsys):
@@ -58,11 +64,14 @@ def test_files_that_cannot_be_read(files, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("mode", [[], ["--online"]])
-def test_options(files, tmp_path, capsys, mode):
+def test_options(files, tmp_path, capsys, caplog, mode):
+    caplog.set_level(logging.WARNING, "up_cpor")  # which the command changes
+    caplog.handler.setLevel(logging.NOTSET)
     options = ["--random-seed", "2", "--sample-size", "1", "--sampler", "diverse", "--verbosity", "1"]
     assert main([*files("found"), *mode, *options, "--trace-path", str(tmp_path / "trace"), "--timeout", "60"]) == 0
     events = [json.loads(line) for line in (tmp_path / "trace").read_text().splitlines()]
     assert next(event["worlds"] for event in events if event["event"] == "plan") == 1
+    assert any(message.startswith("plan {'worlds': 1,") for message in caplog.messages)
     with pytest.raises(SystemExit) as end:
         main([*files("found"), *mode, "--sample-size", "0"])
     assert end.value.code == 2

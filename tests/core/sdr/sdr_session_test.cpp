@@ -156,6 +156,18 @@ TEST_CASE("a goal that is only assumed to hold needs no action until a witness s
   CHECK(session.next_action() == std::nullopt);
 }
 
+TEST_CASE("the rest of a plan is not executed once the goal is known") {
+  const auto pr = empty_problem();
+  pr->add_action("finish", always, {{always, done}});
+  pr->add_action("wait", always, {});
+  using Outcome = ClassicalResult::Outcome;
+  Setup setup(pr, 0, 1, std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{Outcome::Plan, {0, 1}, ""}}));
+  SdrSession session(setup.planner, setup.belief);
+  CHECK(session.next_action() == 0);
+  session.update(std::nullopt);
+  CHECK(session.next_action() == std::nullopt);
+}
+
 TEST_CASE("copies of a session share its plan") {
   const auto pr = empty_problem();
   pr->add_action("wait", always, {});
@@ -183,7 +195,7 @@ TEST_CASE("a session reports what it does and why it plans again") {
   const auto script = std::make_shared<ScriptedPlanner>(
       std::vector<ClassicalResult>{{Outcome::Plan, {1}, ""}, {Outcome::Plan, {0, 1}, ""}, {Outcome::Plan, {2, 1}, ""}});
   Setup setup(pr, 1, 1, script);  // with this seed, p is true in s'
-  std::vector<std::string> reports;
+  std::vector<std::string> reports, on_plans;
   setup.run->trace = Trace(TraceLevel::Branches, [&](const TraceEvent& event) {
     std::string report = event.name;
     for (const auto& [name, value] : event.values) {
@@ -191,6 +203,7 @@ TEST_CASE("a session reports what it does and why it plans again") {
       if (const auto* flag = std::get_if<bool>(&value)) report += *flag ? " yes" : " no";
     }
     reports.push_back(report);
+    if (event.level == TraceLevel::Plans) on_plans.push_back(report);
   });
   SdrSession session(setup.planner, setup.belief);
   session.next_action();
@@ -198,6 +211,8 @@ TEST_CASE("a session reports what it does and why it plans again") {
   session.next_action();
   CHECK(reports == std::vector<std::string>{"plan", "precondition_witness finish", "plan", "action look",
                                             "observation not p no", "plan", "action fix"});
+  CHECK(on_plans ==
+        std::vector<std::string>{"plan", "precondition_witness finish", "plan", "observation not p no", "plan"});
 }
 
 TEST_CASE("a call that throws leaves the session as it was") {

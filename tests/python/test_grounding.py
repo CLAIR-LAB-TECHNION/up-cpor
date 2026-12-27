@@ -25,6 +25,7 @@ from unified_planning.shortcuts import (
     TRUE,
     And,
     BoolType,
+    DurativeAction,
     Equals,
     Exists,
     Fluent,
@@ -167,6 +168,7 @@ EFFECTS = {
     "forall": lambda x: [(P(Y), False, Not(Equals(x, Y)), [Y])],
     "forall over a static atom": lambda x: [(Q(Y), P(Y), And(LINK(x, Y), Not(R())), [Y])],
     "forall over two variables": lambda x: [(P(Y), True, And(LINK(Y, Z), Q(Z)), [Y, Z])],
+    "quantified conditions": lambda x: [(R(), True, Exists(And(P(Y), Q(Y)), Y)), (P(x), False, Forall(Q(Y), Y))],
 }
 
 
@@ -375,6 +377,7 @@ UNSUPPORTED = {
         lambda pr: pr.add_quality_metric(MinimizeActionCosts({pr.action("reset"): Int(1)})),
         "ACTIONS_COST",
     ),
+    "time": (lambda pr: pr.add_action(DurativeAction("wait")), "CONTINUOUS_TIME"),
     "comparison of numbers": (lambda pr: pr.add_goal(LE(Int(1), Int(2))), "operator LE"),
     "equality of numbers": (lambda pr: pr.add_goal(Equals(Int(1), Int(2))), "1 is used as an object|2 is used as"),
     "quantifier over numbers": (lambda pr: pr.add_goal(Exists(P(A), Variable("i", IntType(0, 2)))), "type integer"),

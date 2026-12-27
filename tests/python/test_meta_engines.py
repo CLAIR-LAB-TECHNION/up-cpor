@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The meta-engines: that they plan with the engine they are given, and how parameters are shared out."""
 
+import io
+import json
+
 import pytest
 from unified_planning.engines import Engine, PlanGenerationResult
 from unified_planning.engines import PlanGenerationResultStatus as Status
@@ -13,7 +16,7 @@ from unified_planning.model.problem_kind import classical_kind
 from unified_planning.plans import ActionInstance, SequentialPlan
 
 from up_cpor import CREDITS
-from up_cpor.engine import ActionSelectionError, CPORImpl, CPORMetaEngineImpl, SDRMetaEngineImpl
+from up_cpor.engine import ActionSelectionError, CPORImpl, CPORMetaEngineImpl, SDRImpl, SDRMetaEngineImpl
 from up_cpor.simulator import SDRSimulator
 
 
@@ -149,6 +152,43 @@ def test_parameters_that_are_not_ours_go_to_the_wrapped_engine():
         CPORMetaEngineImpl[Search](colour="red")
 
 
+def test_the_parameters_mean_the_same_to_all_engines(tmp_path):
+    """All of them decide for which worlds the first plan is made."""
+    problem = two_doors(Environment())
+
+    def worlds(plan, **parameters):
+        plan(verbosity=3, trace_path=tmp_path / "trace", **parameters)
+        events = [json.loads(line) for line in (tmp_path / "trace").read_text().splitlines()]
+        first_plan = [event["event"] for event in events].index("plan")
+        return [event for event in events[:first_plan] if event["event"] == "world"]
+
+    engines = [
+        lambda **parameters: CPORImpl(**parameters).solve(problem),
+        lambda **parameters: CPORMetaEngineImpl[Search](**parameters).solve(problem),
+        lambda **parameters: SDRImpl(problem, **parameters).get_action(),
+        lambda **parameters: SDRMetaEngineImpl[Search](problem, **parameters).get_action(),
+    ]
+    given = {"random_seed": 1, "sample_size": 3, "sampler": "diverse"}
+    expected = worlds(engines[0], **given)
+    assert all(worlds(plan, **given) == expected for plan in engines)
+    for name in given:
+        assert worlds(engines[0], **{other: value for other, value in given.items() if other != name}) != expected
+
+
+def test_reuse_time_limits_and_the_output_stream_work_as_in_the_other_engines():
+    problem = two_doors(Environment())
+    for reuse in (False, True):
+        result = CPORMetaEngineImpl[Search](reuse=reuse).solve(problem)
+        assert ("reuse_test_calls" in result.metrics) == reuse
+    stream = io.StringIO()
+    result = CPORMetaEngineImpl[Search]().solve(problem, timeout=0, output_stream=stream)
+    assert result.status == Status.TIMEOUT
+    assert stream.getvalue().startswith("TIMEOUT: grounding ended")
+    with pytest.raises(ActionSelectionError) as error:
+        SDRMetaEngineImpl[Search](problem, timeout=0)
+    assert error.value.status == Status.TIMEOUT
+
+
 def test_a_failure_of_the_wrapped_engine_is_reported(factory):
     problem = two_doors(factory.environment)
     result = CPORMetaEngineImpl[Search](answer=Status.INTERNAL_ERROR).solve(problem)
@@ -157,6 +197,21 @@ def test_a_failure_of_the_wrapped_engine_is_reported(factory):
     with pytest.raises(ActionSelectionError, match="search") as error:
         SDRMetaEngineImpl[Search](problem, answer=Status.UNSOLVABLE_INCOMPLETELY).get_action()
     assert error.value.status == Status.UNSOLVABLE_INCOMPLETELY
+
+
+@pytest.mark.filterwarnings("ignore:We cannot establish")
+def test_a_problem_that_is_not_supported(monkeypatch):
+    """It is a failure like others. Online, the wrapped engine is destroyed, because nobody else can do it."""
+    destroyed = []
+    monkeypatch.setattr(Search, "destroy", lambda self: destroyed.append(self))
+    problem = two_doors(environment := Environment())
+    problem.add_fluent("level", environment.type_manager.IntType(), default_initial_value=0)
+    assert CPORMetaEngineImpl[Search]().solve(problem).status == Status.UNSUPPORTED_PROBLEM
+    assert destroyed == []
+    with pytest.raises(ActionSelectionError) as error:
+        SDRMetaEngineImpl[Search](problem)
+    assert error.value.status == Status.UNSUPPORTED_PROBLEM
+    assert len(destroyed) == 1
 
 
 def test_the_problems_that_are_supported_do_not_depend_on_the_wrapped_engine():

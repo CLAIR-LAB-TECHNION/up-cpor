@@ -158,6 +158,17 @@ def test_a_run_reports_its_deadline():
     assert run.counts == {} and run.seconds == {}
 
 
+def test_a_run_has_one_use_at_a_time():
+    run = _core.Run()
+    with run.use():
+        for call in (run.use, lambda: run.counts, lambda: run.seconds):
+            with pytest.raises(RuntimeError, match="another call"):
+                call()
+    with run.use():
+        pass
+    assert run.counts == run.seconds == {}
+
+
 def test_python_gets_copies_of_members():
     pr = problem()
     first, second = pr.actions, pr.actions

@@ -92,6 +92,14 @@ def test_wumpus_with_many_seeds():
         assert validate(problem, result.plan).result == "valid", seed
 
 
+def test_a_problem_with_action_costs_is_solved_without_its_metric():
+    problem = load("p37_action_costs")
+    assert CPORImpl().solve(problem).status == Status.UNSUPPORTED_PROBLEM
+    problem.clear_quality_metrics()
+    result: Any = CPORImpl().solve(problem)
+    assert validate(problem, result.plan).result == "valid"
+
+
 def test_a_large_plan_stays_compact():
     """doors15 has 15**7 initial states. The size depends on the seed: 939 to 1285 nodes with the seeds 0 to 23."""
     result: Any = CPORImpl().solve(load("doors15"))
