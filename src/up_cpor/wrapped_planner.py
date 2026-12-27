@@ -111,8 +111,9 @@ class WrappedPlanner(_core.ClassicalPlanner):  # type: ignore[misc]
         except (Exception, SystemExit) as error:
             if _hides_ctrl_c(error, before):
                 raise KeyboardInterrupt from error
+            is_late = deadline.remaining() <= 0  # an engine that is stopped may fail to clean up
             reason = f"{self._engine.name} raised {type(error).__name__}: {error}"
-            return ClassicalResult(Outcome.INTERNAL_ERROR, reason=reason)
+            return ClassicalResult(Outcome.INTERRUPTED if is_late else Outcome.INTERNAL_ERROR, reason=reason)
 
     def _solve(self, task: ClassicalTask, deadline: _core.Deadline) -> ClassicalResult:
         problem, numbers = self._export(task, deadline)

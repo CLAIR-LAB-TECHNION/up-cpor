@@ -217,11 +217,14 @@ def test_the_engine_gets_the_time_that_is_left():
     assert (last.outcome, last.reason) == (Outcome.INTERRUPTED, "the time limit was reached")
 
 
-def test_a_timeout_at_the_deadline():
+@pytest.mark.parametrize("error", [None, OSError("the directory is not empty")])
+def test_an_engine_that_ends_at_the_deadline(error):
     run = Run()
 
     def answer(*_):
         run.deadline.start(0.0)
+        if error:
+            raise error
         return result(Status.TIMEOUT)
 
     assert solve(answer, run=run).outcome == Outcome.INTERRUPTED

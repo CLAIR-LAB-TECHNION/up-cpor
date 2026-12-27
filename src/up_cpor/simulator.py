@@ -48,7 +48,8 @@ class SDRSimulator(ExecutionEnvironment):
 
     @property
     def state(self) -> dict[FNode, bool]:
-        """The present value of every fluent expression that was unknown initially or that an action can change."""
+        """The present value of every fluent expression that was unknown initially or that an action can change or
+        observes."""
         return {fluent: self._state[fact] for fluent, fact in self._ground.facts.items()}
 
     def apply(self, action: ActionInstance) -> dict[FNode, FNode]:

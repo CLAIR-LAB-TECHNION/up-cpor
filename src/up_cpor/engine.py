@@ -67,8 +67,8 @@ class Parameters:
     they are replaced, 2 also the branches and the parts of the plan that are reused, 3 also all questions about what
     is known."""
     trace_path: str | PathLike[str] | None = None
-    """A file for the same reports, the ground problem and, unless time or memory ran out, the plan graph, with one
-    JSON object per line."""
+    """A file for the same reports and the ground problem, with one JSON object per line. An offline engine adds the
+    plan graph, which is unfinished if the classical planner found no plan."""
 
     def __post_init__(self) -> None:
         self._require("random_seed", _is_integer(self.random_seed, 0, 2**64 - 1), "an integer from 0 to 2**64 - 1")
