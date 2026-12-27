@@ -7,10 +7,10 @@
 #include <memory>
 #include <string>
 
-#include "belief/regression_belief.hpp"
 #include "core/planning.hpp"
 #include "oracles/belief_space.hpp"
 #include "oracles/random_problems.hpp"
+#include "sdr/conjunctive_form.hpp"
 #include "sdr/planning_failure.hpp"
 #include "util/errors.hpp"
 
@@ -56,12 +56,6 @@ bool check(const std::shared_ptr<Problem>& problem, const BeliefSpace& space, co
   REQUIRE(first_flaw(*problem, planner.graph()) == "");
   REQUIRE(space.solvable);
   return true;
-}
-
-/// The exact belief, in which every known literal is recorded, or the one of the planner, in which some are missing.
-Belief::Ptr belief_of(const Setup& setup, bool exact) {
-  if (exact) return setup.belief;
-  return std::make_shared<RegressionBelief>(setup.problem, setup.run);
 }
 
 PlanGraph solve(const Setup& setup, bool reuse = true) {
@@ -195,30 +189,43 @@ TEST_CASE("the deadline stops the construction") {
 
 TEST_CASE("random problems: the plan is valid, and there is one where there are no dead ends") {
   Rng rng(11);
-  int solved = 0, conformant = 0;
+  int solved = 0, conformant = 0, helped = 0;
   for (int round = 0; round < 800; ++round) {
     RandomProblemOptions options;
     options.formula_depth = round % 3;
     options.sensing_actions = round / 2 % 5;
     options.facts = 5 + round % 2;
     options.hidden = 2 + round % 3;
+    if (round % 7 == 1) {
+      options.facts = 9;
+      options.hidden = 8;
+      options.long_oneof = true;
+    } else if (round % 5 < 2) {  // so much to evaluate that some problems take helper operators
+      options.facts = 5;
+      options.formula_depth = 2;
+      options.actions = 14;
+    }
     const auto pr = random_problem(options, rng);
     const BeliefSpace space = explore_beliefs(*pr);
     const Setup setup(pr, round, 1 + round % 3);
     if (check(pr, space, setup, belief_of(setup, round % 4 < 2), true)) {
       ++solved;
       conformant += options.sensing_actions == 0;
+      const ConjunctiveForm form(*pr, setup.run->deadline);
+      const auto is_helper = [](const ConjunctiveForm::Operator& op) { return !op.action; };
+      helped += std::any_of(form.operators().begin(), form.operators().end(), is_helper);
     }
   }
   CHECK(solved > 200);
   CHECK(conformant > 20);
+  CHECK(helped > 5);
 }
 
 TEST_CASE("random corridors: plans that branch and reuse their parts are valid") {
   Rng rng(17);
   int solved = 0, reused = 0;
-  for (int round = 0; round < 2000; ++round) {
-    const auto pr = random_corridor(1 + round % 3, 3 + round % 3, rng, round % 2 == 0);
+  for (int round = 0; round < 1500; ++round) {
+    const auto pr = random_corridor(1 + round % 3, round % 25 == 0 ? 8 : 3 + round % 3, rng, round % 2 == 0);
     const BeliefSpace space = explore_beliefs(*pr);
     for (bool reuse : {false, true}) {
       const Setup setup(pr, round, 1 + round % 3);
@@ -226,8 +233,8 @@ TEST_CASE("random corridors: plans that branch and reuse their parts are valid")
       reused += setup.run->metrics.counts.count("reuse") > 0;
     }
   }
-  CHECK(solved > 500);
-  CHECK(reused > 100);
+  CHECK(solved > 1500);
+  CHECK(reused > 200);
 }
 
 TEST_CASE("without an informative observation, a branch replans at most once for every initial world") {

@@ -2,121 +2,276 @@
 """Random problems with so many hidden facts that their belief space cannot be explored."""
 
 import random
+from collections import OrderedDict
+from collections.abc import Callable
+from typing import Any
 
 from unified_planning.model import FNode
 from unified_planning.model.contingent import ContingentProblem, SensingAction
-from unified_planning.shortcuts import And, Fluent, InstantaneousAction, Not, Object, UserType
+from unified_planning.shortcuts import (
+    FALSE,
+    TRUE,
+    And,
+    Equals,
+    Exists,
+    Fluent,
+    Forall,
+    Iff,
+    Implies,
+    InstantaneousAction,
+    Not,
+    Object,
+    Or,
+    UserType,
+    Variable,
+)
 
-ROOM = UserType("room")
-AT, DOOR, CHARGED = Fluent("at", x=ROOM), Fluent("door", x=ROOM, y=ROOM), Fluent("charged")
+PLACE = UserType("place")
+ROOM = UserType("room", PLACE)
+CELLAR = UserType("cellar", ROOM)
+ATTIC = UserType("attic", PLACE)  # there is none
+OBJECT = UserType("object")  # that of everything in PDDL without types
+
+CONNECTIVES: list[Callable[..., FNode]] = [And, Or, Implies, Iff]
 
 
 def solvable_problem(seed: int) -> ContingentProblem:
     """A problem that has a solution and no dead ends, whatever the seed.
 
     An agent has to do tasks in a few rooms, and 8 to 10 facts are hidden from it. It can walk everywhere and back,
-    observe every hidden fact again and again, and restore the charge that some tasks use up. Every task can be done for
-    every combination of the hidden facts that it depends on. So there is always a way: find out everything, then do the
-    tasks one by one.
+    find out every hidden fact again and again, and restore the charge that some tasks use up; this changes no hidden
+    fact. A fact is found out by observing it or a lamp that the agent lets show it. Every task can be done for every
+    combination of the hidden facts. So there is always a way: find out everything, do the tasks one by one, which may
+    change hidden facts in a way that is then known, and at last do what else the goal asks for.
+
+    A few problems have no sensing actions. Their tasks can be done without knowing anything.
     """
-    rng = random.Random(seed)
-    problem = ContingentProblem("random")
-    rooms = [Object(f"room{number}", ROOM) for number in range(rng.randint(2, 5))]
-    problem.add_objects(rooms)
-    _add_moves(problem, rooms, rng)
-    hidden = _add_hidden_facts(problem, rooms, rng)
-    _constrain(problem, hidden, rng)
-    _add_tasks(problem, rooms, hidden, rng)
-    return problem
+    return _Generator(random.Random(seed)).problem
 
 
-def _add_moves(problem: ContingentProblem, rooms: list[Object], rng: random.Random) -> None:
-    for fluent in (AT, DOOR, CHARGED):
-        problem.add_fluent(fluent, default_initial_value=False)
-    problem.set_initial_value(AT(rng.choice(rooms)), True)
-    for number, there in enumerate(rooms[1:], 1):
-        here = rng.choice(rooms[:number])
-        problem.set_initial_value(DOOR(here, there), True)
-        problem.set_initial_value(DOOR(there, here), True)
-    go = InstantaneousAction("go", x=ROOM, y=ROOM)
-    go.add_precondition(And(AT(go.x), DOOR(go.x, go.y)))
-    go.add_effect(AT(go.x), False)
-    go.add_effect(AT(go.y), True)
-    charge = InstantaneousAction("charge")
-    charge.add_effect(CHARGED, True)
-    problem.add_actions([go, charge])
+class _Generator:
+    def __init__(self, rng: random.Random):
+        self._rng = rng
+        self.problem = ContingentProblem("random")
+        typed = rng.random() < 0.7
+        self._place, self._room, self._cellar, self._attic = (PLACE, ROOM, CELLAR, ATTIC) if typed else (OBJECT,) * 4
+        types = [self._cellar, *rng.choices([self._room, self._cellar], k=rng.randint(1, 4))]
+        self._rooms = [Object(f"room{number}", type_) for number, type_ in enumerate(types)]
+        self.problem.add_objects(self._rooms)
+        # In PDDL, a type has to be that of something else than a variable.
+        self.problem.add_fluent("above", x=self._attic, y=self._cellar, default_initial_value=False)
+        self._at, self._charged, self._lit = Fluent("at", x=self._place), Fluent("charged"), Fluent("lit")
+        self._can_sense = rng.random() < 0.95
+        self._can_change = rng.random() < 0.7  # hidden facts
+        self._has_formulas = rng.random() < 0.7  # else the conditions are conjunctions of literals, except in effects
+        self._hidden: list[FNode] = []
+        self._goals: list[FNode] = []
+        self._add_moves()
+        while len(self._hidden) < 8:
+            self._add_hidden_fluent()
+        self._constrain()
+        self._add_tasks()
+        self._add_goals()
 
+    def _some(self, *weights: int) -> int:
+        """A number from 0 on that is chosen in proportion to its weight."""
+        return self._rng.choices(range(len(weights)), weights)[0]
 
-def _add_hidden_facts(problem: ContingentProblem, rooms: list[Object], rng: random.Random) -> list[FNode]:
-    """Adds 8 to 10 hidden facts with sensing actions, and actions that set or flip some of the facts."""
-    hidden: list[FNode] = []
-    while len(hidden) < 8:
-        fluent = Fluent(f"hidden{len(hidden)}", x=ROOM)
-        problem.add_fluent(fluent)
-        hidden += [fluent(room) for room in rooms]
-        look = SensingAction(f"look_{fluent.name}", x=ROOM)
-        look.add_observed_fluent(fluent(look.x))
+    def _said(self, fact: FNode) -> FNode:
+        """The fact, or a formula with a quantifier that says the same."""
+        if not fact.args or not self._has_formulas or self._rng.random() < 0.7:
+            return fact
+        z = Variable("z", self._place)
+        same, holds = Equals(z, fact.arg(0)), fact.fluent()(z)
+        return self._rng.choice([Exists(And(same, holds), z), Forall(Implies(same, holds), z)])
+
+    def _formula(self, statements: list[FNode]) -> FNode:
+        """A formula that consists of the statements, in this order. Some of them and of its other parts are negated."""
+        if len(statements) == 1:
+            formula = statements[0]
+        else:
+            cut = self._rng.randrange(1, len(statements))
+            formula = self._rng.choice(CONNECTIVES)(self._formula(statements[:cut]), self._formula(statements[cut:]))
+        return self._rng.choice([formula, Not(formula)])
+
+    def _anything(self) -> FNode:
+        """A formula about hidden facts and others that actions change."""
+        if self._rng.random() < 0.3:
+            x = Variable("x", self._rng.choice([self._place, self._room, self._cellar, self._attic]))
+            y = Variable("y", self._place)
+            first, second = (fact.fluent() for fact in self._rng.choices(self._hidden, k=2))
+            inner, outer = self._rng.choices([Exists, Forall], k=2)
+            return outer(inner(self._formula([first(x), Equals(x, y), second(y)]), y), x)
+        facts = [*self._hidden, self._charged(), self._lit(), self._at(self._rng.choice(self._rooms))]
+        return self._formula([self._said(fact) for fact in self._rng.choices(facts, k=self._rng.randint(1, 4))])
+
+    def _weakened(self, condition: FNode) -> FNode:
+        """The condition or one that follows from it."""
+        return Or(condition, self._anything()) if self._has_formulas and self._rng.random() < 0.1 else condition
+
+    def _add_moves(self) -> None:
+        """Adds actions that change no hidden fact: to walk between the rooms, to charge and to discharge."""
+        rng = self._rng
+        self.problem.add_fluent(self._at, default_initial_value=False)
+        self.problem.set_initial_value(self._at(rng.choice(self._rooms)), True)
+        for fluent in (self._charged, self._lit):
+            self.problem.add_fluent(fluent, default_initial_value=rng.random() < 0.5)
+        has_doors = rng.random() < 0.5  # or walls where there are none
+        border = Fluent("door" if has_doors else "wall", x=self._place, y=self._place)
+        self.problem.add_fluent(border, default_initial_value=not has_doors)
+        for number, there in enumerate(self._rooms[1:], 1):
+            here = rng.choice(self._rooms[:number])
+            self.problem.set_initial_value(border(here, there), has_doors)
+            self.problem.set_initial_value(border(there, here), has_doors)
+        go = InstantaneousAction("go", x=self._room, y=self._room)
+        go.add_precondition(self._at(go.x))
+        go.add_precondition(border(go.x, go.y) if has_doors else Not(border(go.x, go.y)))
+        go.add_effect(self._at(go.x), False)
+        go.add_effect(self._at(go.y), True)
+        self.problem.add_action(go)
+        for name, value in (("charge", True), ("discharge", False)):
+            action = InstantaneousAction(name)
+            action.add_effect(self._charged, value)
+            self.problem.add_action(action)
+        for fluent in (self._charged, self._lit):
+            self._add_sensing_action(f"read_{fluent.name}", fluent)
+
+    def _add_sensing_action(self, name: str, fluent: Fluent) -> None:
+        """Adds an action that observes the fluent. If this is about a room, some have to be done there."""
+        if not self._can_sense:
+            return
+        action = SensingAction(name, OrderedDict((parameter.name, self._room) for parameter in fluent.signature))
+        observed = fluent(*action.parameters)
+        action.add_observed_fluent(self._rng.choice([observed, Not(observed)]))
+        if action.parameters and self._rng.random() < 0.7:
+            action.add_precondition(self._weakened(self._said(self._at(*action.parameters))))
+        self.problem.add_action(action)
+
+    def _add_hidden_fluent(self) -> None:
+        """Adds a hidden fact for each room, a way to find it out, and for some an action that changes it."""
+        rng = self._rng
+        fluent = Fluent(f"hidden{len(self._hidden)}", x=self._place)
+        default = rng.choice([None, False, True])
+        self.problem.add_fluent(fluent, default_initial_value=default)
+        for fact in map(fluent, self._rooms):
+            self._hidden.append(fact)
+            if default is None or rng.random() < 0.9:  # else it is only hidden if another constraint is about it
+                self.problem.add_unknown_initial_constraint(rng.choice([fact, Not(fact)]))
+            if rng.random() < 0.2:  # which says nothing about a hidden fact
+                self.problem.set_initial_value(fact, rng.random() < 0.5)
         if rng.random() < 0.7:
-            look.add_precondition(AT(look.x))
-        problem.add_action(look)
-        change = InstantaneousAction(f"change_{fluent.name}", x=ROOM)
-        change.add_precondition(AT(change.x))
-        kind = rng.choice(["set", "flip", "none", "none", "none"])
-        if kind == "set":
-            change.add_effect(fluent(change.x), rng.random() < 0.5)
-        elif kind == "flip":
-            change.add_effect(fluent(change.x), False, fluent(change.x))
-            change.add_effect(fluent(change.x), True, Not(fluent(change.x)))
-        if change.effects:
-            problem.add_action(change)
-    return hidden
-
-
-def _constrain(problem: ContingentProblem, hidden: list[FNode], rng: random.Random) -> None:
-    """Constrains the initial values, all in accordance with one initial state."""
-    literals = [rng.choice([fact, Not(fact)]) for fact in hidden]  # that hold there
-    for fact in hidden:
-        problem.add_unknown_initial_constraint(fact)
-    for _ in range(rng.randint(0, 3)):
-        first, *others = rng.sample(literals, rng.randint(2, 5))
-        problem.add_oneof_initial_constraint([first, *(Not(other).simplify() for other in others)])
-    for _ in range(rng.randint(0, 4)):
-        first, *others = rng.sample(literals, rng.randint(2, 4))
-        problem.add_or_initial_constraint([first, *(rng.choice([other, Not(other)]) for other in others)])
-
-
-def _add_tasks(problem: ContingentProblem, rooms: list[Object], hidden: list[FNode], rng: random.Random) -> None:
-    """Adds one to four tasks. Each has one action for each case, or one with conditional effects for all."""
-    for number in range(rng.randint(1, 4)):
-        done = Fluent(f"done{number}")
-        problem.add_fluent(done, default_initial_value=False)
-        problem.add_goal(done)
-        cases = _cases(rng.sample(hidden, rng.randint(1, 3)), rng)
-        if rng.random() < 0.15:
-            action = InstantaneousAction(f"do{number}")
-            for case in cases:
-                action.add_effect(done, True, And(case))
-            problem.add_action(action)
-            continue
-        for name, case in enumerate(cases):
-            action = InstantaneousAction(f"do{number}_{name}")
-            for condition in case:
-                action.add_precondition(condition)
-            if rng.random() < 0.7:
-                action.add_precondition(AT(rng.choice(rooms)))
+            self._add_sensing_action(f"look_{fluent.name}", fluent)
+        else:
+            show = InstantaneousAction(f"show_{fluent.name}", x=self._room)
+            show.add_precondition(self._weakened(self._said(self._at(show.x))))
+            self._add_assignment(show, self._lit(), fluent(show.x))
+            self.problem.add_action(show)
+        change = InstantaneousAction(f"change_{fluent.name}", x=self._room)
+        change.add_precondition(self._at(change.x))
+        kind = self._some(3, 1, 1, 1) if self._can_change else 0
+        if kind == 1:
+            value = rng.random() < 0.5
+            change.add_effect(fluent(change.x), value)
+            if rng.random() < 0.5:
+                fact = rng.choice(self._hidden[-len(self._rooms) :])
+                self._goals.append(self._said(fact) if value else Not(self._said(fact)))
+        elif kind > 1:
             if rng.random() < 0.3:
-                action.add_precondition(CHARGED)
-                action.add_effect(CHARGED, False)
-            action.add_effect(done, True)
-            if rng.random() < 0.3:  # an effect that never happens
-                fact = rng.choice(hidden)
-                action.add_effect(fact, rng.random() < 0.5, And(fact, Not(fact)))
-            problem.add_action(action)
+                change.add_precondition(self._formula([fluent(change.x), rng.choice(self._hidden)]))
+            if kind == 2:
+                self._add_assignment(change, fluent(change.x), Not(fluent(change.x)))
+            else:
+                self._add_side_effects(change)
+        if change.effects:
+            self.problem.add_action(change)
 
+    def _add_assignment(self, action: InstantaneousAction, fact: FNode, value: FNode) -> None:
+        """Adds effects that give the value to the fact, in one of several ways. An effect that adds a fact wins over
+        one that deletes it."""
+        kind = self._some(1, 1, 1)
+        if kind == 0:
+            action.add_effect(fact, value)
+        else:
+            action.add_effect(fact, True, value)
+            action.add_effect(fact, False, Not(value) if kind == 1 else TRUE())
 
-def _cases(facts: list[FNode], rng: random.Random) -> list[list[FNode]]:
-    """Conjunctions of literals over `facts`, of which exactly one holds whatever the values are."""
-    if not facts or rng.random() < 0.15:
-        return [[]]
-    first, *others = facts
-    return [[literal, *case] for literal in (first, Not(first)) for case in _cases(others, rng)]
+    def _add_side_effects(self, action: InstantaneousAction) -> None:
+        """Adds up to three effects on hidden facts. Some of them never happen."""
+        rng = self._rng
+        for _ in range(self._some(0, 3, 2, 1)):
+            fact = rng.choice(self._hidden)
+            variables = [Variable("v", rng.choice([self._room, self._cellar]))] if rng.random() < 0.3 else []
+            place: Any = [*variables, *action.parameters, fact.arg(0)][0]
+            first, second = (other.fluent()(place) for other in rng.choices(self._hidden, k=2))
+            value = rng.choice([TRUE(), FALSE(), first, self._anything()])
+            condition = rng.choice([TRUE(), And(first, Not(first)), self._formula([first, second]), self._anything()])
+            action.add_effect(rng.choice([fact, fact.fluent()(place)]), value, condition, variables)
+
+    def _constrain(self) -> None:
+        """Constrains the initial values, all in accordance with one initial state."""
+        rng = self._rng
+        literals = [rng.choice([fact, Not(fact)]) for fact in self._hidden]  # that hold there
+        for _ in range(self._some(3, 3, 3, 1)):
+            first, *others = rng.sample(literals, self._some(0, 1, 4, 6, 6, 4, 0, 3))
+            false = [Not(literal) for literal in others]
+            if rng.random() < 0.2:
+                false.append(rng.choice([*false, Not(first)]))
+            self.problem.add_oneof_initial_constraint([*false, first])
+        for _ in range(rng.randint(0, 4)):
+            first, second, *others = rng.sample(literals, rng.randint(2, 4))
+            holds = rng.choice([first, first, And(first, second), Iff(first, second), Implies(Not(first), second)])
+            self.problem.add_or_initial_constraint([*(self._formula([other]) for other in others), holds])
+
+    def _add_tasks(self) -> None:
+        """Adds up to four tasks. Each has one action for each case, or one with conditional effects for all."""
+        rng = self._rng
+        for number in range(self._some(1, 3, 6, 10, 10)):
+            done = Fluent(f"done{number}")
+            self.problem.add_fluent(done, default_initial_value=False)
+            self._goals.append(done())
+            cases = self._cases()
+            if not self._can_sense or rng.random() < 0.15:
+                action = InstantaneousAction(f"do{number}")
+                for case in cases:
+                    action.add_effect(done, True, case)
+                self.problem.add_action(action)
+                continue
+            for name, case in enumerate(cases):
+                action = InstantaneousAction(f"do{number}_{name}")
+                action.add_precondition(self._weakened(case))
+                if rng.random() < 0.7:
+                    action.add_precondition(self._at(rng.choice(self._rooms)))
+                if rng.random() < 0.3:
+                    action.add_precondition(self._charged)
+                    self._add_assignment(action, self._charged(), self._anything())
+                action.add_effect(done, True)
+                if self._can_change and rng.random() < 0.3:
+                    self._add_side_effects(action)
+                self.problem.add_action(action)
+
+    def _cases(self) -> list[FNode]:
+        """Conditions on up to three hidden facts. Whatever the values are, at least one holds."""
+        facts = self._rng.sample(self._hidden, self._some(0, 1, 2, 3))
+        if self._has_formulas and self._rng.random() < 0.4:
+            formula = self._formula([*facts, *self._rng.choices(facts, k=self._some(1, 1, 1, 1))])
+            return [formula, Not(formula)]
+        cases = self._terms(facts)
+        if len(cases) > 2 and self._has_formulas and self._rng.random() < 0.2:
+            cases[:2] = [Or(cases[:2])]
+        return cases
+
+    def _terms(self, facts: list[FNode]) -> list[FNode]:
+        """Conjunctions of literals over `facts`, of which exactly one holds whatever the values are."""
+        if not facts or self._rng.random() < 0.15:
+            return [TRUE()]
+        first, *others = facts
+        return [And(literal, term) for literal in (self._said(first), Not(first)) for term in self._terms(others)]
+
+    def _add_goals(self) -> None:
+        """Adds the goals, among them some that can still be reached when the others are."""
+        if self._rng.random() < 0.3:
+            self._goals.append(Not(self._charged()))
+        if self._rng.random() < 0.3:
+            self._goals.append(self._said(self._at(self._rng.choice(self._rooms))))
+        for goal in self._goals:
+            self.problem.add_goal(self._weakened(goal))

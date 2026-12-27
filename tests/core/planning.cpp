@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/planning.hpp"
 
+#include "belief/regression_belief.hpp"
 #include "model/transition.hpp"
 
 namespace cpor {
+
+Belief::Ptr belief_of(const Setup& setup, bool exact) {
+  if (exact) return setup.belief;
+  return std::make_shared<RegressionBelief>(setup.problem, setup.run);
+}
 
 std::string first_flaw(const Problem& problem, const PlanGraph& graph) {
   const auto shared = std::make_shared<Problem>(problem);

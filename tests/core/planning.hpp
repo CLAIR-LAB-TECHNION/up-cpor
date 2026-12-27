@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "belief/belief.hpp"
 #include "cpor/plan_graph.hpp"
 #include "model/problem.hpp"
 #include "oracles/bfs_planner.hpp"
@@ -42,6 +43,9 @@ struct Setup {
   std::shared_ptr<ExplicitBelief> belief;
   OnlinePlanner planner;
 };
+
+/// The exact belief, in which every known literal is recorded, or the one of the planner, in which some are missing.
+Belief::Ptr belief_of(const Setup& setup, bool exact);
 
 /// Executes a plan in every initial world. Empty if it is valid, else what went wrong.
 std::string first_flaw(const Problem& problem, const PlanGraph& graph);

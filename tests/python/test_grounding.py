@@ -169,6 +169,7 @@ EFFECTS = {
     "forall over a static atom": lambda x: [(Q(Y), P(Y), And(LINK(x, Y), Not(R())), [Y])],
     "forall over two variables": lambda x: [(P(Y), True, And(LINK(Y, Z), Q(Z)), [Y, Z])],
     "quantified conditions": lambda x: [(R(), True, Exists(And(P(Y), Q(Y)), Y)), (P(x), False, Forall(Q(Y), Y))],
+    "forall over a type without objects": lambda x: [(R(), True, Not(SEEN(G)), [G]), (P(x), True)],
 }
 
 

@@ -1,10 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The simulated environment on benchmark problems whose initial state is given."""
+"""The simulated environment on benchmark problems whose initial state is given, and on random problems."""
+
+import random
+from typing import Any
 
 import pytest
+from unified_planning.engines import UPSequentialSimulator
+from unified_planning.exceptions import UPUsageError
+from unified_planning.model.contingent import SensingAction
+from unified_planning.model.walkers import StateEvaluator
 from unified_planning.plans import ActionInstance
 
 from end_to_end.executions import load
+from end_to_end.random_problems import solvable_problem
 from up_cpor.grounding import ground
 from up_cpor.simulator import SDRSimulator
 
@@ -56,3 +64,41 @@ def test_a_goal_that_holds_initially():
     problem = load("localize5")
     at = {str(fluent): fluent for fluent in ground(problem).fluents}["at(p5-5)"]
     assert SDRSimulator(problem, world={at: True}).is_goal_reached() is True
+
+
+@pytest.mark.filterwarnings("ignore:We cannot establish", "ignore:The Grounder used")
+@pytest.mark.parametrize("seed", range(20))
+def test_random_actions_do_what_they_do_in_unified_planning(seed):
+    """The initial state satisfies the constraints, and both agree on what is applicable, on every value and on the
+    goal."""
+    rng = random.Random(seed)
+    problem = solvable_problem(seed)
+    simulator = SDRSimulator(problem, seed)
+    for fluent, value in simulator.state.items():
+        problem.set_initial_value(fluent, value)
+    reference = UPSequentialSimulator(problem, error_on_failed_checks=False)
+    state = reference.get_initial_state()
+    evaluator = StateEvaluator(problem)
+
+    def number_holding(formulas):
+        return sum(evaluator.evaluate(formula, state).is_true() for formula in formulas)
+
+    assert all(number_holding(members) >= 1 for members in problem.or_constraints)
+    assert all(number_holding(members) == 1 for members in problem.oneof_constraints)
+    for _ in range(40):
+        action = rng.choice(problem.actions)
+        instance = action(*(rng.choice([*problem.objects(parameter.type)]) for parameter in action.parameters))
+        if reference.is_applicable(state, instance):
+            state = reference.apply_unsafe(state, instance)
+            observation = {}
+            if isinstance(action, SensingAction):
+                [observed] = action.observed_fluents
+                values: Any = dict(zip(action.parameters, instance.actual_parameters, strict=True))
+                fluent = (observed.arg(0) if observed.is_not() else observed).substitute(values)
+                observation[fluent] = state.get_value(fluent)
+            assert simulator.apply(instance) == observation
+            assert all(state.get_value(fluent).is_true() == value for fluent, value in simulator.state.items())
+        else:
+            with pytest.raises(UPUsageError, match="not an applicable action"):
+                simulator.apply(instance)
+        assert simulator.is_goal_reached() == reference.is_goal(state)

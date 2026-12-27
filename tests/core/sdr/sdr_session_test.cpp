@@ -259,12 +259,22 @@ TEST_CASE("random problems: every action is safe, and the goal is reached where 
     RandomProblemOptions options;
     options.formula_depth = round % 3;
     options.sensing_actions = round % 4;
-    const auto pr = round % 2 == 0 ? random_problem(options, rng) : random_corridor(1 + round % 3, 4, rng);
+    if (round % 10 == 0) {  // so much to evaluate that some problems take helper operators
+      options.formula_depth = 2;
+      options.actions = 14;
+    }
+    if (round % 14 == 2) {
+      options.facts = 9;
+      options.hidden = 8;
+      options.long_oneof = true;
+    }
+    const auto pr =
+        round % 2 == 0 ? random_problem(options, rng) : random_corridor(1 + round % 3, 4, rng, round % 4 == 1);
     const BeliefSpace space = explore_beliefs(*pr);
     const Setup worlds(pr);
     for (const World& world : worlds.belief->worlds()) {
-      Setup setup(pr, round, 1 + round % 3);
-      SdrSession session(setup.planner, setup.belief);
+      const Setup setup(pr, round, 1 + round % 3);
+      SdrSession session(setup.planner, belief_of(setup, round % 8 < 2));
       try {
         const Execution execution = execute(*pr, session, world.initial);
         REQUIRE(holds(pr->formulas, pr->goal, execution.final));

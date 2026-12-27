@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "model/state.hpp"
+#include "model/transition.hpp"
 
 namespace cpor {
 
@@ -31,6 +32,18 @@ Literal random_literal(int facts, Rng& rng) {
   return {fact, rng.coin()};
 }
 
+Formula random_formula(FormulaPool& pool, const std::vector<int>& facts, int depth, Rng& rng) {
+  std::vector<Formula> parts;
+  for (int fact : some_of(facts, 3, rng)) {
+    if (depth == 0 || rng.coin()) {
+      parts.emplace_back(Literal(fact, rng.coin()));
+    } else {
+      parts.push_back(~random_formula(pool, facts, depth - 1, rng));
+    }
+  }
+  return pool.conjunction(parts);
+}
+
 /// Makes those of `facts` known that are not hidden, and adds constraints that hold in one initial state chosen before.
 void add_initial_condition(Problem& problem, const std::vector<int>& facts, const RandomProblemOptions& options,
                            Rng& rng) {
@@ -46,11 +59,19 @@ void add_initial_condition(Problem& problem, const std::vector<int>& facts, cons
 
   for (int i = 0; i < options.oneofs; ++i) {
     std::vector<Literal> literals;
-    for (int fact : some_of(hidden, 4, rng))
+    for (int fact : i == 0 && options.long_oneof ? hidden : some_of(hidden, 4, rng)) {
       literals.emplace_back(fact, literals.empty() ? initial[fact] : !initial[fact]);
+    }
+    if (rng.below(4) == 0) literals.push_back(literals.size() > 1 && rng.coin() ? literals.back() : ~literals.front());
+    rng.shuffle(literals);
     problem.initial.oneofs.push_back(std::move(literals));
   }
   for (int i = 0; i < options.disjunctions; ++i) {
+    if (options.formula_depth > 0 && rng.coin()) {
+      const Formula f = random_formula(problem.formulas, hidden, options.formula_depth, rng);
+      problem.initial.constraints.push_back(holds(problem.formulas, f, initial) ? f : ~f);
+      continue;
+    }
     std::vector<Formula> literals;
     for (int fact : some_of(hidden, 3, rng)) {
       literals.emplace_back(Literal(fact, literals.empty() ? initial[fact] : rng.coin()));
@@ -76,15 +97,7 @@ std::vector<Effect> random_effects(Problem& problem, const RandomProblemOptions&
 }  // namespace
 
 Formula random_formula(FormulaPool& pool, int depth, Rng& rng) {
-  std::vector<Formula> parts;
-  for (int fact : some_of(all_facts(pool.facts()), 3, rng)) {
-    if (depth == 0 || rng.coin()) {
-      parts.emplace_back(Literal(fact, rng.coin()));
-    } else {
-      parts.push_back(~random_formula(pool, depth - 1, rng));
-    }
-  }
-  return pool.conjunction(parts);
+  return random_formula(pool, all_facts(pool.facts()), depth, rng);
 }
 
 std::shared_ptr<Problem> random_problem(const RandomProblemOptions& options, Rng& rng) {
@@ -108,26 +121,27 @@ std::shared_ptr<Problem> random_problem(const RandomProblemOptions& options, Rng
   return problem;
 }
 
-std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng, bool conditional_effects) {
+std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng, bool any_conditions) {
   std::vector<std::string> names;
   for (int fact = 0; fact < hidden; ++fact) names.push_back("hidden" + std::to_string(fact));
   for (int stage = 0; stage <= stages; ++stage) names.push_back("at" + std::to_string(stage));
   const Literal flag(static_cast<int>(names.size()), true);
-  if (conditional_effects) names.emplace_back("flag");
+  if (any_conditions) names.emplace_back("flag");
   const auto at = [&](int stage) { return Literal(hidden + stage, true); };
   auto problem = std::make_shared<Problem>(std::move(names));
 
   RandomProblemOptions options;
   options.hidden = hidden;
-  options.disjunctions = hidden;
+  options.long_oneof = hidden > 6 && rng.coin();
+  options.disjunctions = static_cast<int>(rng.below(hidden + 1));
   add_initial_condition(*problem, all_facts(hidden), options, rng);
   problem->initial.known.insert(at(0));
   for (int stage = 1; stage <= stages; ++stage) problem->initial.known.insert(~at(stage));
-  if (conditional_effects) problem->initial.known.insert(~flag);
+  if (any_conditions) problem->initial.known.insert(~flag);
 
   const auto somewhere = [&] { return rng.coin() ? Formula(true) : Formula(at(static_cast<int>(rng.below(stages)))); };
   const auto with_side_effects = [&](std::vector<Effect> effects) {
-    for (std::uint64_t i = 0, count = conditional_effects ? rng.below(3) : 0; i < count; ++i) {
+    for (std::uint64_t i = 0, count = any_conditions ? rng.below(3) : 0; i < count; ++i) {
       const Formula condition = random_formula(problem->formulas, static_cast<int>(rng.below(2)), rng);
       const int fact = rng.below(3) == 0 ? flag.fact() : static_cast<int>(rng.below(hidden));
       effects.push_back({condition, Literal(fact, rng.coin())});
@@ -138,10 +152,16 @@ std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng, bool 
     if (rng.below(3) > 0) problem->add_sensing_action("sense", somewhere(), fact);
   }
   for (int stage = 0; stage < stages; ++stage) {
+    const Literal decisive(static_cast<int>(rng.below(hidden)), rng.coin());
     for (std::uint64_t way = 0, ways = 2 + rng.below(4); way < ways; ++way) {
       std::vector<Formula> required{at(stage)};
-      for (int fact : some_of(all_facts(hidden), 2, rng)) required.emplace_back(Literal(fact, rng.coin()));
-      if (conditional_effects && rng.below(4) == 0) required.emplace_back(Literal(flag.fact(), rng.coin()));
+      if (way < 2) {
+        required.emplace_back(way == 0 ? decisive : ~decisive);
+      } else {
+        for (int fact : some_of(all_facts(hidden), 2, rng)) required.emplace_back(Literal(fact, rng.coin()));
+      }
+      if (any_conditions && rng.below(4) == 0) required.emplace_back(Literal(flag.fact(), rng.coin()));
+      if (any_conditions && rng.below(4) == 0) required.back() = random_formula(problem->formulas, 1, rng);
       std::vector<Effect> effects{{Formula(true), ~at(stage)}, {Formula(true), at(stage + 1)}};
       for (int fact : some_of(all_facts(hidden), 3, rng)) {
         effects.push_back({Formula(false), Literal(fact, rng.coin())});
@@ -152,8 +172,11 @@ std::shared_ptr<Problem> random_corridor(int stages, int hidden, Rng& rng, bool 
   for (int fact : some_of(all_facts(hidden), 2, rng)) {
     problem->add_action("set", somewhere(), with_side_effects({{Formula(true), Literal(fact, rng.coin())}}));
   }
-  if (conditional_effects) problem->add_action("signal", Formula(true), with_side_effects({{at(stages / 2), flag}}));
+  if (any_conditions) problem->add_action("signal", Formula(true), with_side_effects({{at(stages / 2), flag}}));
   problem->goal = at(stages);
+  if (any_conditions && rng.below(4) == 0) {
+    problem->goal = problem->formulas.disjunction({at(stages), random_formula(problem->formulas, 1, rng)});
+  }
   return problem;
 }
 

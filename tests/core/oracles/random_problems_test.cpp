@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <set>
 #include <vector>
 
 #include "oracles/explicit_belief.hpp"
@@ -67,6 +68,32 @@ TEST_CASE("a random corridor starts at its first stage, ends at its last one and
     CHECK(problem->goal == Formula(Literal(hidden + stages, true)));
     CHECK(ExplicitBelief(problem, 100, std::make_shared<Run>()).consistent());
   }
+}
+
+TEST_CASE("random problems have every kind of constraint") {
+  RandomProblemOptions options;
+  options.hidden = 7;
+  options.facts = 8;
+  options.long_oneof = true;
+  Rng rng(4);
+  bool repeated = false, opposite = false, compound = false;
+  for (int round = 0; round < 50; ++round) {
+    const auto problem = random_problem(options, rng);
+    const std::vector<Literal>& oneof = problem->initial.oneofs.front();
+    const std::set<Literal> different(oneof.begin(), oneof.end());
+    std::set<int> facts;
+    for (Literal l : oneof) facts.insert(l.fact());
+    CHECK(facts.size() == options.hidden);
+    repeated = repeated || oneof.size() > different.size();
+    opposite = opposite || different.size() > facts.size();
+    const std::vector<Formula> parts = problem->formulas.parts(problem->initial.constraints.front());
+    compound = compound || std::any_of(parts.begin(), parts.end(),
+                                       [&](Formula part) { return !problem->formulas.parts(part).empty(); });
+    CHECK(ExplicitBelief(problem, 7, std::make_shared<Run>()).consistent());
+  }
+  CHECK(repeated);
+  CHECK(opposite);
+  CHECK(compound);
 }
 
 TEST_CASE("the same seed gives the same random problem") {

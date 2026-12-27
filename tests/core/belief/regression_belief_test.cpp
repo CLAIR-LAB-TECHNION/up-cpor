@@ -280,9 +280,10 @@ void explore(const Problem& problem, const std::vector<Formula>& formulas, const
 
 RandomProblemOptions random_options(Rng& rng) {
   RandomProblemOptions options;
-  options.facts = 4 + static_cast<int>(rng.below(4));
+  options.facts = 4 + static_cast<int>(rng.below(5));
   options.hidden = 2 + static_cast<int>(rng.below(options.facts - 1));
   options.oneofs = static_cast<int>(rng.below(3));
+  options.long_oneof = rng.coin();
   options.disjunctions = static_cast<int>(rng.below(3));
   options.actions = 4;
   options.formula_depth = static_cast<int>(rng.below(3));

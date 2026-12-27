@@ -95,4 +95,8 @@ TEST_CASE("knowing a formula, a value, and a formula under assumptions") {
   CHECK(with_sample.knows(*pr, ~p, {q}));
   CHECK(with_sample.knows(*pr, q, {q}));  // also if q is false in one of the worlds
   CHECK_FALSE(with_sample.knows(*pr, ~q, {q}));
+  Situation with_witness = s;
+  with_witness.witnesses = {world(s, p, ~q)};
+  CHECK(with_witness.knows(*pr, q, {p, q}));  // also if one of the assumptions is false in one of the worlds
+  CHECK(with_witness.knows(*pr, q, {q, p}));
 }
