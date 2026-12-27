@@ -5,6 +5,8 @@
 
 #include <stdexcept>
 
+#include "oracles/random_problems.hpp"
+
 using namespace cpor;
 using Kind = FormulaPool::Kind;
 
@@ -157,6 +159,12 @@ TEST_CASE("a formula of another pool can be substituted into") {
   CHECK(pool.substitute(from, f, next, memo) == pool.disjunction({pool.conjunction({q, r}), Literal(3, false)}));
 }
 
+TEST_CASE("a formula that a pool does not have is an error") {
+  FormulaPool pool(3);
+  const FormulaPool empty(3);
+  CHECK_THROWS_AS(empty.parts(pool.conjunction({p, q})), std::out_of_range);
+}
+
 TEST_CASE("conjunctions of literals are recognised") {
   FormulaPool pool(3);
   CHECK(pool.as_literals(Formula(true)) == std::vector<Literal>{});
@@ -182,10 +190,13 @@ TEST_CASE("postfix notation") {
   for (Formula g : {f, ~f, Formula(true), Formula(false), Formula(~q)})
     CHECK(pool.from_postfix(pool.to_postfix(g)) == g);
   CHECK(pool.from_postfix({P, Q, R, OR(3)}) == pool.disjunction({p, q, r}));
-  CHECK_THROWS_AS(pool.from_postfix({}), std::invalid_argument);
-  CHECK_THROWS_AS(pool.from_postfix({P, Q}), std::invalid_argument);
-  CHECK_THROWS_AS(pool.from_postfix({P, AND(2)}), std::invalid_argument);
-  CHECK_THROWS_AS(pool.from_postfix({6}), std::invalid_argument);
+  const auto expect_error = [&](const std::vector<int>& tokens, const char* message) {
+    CHECK_THROWS_WITH_AS(pool.from_postfix(tokens), message, std::invalid_argument);
+  };
+  expect_error({}, "the tokens are not one formula");
+  expect_error({P, Q}, "the tokens are not one formula");
+  expect_error({P, AND(2)}, "an operator of a formula lacks an operand");
+  expect_error({6}, "a formula names a fact that does not exist");
 }
 
 TEST_CASE("postfix notation names the parts that earlier tokens completed") {
@@ -203,6 +214,11 @@ TEST_CASE("postfix notation names the parts that earlier tokens completed") {
   const Formula f = pool.disjunction({both, pool.conjunction({~both, r})});
   CHECK(pool.to_postfix(f).size() == 3 + 3 + 1);
   CHECK(pool.from_postfix(pool.to_postfix(f)) == f);
+  Rng rng(1);
+  for (int i = 0; i < 200; ++i) {
+    const Formula random = random_formula(pool, 4, rng);
+    CHECK(pool.from_postfix(pool.to_postfix(random)) == random);
+  }
 }
 
 TEST_CASE("truncating forgets the newer formulas only") {
@@ -236,6 +252,8 @@ TEST_CASE("dropping the formulas that are not used") {
   pool.keep_only(size, {});
   CHECK(pool.size() == size);
   CHECK(pool.conjunction({p, q}) == fixed);
+  pool.keep_only(FormulaPool(3).size(), {});
+  CHECK(pool.size() == FormulaPool(3).size());
 }
 
 TEST_CASE("a formula with many parts can be one part of others") {

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <numeric>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -238,6 +239,22 @@ TEST_CASE("a difference between the worlds spreads through conditional effects, 
   }
 }
 
+TEST_CASE("the task leaves out operators and effects that are never used and effects on facts that nothing reads") {
+  Problem problem({"p", "q", "never", "unread", "done"});
+  const Literal p(0, true), q(1, true), never(2, true), unread(3, true), done(4, true);
+  problem.add_action("impossible", problem.formulas.conjunction({p, never}), {{Formula(true), done}});
+  problem.add_action("finish", p, {{Formula(true), done}, {Formula(true), q}, {never, ~p}});
+  problem.add_action("useless", p, {{Formula(true), p}, {q, unread}});
+  problem.goal = done;
+  const KnowledgeTranslation translation = translate(problem, {state_of(problem, {0})});
+  const ClassicalTask& task = translation.task();
+  REQUIRE(task.operators.size() == 2);
+  CHECK(translation.actions_of({0, 1}) == Plan{1, 2});
+  CHECK_THROWS_AS(translation.actions_of({2}), std::out_of_range);
+  CHECK(task.operators[0].effects.size() == 1);
+  CHECK(task.operators[1].effects.empty());
+}
+
 TEST_CASE("a disjunctive goal") {
   Files files;
   const auto goal = [&](int fact) {
@@ -412,11 +429,17 @@ TEST_CASE("random problems: the plans of the task are those of the definition, w
   CHECK(shared > 0);
 }
 
-TEST_CASE("building a translation can be interrupted") {
-  const Files files;
-  Deadline deadline;
-  const ConjunctiveForm form(files, deadline);
-  const State state = files.worlds().front();
+TEST_CASE("building a translation can be interrupted at every action") {
+  Problem problem({"never"});
+  for (int i = 0; i < 100; ++i) problem.add_action("a", Literal(0, true), {});
+  int looks = 0;
+  Deadline deadline([&] { ++looks; }, Deadline::Clock::duration::zero());
+  const ConjunctiveForm form(problem, deadline);
+  const State state(1);
+  looks = 0;
+  const KnowledgeTranslation translation(form, {{state, state}}, deadline);
+  CHECK(translation.task().operators.empty());
+  CHECK(looks >= 100);
   deadline.start(0.0);
   CHECK_THROWS_AS(KnowledgeTranslation(form, {{state, state}}, deadline), Interrupted);
 }

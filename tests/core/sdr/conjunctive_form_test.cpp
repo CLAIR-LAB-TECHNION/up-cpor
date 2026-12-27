@@ -4,8 +4,10 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <functional>
 #include <string>
 
+#include "core/allocations.hpp"
 #include "core/sdr/random_formula.hpp"
 #include "model/transition.hpp"
 #include "util/errors.hpp"
@@ -133,15 +135,46 @@ TEST_CASE("a condition is not searched exhaustively for its terms") {
   CHECK(helpers_of(form_of(problem)) == 1);
 }
 
-TEST_CASE("a precondition simplifies the conditions of the effects") {
-  Problem problem({"p", "q", "r"});
-  const Literal p(0, true), q(1, true), r(2, true);
-  problem.add_action("a", p, {{problem.formulas.conjunction({p, q}), r}, {~p, q}});
+TEST_CASE("the terms of a condition may take up to `growth` times its size") {
+  Problem problem({"p", "q", "r", "s", "t", "u", "done"});
+  const Literal p(0, true), q(1, true), r(2, true), s(3, true), t(4, true), u(5, true), done(6, true);
+  FormulaPool& pool = problem.formulas;
+  const auto helpers_for = [&](Formula condition, std::size_t growth) {
+    problem.actions.clear();
+    problem.add_action("a", Formula(true), {{condition, done}});
+    return helpers_of(form_of(problem, growth));
+  };
+  // The size is 6. There are 2 branches for the first disjunction and 4 for the second, with 3 each: 18.
+  const Formula two = pool.conjunction({pool.disjunction({p, q}), pool.disjunction({r, s})});
+  CHECK(helpers_for(two, 3) == 0);
+  CHECK(helpers_for(two, 2) == 1);
+  // One more literal: 7, and 6 branches with 4 each.
+  const Formula with_literal = pool.conjunction({t, two});
+  CHECK(helpers_for(with_literal, 4) == 0);
+  CHECK(helpers_for(with_literal, 3) == 1);
+  // The size is 9. There are 2 branches with 3, and 3 branches with 4, one of them for the inner conjunction.
+  const Formula inner = pool.conjunction({r, pool.disjunction({s, u})});
+  const Formula nested = pool.conjunction({t, pool.disjunction({p, q, inner})});
+  CHECK(helpers_for(nested, 2) == 0);
+  CHECK(helpers_for(nested, 1) == 2);  // one for each level
+}
+
+TEST_CASE("the conditions of the effects are simplified under the precondition, and each occurs once") {
+  Problem problem({"p", "q", "r", "s"});
+  const Literal p(0, true), q(1, true), r(2, true), s(3, true);
+  FormulaPool& pool = problem.formulas;
+  problem.add_action("a", p,
+                     {{pool.conjunction({p, q}), r}, {~p, q}, {pool.conjunction({q, pool.disjunction({p, r})}), s}});
+  problem.add_action("b", Formula(true),
+                     {{pool.conjunction({p, q}), r}, {pool.conjunction({p, pool.disjunction({~p, q})}), s}});
   const ConjunctiveForm form = form_of(problem);
-  REQUIRE(form.operators().size() == 1);
+  REQUIRE(form.operators().size() == 2);
   REQUIRE(form.operators()[0].effects.size() == 1);
   CHECK(form.operators()[0].effects[0].condition == std::vector<Literal>{q});
-  CHECK(form.operators()[0].effects[0].set == std::vector<Literal>{r});
+  CHECK(form.operators()[0].effects[0].set == std::vector<Literal>{r, s});
+  REQUIRE(form.operators()[1].effects.size() == 1);
+  CHECK(form.operators()[1].effects[0].condition == std::vector<Literal>{p, q});
+  CHECK(form.operators()[1].effects[0].set == std::vector<Literal>{r, s});
 }
 
 TEST_CASE("a required disjunction is kept up to date with an effect only where it can change") {
@@ -152,11 +185,23 @@ TEST_CASE("a required disjunction is kept up to date with an effect only where i
   for (int i = 1; i < kPlaces; ++i) problem.goal = problem.formulas.disjunction({problem.goal, Literal(i, true)});
   problem.add_action("leave", Formula(true), {{leaves, ~first}});
   problem.add_action("enter", Formula(true), {{leaves, first}});
+  problem.add_action("jump", Formula(true), {{Formula(true), first}});
   const ConjunctiveForm form = form_of(problem);
-  REQUIRE(form.operators().size() == 2);
+  REQUIRE(form.operators().size() == 3);
   // It is false after leaving the first place, or not being there, if all other places are empty.
   CHECK(form.operators()[0].effects.size() == 1 + 2);
   CHECK(form.operators()[1].effects.size() <= 1 + 2);
+  CHECK(form.operators()[2].effects.size() == 1);  // it is true afterwards, whatever it was before
+}
+
+TEST_CASE("a formula and its negation share a variable") {
+  Problem problem({"p", "q", "r", "s"});
+  FormulaPool& pool = problem.formulas;
+  const Literal r(2, true), s(3, true);
+  const Formula both = pool.conjunction({Literal(0, true), Literal(1, true)});
+  problem.goal = pool.conjunction({pool.disjunction({r, both}), pool.disjunction({~r, pool.conjunction({s, ~both})})});
+  // The facts, the goal's two disjunctions, their two conjunctions, and what is true between a helper and its action.
+  CHECK(form_of(problem).variables() == 4 + 2 + 2 + 1);
 }
 
 TEST_CASE("a required disjunction is evaluated by a helper operator if keeping it up to date takes too much") {
@@ -168,6 +213,32 @@ TEST_CASE("a required disjunction is evaluated by a helper operator if keeping i
     CHECK_FALSE(large.operators()[in_goal ? 201 : 200].action);
     CHECK(size_of(form_of(search(400, in_goal))) < 2.1 * size_of(large));
   }
+}
+
+TEST_CASE("disjunctions are kept up to date as long as that takes up to `growth` times the size of the problem") {
+  const auto helpers_for = [](int disjunctions, Literal shared, int writers, bool all_written, std::size_t growth) {
+    Problem problem(std::vector<std::string>(static_cast<std::size_t>(disjunctions) + 1, "f"));
+    std::vector<Formula> all;
+    std::vector<Effect> effects{{Formula(true), shared}};
+    for (int i = 1; i <= disjunctions; ++i) {
+      all.push_back(problem.formulas.disjunction({shared, Literal(i, true)}));
+      if (all_written) effects.push_back({Formula(true), Literal(i, true)});
+    }
+    problem.goal = problem.formulas.conjunction(all);
+    for (int i = 0; i < writers; ++i) problem.add_action("write", Formula(true), effects);
+    return helpers_of(form_of(problem, growth));
+  };
+  for (bool value : {false, true}) {
+    CAPTURE(value);
+    const Literal shared(0, value);
+    // The action has size 3, namely its precondition and two conditions of the effect. A goal with n disjunctions of
+    // two literals has size 1 + 3 * n. The upkeep of each is 4, the two conditions and one action for each literal.
+    CHECK(helpers_for(4, shared, 1, false, 1) == 0);  // 4 * 4 of 3 + 13
+    CHECK(helpers_for(5, shared, 1, false, 1) == 1);  // 5 * 4 of 3 + 16
+  }
+  // Each of the two actions has size 5 and writes both literals of the only disjunction, but counts once for it.
+  CHECK(helpers_for(1, Literal(0, true), 2, true, 1) == 0);   // 2 * 4 + 2 * 2 of 10 + 3
+  CHECK(helpers_for(9, Literal(0, true), 0, false, 0) == 0);  // no action changes them, so that takes nothing
 }
 
 TEST_CASE("many disjunctions that share a fact are kept up to date only as far as the problem stays small") {
@@ -308,6 +379,49 @@ TEST_CASE("random problems: the operators do what the actions do in every state"
   CHECK(helpers > 0);
   CHECK(defined > 0);
   CHECK(evaluated_goals > 0);
+}
+
+TEST_CASE("the work between two looks at the deadline is at most linear in the size of the problem") {
+  const auto check = [](const std::string& name, const std::function<void(Problem&, int)>& fill) {
+    const auto work_for = [&](int size, std::size_t growth) {
+      Problem problem(std::vector<std::string>(50 * static_cast<std::size_t>(size), "f"));
+      fill(problem, size);
+      return longest_work([&](Deadline& deadline) { ConjunctiveForm(problem, deadline, growth); });
+    };
+    for (std::size_t growth : {std::size_t{0}, ConjunctiveForm::kGrowth}) {
+      CAPTURE(name);
+      CAPTURE(growth);
+      CHECK(work_for(200, growth) < 3 * work_for(100, growth));
+    }
+  };
+  const auto either = [](Problem& problem, int first, int second) {
+    return problem.formulas.disjunction({Literal(first, true), Literal(second, true)});
+  };
+  check("many actions that need a disjunction and change nothing", [&](Problem& problem, int size) {
+    for (int i = 0; i < size; ++i) problem.add_sensing_action("a", either(problem, 2 * i, 2 * i + 1), 0);
+  });
+  check("many actions that change every disjunction of the goal", [&](Problem& problem, int size) {
+    std::vector<Formula> all;
+    for (int i = 1; i <= size; ++i) all.push_back(either(problem, 0, i));
+    problem.goal = problem.formulas.conjunction(all);
+    for (int i = 0; i < 4 * size; ++i) problem.add_action("a", Formula(true), {{Formula(true), Literal(0, true)}});
+  });
+  check("one action that changes every disjunction of the goal", [&](Problem& problem, int size) {
+    std::vector<Formula> all;
+    std::vector<Effect> effects;
+    for (int i = 0; i < size; ++i) {
+      all.push_back(either(problem, 2 * i, 2 * i + 1));
+      effects.push_back({Formula(true), Literal(2 * i, true)});
+    }
+    problem.goal = problem.formulas.conjunction(all);
+    problem.add_action("a", Formula(true), effects);
+  });
+  check("many actions with the same long condition", [](Problem& problem, int size) {
+    std::vector<Formula> all;
+    for (int i = 1; i <= size; ++i) all.push_back(Literal(i, true));
+    const Formula condition = problem.formulas.conjunction(all);
+    for (int i = 0; i < size; ++i) problem.add_action("a", Formula(true), {{condition, Literal(0, true)}});
+  });
 }
 
 TEST_CASE("rewriting a problem can be interrupted") {

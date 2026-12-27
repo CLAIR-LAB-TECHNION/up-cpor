@@ -4,9 +4,13 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <functional>
 #include <new>
 #include <string>
+#include <tuple>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include "core/allocations.hpp"
 #include "core/small_stack.hpp"
@@ -62,6 +66,7 @@ TEST_CASE("an observation settles what was true in the past") {
   CHECK_FALSE(checked->entails(~rooms.at3));
 
   const Belief::Ptr is_free = checked->apply(Rooms::kSense)->observe(rooms.free_a);
+  CHECK(is_free->known().contains(rooms.free_a));
   CHECK(is_free->entails(~rooms.at3));
   CHECK(is_free->entails(~rooms.free_b));
   CHECK_FALSE(is_free->entails(rooms.at1));
@@ -99,6 +104,7 @@ TEST_CASE("constraints speak about the initial state only") {
   const Belief::Ptr root = regression_belief(problem);
 
   CHECK(root->observe(~at1)->observe(~at2)->known().contains(at3));
+  CHECK(root->observe(at3)->known().contains(~at1));
   CHECK(root->observe(in_x)->known().contains(~in_y));
   CHECK(root->observe(wall)->known().contains(safe));
 
@@ -206,21 +212,46 @@ TEST_CASE("known literals include what a query proved without assumptions") {
 
 TEST_CASE("queries are counted, timed and traced") {
   const Rooms rooms;
-  std::vector<TraceEvent> events;
+  using Names = std::vector<std::string>;
+  using Query = std::tuple<std::string, std::string, Names, bool>;  // its name, formula, literals and answer
+  std::vector<Query> queries;
   const auto run =
-      std::make_shared<Run>(0, Trace(TraceLevel::Queries, [&](const TraceEvent& event) { events.push_back(event); }));
+      std::make_shared<Run>(0, Trace(TraceLevel::Queries, [&](const TraceEvent& event) {
+                              const auto& values = event.values;
+                              queries.emplace_back(event.name, std::get<std::string>(values[0].second),
+                                                   std::get<Names>(values[1].second), std::get<bool>(values[2].second));
+                            }));
   const Belief::Ptr belief = regression_belief(rooms.problem, run);
+  belief->apply(Rooms::kCheck);
   const Belief::Ptr observed = belief->observe(rooms.at1);
-  CHECK(run->metrics.counts.at("belief") == 1);
+  CHECK(run->metrics.counts.at("belief") == 2);
   CHECK(run->metrics.counts.count("sat") == 0);  // unit propagation is no search
   belief->entails(rooms.at1, {rooms.at2});
-  CHECK(run->metrics.counts.at("belief") == 2);
   CHECK(run->metrics.counts.at("sat") == 1);
-  REQUIRE(events.size() == 1);
-  CHECK(events[0].name == "entails");
-  CHECK(std::get<std::string>(events[0].values[0].second) == "at-1");
-  CHECK(std::get<std::vector<std::string>>(events[0].values[1].second) == std::vector<std::string>{"at-2"});
-  CHECK_FALSE(std::get<bool>(events[0].values[2].second));
+  belief->consistent();
+  belief->world({rooms.at3, ~rooms.ok});
+  belief->witness(rooms.at1);
+  observed->witness(rooms.at1);
+  CHECK(queries == std::vector<Query>{{"entails", "at-1", {"at-2"}, false},
+                                      {"consistent", "true", {}, true},
+                                      {"world", "true", {"at-3", "not ok"}, true},
+                                      {"witness", "at-1", {}, true},
+                                      {"witness", "at-1", {}, false}});
+  CHECK(run->metrics.counts.at("belief") == 7);
+}
+
+TEST_CASE("no call begins after the deadline, not even one that needs no search") {
+  const Rooms rooms;
+  const auto run = std::make_shared<Run>();
+  const Belief::Ptr belief = regression_belief(rooms.problem, run);
+  CHECK(belief->consistent());
+  run->deadline.start(0.0);
+  CHECK_THROWS_AS(belief->consistent(), Interrupted);
+  CHECK_THROWS_AS(belief->entails(~rooms.ok), Interrupted);
+  CHECK_THROWS_AS(belief->apply(Rooms::kCheck), Interrupted);
+  CHECK_THROWS_AS(belief->observe(rooms.at1), Interrupted);
+  CHECK_THROWS_AS(belief->world({}), Interrupted);
+  CHECK_THROWS_AS(belief->witness(~rooms.ok), Interrupted);
 }
 
 TEST_CASE("what is known needs no search") {
@@ -229,7 +260,9 @@ TEST_CASE("what is known needs no search") {
   const Belief::Ptr checked = regression_belief(rooms.problem, run)->apply(Rooms::kCheck);
   CHECK(checked->entails(rooms.ok));
   CHECK_FALSE(checked->witness(rooms.ok).has_value());
+  CHECK(checked->observe(rooms.ok)->known() == checked->known());
   CHECK(run->metrics.counts.count("sat") == 0);
+  CHECK(run->metrics.counts.at("sat_load") == 1);  // by the first belief
 }
 
 namespace {
@@ -391,13 +424,20 @@ TEST_CASE("a fact whose formula gets longer with every step") {
   const Accumulation a;
   Rng rng(4);
   Belief::Ptr belief = checked_belief(a.problem);  // compares every answer
+  std::vector<Belief::Ptr> some;                   // while the formulas of the others are dropped
   for (int step = 0; step < 100; ++step) {
     belief = belief->apply(rng.coin() ? Accumulation::kChangeX : Accumulation::kChangeY);
+    if (step % 10 == 0) some.push_back(belief);
     CHECK_FALSE(belief->entails(a.p));
     belief->entails(a.p, {a.x});
     belief->entails(a.p, {a.y});
     belief->world({a.y});
     belief->observe(~a.p)->world({a.x, a.y});
+  }
+  for (const Belief::Ptr& earlier : some) {
+    CHECK_FALSE(earlier->entails(a.p));
+    earlier->entails(a.p, {a.x});
+    earlier->world({a.y});
   }
 }
 
@@ -410,16 +450,40 @@ TEST_CASE("memory is linear in the number of steps") {
   CHECK((allocated_bytes - before) / kSteps < 1000);
 }
 
-TEST_CASE("beliefs that were destroyed leave no formulas behind") {
-  const Accumulation a;
-  Rng rng(5);
-  const Belief::Ptr root = regression_belief(a.problem);
-  const std::size_t before = allocated_bytes;
-  for (int history = 0; history < 200; ++history) {
-    Belief::Ptr belief = root;
-    for (int step = 0; step < 100; ++step) belief = belief->apply(static_cast<int>(rng.below(2)));
+TEST_CASE("beliefs that were destroyed leave nothing behind") {
+  const auto expect_little = [](const std::shared_ptr<Problem>& problem, const auto& use) {
+    const Belief::Ptr root = regression_belief(problem);
+    const std::size_t before = allocated_bytes;
+    use(root);
+    CHECK(allocated_bytes - before < 100 * 1000);
+  };
+  expect_little(Accumulation().problem, [](const Belief::Ptr& root) {
+    Rng rng(5);
+    for (int history = 0; history < 200; ++history) {
+      Belief::Ptr belief = root;
+      for (int step = 0; step < 100; ++step) belief = belief->apply(static_cast<int>(rng.below(2)));
+    }
+  });
+
+  // Every belief adds one formula: the last fact and those that the actions so far have named.
+  constexpr int kActions = 12;
+  const auto naming = std::make_shared<Problem>(std::vector<std::string>(kActions + 1, "p"));
+  for (int fact = 0; fact < kActions; ++fact) {
+    naming->add_action("delete the last if not", Formula(true), {{Literal(fact, false), Literal(kActions, false)}});
   }
-  CHECK(allocated_bytes - before < 100 * 1000);
+  const std::function<void(const Belief::Ptr&, int)> apply_all = [&](const Belief::Ptr& belief, int from) {
+    for (int action = from; action < kActions; ++action) apply_all(belief->apply(action), action + 1);
+  };
+  expect_little(naming, [&](const Belief::Ptr& root) { apply_all(root, 0); });
+
+  // No belief adds one.
+  const auto swapping = std::make_shared<Problem>(std::vector<std::string>{"x", "y"});
+  const Literal x(0, true), y(1, true);
+  swapping->add_action("swap", Formula(true), {{Formula(true), ~x}, {Formula(true), ~y}, {x, y}, {y, x}});
+  expect_little(swapping, [](const Belief::Ptr& root) {
+    Belief::Ptr belief = root;
+    for (int step = 0; step < 5000; ++step) belief = belief->apply(0);
+  });
 }
 
 TEST_CASE("queries leave no formulas behind") {

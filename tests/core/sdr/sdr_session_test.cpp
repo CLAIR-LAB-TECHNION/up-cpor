@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <new>
 #include <stdexcept>
@@ -201,6 +202,10 @@ TEST_CASE("a session reports what it does and why it plans again") {
     for (const auto& [name, value] : event.values) {
       if (const auto* words = std::get_if<std::string>(&value)) report += " " + *words;
       if (const auto* flag = std::get_if<bool>(&value)) report += *flag ? " yes" : " no";
+      if (const auto* number = std::get_if<std::int64_t>(&value)) report += " " + std::to_string(*number);
+      if (const auto* list = std::get_if<std::vector<std::string>>(&value)) {
+        for (const std::string& word : *list) report += " " + word;
+      }
     }
     reports.push_back(report);
     if (event.level == TraceLevel::Plans) on_plans.push_back(report);
@@ -209,10 +214,12 @@ TEST_CASE("a session reports what it does and why it plans again") {
   session.next_action();
   session.update(false);
   session.next_action();
-  CHECK(reports == std::vector<std::string>{"plan", "precondition_witness finish", "plan", "action look",
-                                            "observation not p no", "plan", "action fix"});
-  CHECK(on_plans ==
-        std::vector<std::string>{"plan", "precondition_witness finish", "plan", "observation not p no", "plan"});
+  // A plan comes with the numbers of worlds and of witnesses among them.
+  CHECK(reports == std::vector<std::string>{"plan 1 0 finish", "precondition_witness finish 1", "plan 2 1 look finish",
+                                            "action look", "observation not p no", "plan 2 1 fix finish",
+                                            "action fix"});
+  CHECK(on_plans == std::vector<std::string>{"plan 1 0 finish", "precondition_witness finish 1", "plan 2 1 look finish",
+                                             "observation not p no", "plan 2 1 fix finish"});
 }
 
 TEST_CASE("a call that throws leaves the session as it was") {

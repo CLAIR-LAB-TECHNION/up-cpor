@@ -104,6 +104,7 @@ TEST_CASE("the doors of CPOR Example 5.2") {
   const int go_d = through(d), go_e = through(e), go_f = through(f);
 
   ClosedNodes closed(*x.problem, x.deadline);
+  CHECK(x.polls == 6 + 1 + 3);  // there are six actions, one condition of effects and three hidden facts
   const Situation start = x.situation(), s0 = start.after(*x.problem, climb), locked = s0.after(~d);
   const int root = x.node(closed, -1, climb, start);
   const int first = x.node(closed, root, try_d, s0);
@@ -136,7 +137,9 @@ TEST_CASE("the doors of CPOR Example 5.2") {
     CHECK(closed.requirements(node)->hidden == std::vector<int>{0, 1, 2});
     CHECK(closed.requirements(node)->observations->at(f) == Sets{{~d, ~e}});
   }
+  x.polls = 0;
   CHECK(closed.find(start) == root);
+  CHECK(x.polls == 1);
   CHECK(closed.find(s0) == first);
   CHECK(closed.find(s0.after(d)) == via_d);
 }
@@ -552,7 +555,7 @@ TEST_CASE("a part is not reused where it would observe what is known, although i
   for (int n : {if_not_r, if_r}) x.reach_goal(closed, n);
   CHECK(closed.find(s0) == first);
   CHECK(closed.find(s1.after(~q)) == third);
-  CHECK_FALSE(closed.find(s0.after(q)));
+  for (Literal known : {q, ~q}) CHECK_FALSE(closed.find(s0.after(known)));
 }
 
 TEST_CASE("facts that are never hidden do not connect others, and those that can become so do") {
@@ -603,6 +606,7 @@ TEST_CASE("a precondition or a goal that is no conjunction needs what proves it"
   const Formula one_of_them = y.problem->formulas.disjunction({h, i});
   y.problem->goal = y.problem->formulas.conjunction({Literal(2, true), one_of_them});
   const int end = y.act(always, {Literal(2, true)}), look = y.sense(Literal(3, true), one_of_them);
+  const int act = y.act(one_of_them, {Literal(3, true)});
   ClosedNodes open(*y.problem, y.deadline);
   const int m = y.node(open, -1, end, y.situation());
   y.reach_goal(open, m);
@@ -611,6 +615,9 @@ TEST_CASE("a precondition or a goal that is no conjunction needs what proves it"
   const int k = y.node(open, -1, look, y.situation());
   for (int value : {0, 1}) y.reach_goal(open, k, value);
   CHECK_FALSE(open.requirements(k));
+  const int l = y.node(open, -1, act, y.situation());
+  y.reach_goal(open, l);
+  CHECK_FALSE(open.requirements(l));
 }
 
 TEST_CASE("a needed literal that is known without being recorded is treated as reasoned about") {

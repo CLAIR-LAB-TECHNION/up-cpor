@@ -2,11 +2,16 @@
 #include "classical/ff_process_planner.hpp"
 
 #include <doctest/doctest.h>
+#include <sys/types.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -95,10 +100,58 @@ ClassicalResult solve(const ClassicalTask& task) {
 
 }  // namespace
 
+#ifndef __APPLE__
+// The linker calls these functions __wrap_ and those of the system, which they replace, __real_ (-Wl,--wrap=send).
+// NOLINTBEGIN(bugprone-reserved-identifier)
+thread_local int sends_to_fail = 0;
+thread_local pid_t ended = 0;    // the last process that this thread has waited for
+thread_local int late_uses = 0;  // calls of this thread that name that process after its end
+
+extern "C" {
+ssize_t __real_send(int socket, const void* data, std::size_t size, int flags);
+pid_t __real_waitpid(pid_t pid, int* status, int options);
+int __real_kill(pid_t pid, int signal);
+
+ssize_t __wrap_send(int socket, const void* data, std::size_t size, int flags) {
+  if (sends_to_fail == 0) return __real_send(socket, data, size, flags);
+  --sends_to_fail;
+  errno = ENOBUFS;
+  return -1;
+}
+pid_t __wrap_waitpid(pid_t pid, int* status, int options) {
+  late_uses += pid == ended;
+  const pid_t result = __real_waitpid(pid, status, options);
+  if (result > 0) ended = result;
+  return result;
+}
+int __wrap_kill(pid_t pid, int signal) {
+  late_uses += pid == ended;
+  return __real_kill(pid, signal);
+}
+}
+// NOLINTEND(bugprone-reserved-identifier)
+
+TEST_CASE("a part of the task that the system has no memory to send is sent again") {
+  sends_to_fail = 2;
+  CHECK(solve({1, {}, {0}, {{{}, {{{}, {0}, {}}}}}}).plan == std::vector<int>{0});
+  CHECK(sends_to_fail == 0);
+}
+
+TEST_CASE("the number of a process that has ended is not used any more, because another process can get it") {
+  ended = 0;
+  late_uses = 0;
+  CHECK(solve({1, {0}, {0}, {}}).outcome == Outcome::Plan);
+  CHECK(ended != 0);
+  CHECK(late_uses == 0);
+}
+#endif
+
 TEST_CASE("the plan is empty if the goal is true at the start") {
-  const ClassicalResult result = solve({1, {0}, {0}, {}});
-  CHECK(result.outcome == Outcome::Plan);
-  CHECK(result.plan.empty());
+  for (const ClassicalTask& task : {ClassicalTask{1, {0}, {0}, {}}, ClassicalTask{0, {}, {}, {}}}) {
+    const ClassicalResult result = solve(task);
+    CHECK(result.outcome == Outcome::Plan);
+    CHECK(result.plan.empty());
+  }
 }
 
 TEST_CASE("plans of any length, from both searches of FF") {
@@ -130,6 +183,23 @@ TEST_CASE("an operator that only deletes can be needed") {
 TEST_CASE("a fact that one effect deletes and another one adds stays true") {
   const ClassicalTask task{3, {0, 1}, {0, 2}, {{{0}, {{{}, {0, 2}, {}}, {{1}, {}, {0}}}}}};
   CHECK(solve(task).plan == std::vector<int>{0});
+}
+
+TEST_CASE("the deadline is looked at again and again during a search") {
+  // The two facts of the goal exclude each other. The other 80 are 40 switches, so the search does not end.
+  ClassicalTask task{82, {}, {80, 81}, {{{}, {{{}, {80}, {81}}}}, {{}, {{{}, {81}, {80}}}}}};
+  for (int off = 0; off < 80; off += 2) {
+    task.initial.push_back(off);
+    task.operators.push_back({{off}, {{{}, {off + 1}, {off}}}});
+    task.operators.push_back({{off + 1}, {{{}, {off}, {off + 1}}}});
+  }
+  int polls = 0;
+  const auto stop_at_the_fifth = [&] {
+    if (++polls == 5) throw std::runtime_error("stop");
+  };
+  Deadline deadline(stop_at_the_fifth, std::chrono::milliseconds(0));
+  deadline.start(3.0);
+  CHECK_THROWS_WITH(FfProcessPlanner(UP_CPOR_FF_HELPER).solve(task, deadline), "stop");
 }
 
 TEST_CASE("a call needs little of the caller's stack") {

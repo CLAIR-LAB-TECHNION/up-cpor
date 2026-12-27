@@ -4,8 +4,12 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "core/planning.hpp"
 #include "oracles/belief_space.hpp"
@@ -136,6 +140,8 @@ TEST_CASE("a failure and a stop leave the part of the graph that was built") {
   const Setup setup(pr);
   CporPlanner planner(setup.planner, setup.belief);
   CHECK_THROWS_AS(planner.solve(), PlanningFailure);
+  REQUIRE(planner.graph().nodes.size() > 0);
+  CHECK_FALSE(planner.requirements(0));  // its plan is not finished
 
   using Outcome = ClassicalResult::Outcome;
   const Setup scripted(idle_look(), 0, 2,
@@ -179,6 +185,26 @@ TEST_CASE("a part whose goal follows from an observation can be reused") {
     REQUIRE(planner.requirements(planner.graph().root));
     CHECK(planner.requirements(planner.graph().root)->observations->at(e) == std::vector<std::vector<Literal>>{{~d}});
   }
+}
+
+TEST_CASE("branches and reused parts are reported, and the reused ones are counted") {
+  using Outcome = ClassicalResult::Outcome;
+  const Setup setup(idle_look(), 0, 2,
+                    std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{Outcome::Plan, {0, 1}, ""}}));
+  std::vector<TraceEvent> events;
+  setup.run->trace = Trace(TraceLevel::Branches, [&](const TraceEvent& event) {
+    if (event.level == TraceLevel::Branches) events.push_back(event);
+  });
+  const PlanGraph graph = solve(setup);
+  REQUIRE(graph.nodes.size() == 2);
+  CHECK(graph.nodes[0].next == std::array<int, 2>{1, 1});  // "jump" after both outcomes of "look"
+  CHECK(setup.run->metrics.counts.at("reuse") == 1);
+  using Values = std::vector<std::pair<std::string, TraceEvent::Value>>;
+  REQUIRE(events.size() == 2);
+  CHECK(events[0].name == "branch");
+  CHECK((events[0].values == Values{{"node", std::int64_t{0}}, {"action", std::string("look")}}));
+  CHECK(events[1].name == "reuse");
+  CHECK((events[1].values == Values{{"node", std::int64_t{1}}, {"after", std::int64_t{0}}}));
 }
 
 TEST_CASE("the deadline stops the construction") {

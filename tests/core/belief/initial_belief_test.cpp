@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <new>
 #include <string>
@@ -65,12 +66,14 @@ void add_pigeons_if(const std::vector<Formula>& literals, int first, int holes, 
 
 }  // namespace
 
-TEST_CASE("unit propagation finds what an observation implies about the initial state") {
-  const Problem pr = problem();
+TEST_CASE("unit propagation finds what the constraints and the observations imply about the initial state") {
+  Problem pr = problem();
   const auto root = std::make_shared<InitialBelief>(pr, std::make_shared<Run>());
   CHECK(root->known() == set_of({~e}));
-  const auto one_left = std::make_shared<InitialBelief>(root, pr.formulas, Formula(~a));
-  CHECK(one_left->known() == set_of({~e, ~a, b, ~c, ~d}));
+  const LiteralSet all = set_of({~e, ~a, b, ~c, ~d});
+  CHECK(InitialBelief(root, pr.formulas, Formula(~a)).known() == all);
+  pr.initial.constraints.push_back(pr.formulas.disjunction({~a, e}));
+  CHECK(InitialBelief(pr, std::make_shared<Run>()).known() == all);
 }
 
 TEST_CASE("branches do not see each other's additions") {
@@ -286,6 +289,20 @@ TEST_CASE("the solver is kept while the questions stay small and nothing new is 
   const auto next = std::make_shared<InitialBelief>(root, pr.formulas, Formula(c));
   CHECK(loads(2, *next, never) == 1);
   CHECK(loads(3, *root, never) == 3);
+
+  pr.initial.constraints.push_back(never);
+  const InitialBelief no_state(pr, run);
+  CHECK(loads(300, no_state, Formula(true)) > 3);  // it has no clauses, but the solver has a variable for it
+}
+
+TEST_CASE("a small question adds little to the solver of a belief with many facts") {
+  Problem pr(std::vector<std::string>(1000, "fact"));
+  const Formula never = pr.formulas.conjunction({a, b});
+  pr.initial.constraints.push_back(~never);
+  const InitialBelief belief(pr, std::make_shared<Run>());
+  const std::size_t before = reallocated_bytes;
+  for (int i = 0; i < 100; ++i) CHECK_FALSE(belief.possible(pr.formulas, never));
+  CHECK(reallocated_bytes - before < 10 * 1000 * 1000);
 }
 
 TEST_CASE("a question that ran out of memory leaves nothing behind for the next one") {
@@ -316,7 +333,8 @@ TEST_CASE("a question that ran out of memory leaves nothing behind for the next 
 
 TEST_CASE("the preferred state of a formula") {
   const Problem pr = problem();
-  const InitialBelief belief(pr, std::make_shared<Run>());
+  const auto run = std::make_shared<Run>();
+  const InitialBelief belief(pr, run);
   const auto state = [&](Formula f, const std::vector<Literal>& preferences, const std::vector<State>& excluding) {
     return belief.preferred_state(pr.formulas, f, preferences, excluding);
   };
@@ -325,6 +343,7 @@ TEST_CASE("the preferred state of a formula") {
   CHECK(state(Formula(c), {}, {}) == state_of({a, c}));
   CHECK(state(Formula(true), {d, b}, {}) == state_of({a, d}));
   CHECK_FALSE(state(Formula(~b), {}, {state_of({a, c}), state_of({a, d})}).has_value());
+  CHECK(run->metrics.counts.at("sat") == 5);
 }
 
 TEST_CASE("exactly-one constraints that overlap") {

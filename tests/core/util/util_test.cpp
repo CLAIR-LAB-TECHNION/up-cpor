@@ -2,8 +2,10 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cstdint>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -34,9 +36,9 @@ TEST_CASE("bit sets") {
   CHECK_FALSE(a.test(71));
   CHECK(a != b);
   CHECK(b.is_subset_of(a));
+  b.set(3, true);
   CHECK_FALSE(a.is_subset_of(b));
   b.set(70, true);
-  b.set(3, true);
   CHECK(a == b);
   CHECK(a.hash() == b.hash());
   a.set(3, false);
@@ -75,6 +77,14 @@ TEST_CASE("bounded numbers and shuffling") {
   rng.shuffle(items);
   std::sort(items.begin(), items.end());
   CHECK(items == std::vector<int>{1, 2, 3, 4, 5});
+  std::map<std::string, int> orders;
+  for (int i = 0; i < 600; ++i) {
+    std::vector<char> letters{'a', 'b', 'c'};
+    rng.shuffle(letters);
+    ++orders[std::string(letters.begin(), letters.end())];
+  }
+  CHECK(orders.size() == 6);
+  for (const auto& [order, count] : orders) CHECK_MESSAGE((count > 70 && count < 130), order);
 }
 
 TEST_CASE("a deadline interrupts once it has passed") {
@@ -84,14 +94,29 @@ TEST_CASE("a deadline interrupts once it has passed") {
   deadline.start(1000.0);
   deadline.check();
   CHECK(deadline.remaining() <= 1000.0);
-  deadline.start(0.0);
+  deadline.start(1.0);
+  const double left = deadline.remaining();
+  CHECK(left >= 1.0 - deadline.elapsed());
+  deadline.start(0.001);
+  const auto check_until_the_end = [&] {
+    while (deadline.elapsed() < 10) deadline.check();
+  };
+  CHECK_THROWS_AS(check_until_the_end(), Interrupted);
+
+  const auto before = Deadline::Clock::now();
+  deadline.start(0.0);  // the time of the earlier calls does not count
+  const double elapsed = deadline.elapsed();
+  CHECK(elapsed <= std::chrono::duration<double>(Deadline::Clock::now() - before).count());
   CHECK(deadline.remaining() == 0.0);
   CHECK_THROWS_AS(deadline.check(), Interrupted);
 }
 
-TEST_CASE("a deadline lets its owner stop the computation") {
-  Deadline deadline([] { throw std::string("stop"); });
-  CHECK_THROWS_AS(deadline.check(), std::string);
+TEST_CASE("a deadline lets its owner stop the computation, but does not ask it at every check") {
+  int polls = 0;
+  Deadline deadline([&] { throw ++polls; }, std::chrono::hours(1));
+  CHECK_THROWS_AS(deadline.check(), int);
+  deadline.check();
+  CHECK(polls == 1);
 }
 
 TEST_CASE("a trace shows the events up to its level") {

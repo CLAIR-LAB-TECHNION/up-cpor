@@ -101,6 +101,7 @@ TEST_CASE("random clauses: models and the preferred model agree with enumeration
     }
     const std::vector<Model> models = models_of(kVariables, clauses);
     Solver solver(kVariables, clauses, deadline);
+    if (round % 2 == 0) solver.solve();
     REQUIRE(solver.solve_preferring(preferences) == !models.empty());
     if (!models.empty()) REQUIRE(model_of(solver, kVariables) == preferred(models, preferences));
     REQUIRE(solver.solve() == !models.empty());
