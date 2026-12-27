@@ -249,6 +249,11 @@ def test_every_declared_feature_works(feature):
     assert validate(problem, result.plan).result == "valid"
 
 
+def test_all_features_may_come_together():
+    for planner in (CPORImpl, SDRImpl):
+        assert planner.supports(planner.supported_kind())
+
+
 def test_an_action_that_needs_what_never_holds_is_left_out():
     """No room is seen initially, and no action changes that."""
     problem = rooms()
@@ -475,6 +480,12 @@ def test_invalid_parameters(make, name, value):
         make(**{name: value})
 
 
+@pytest.mark.parametrize("sampler", ["random", "diverse"])
+def test_the_largest_parameters(sampler):
+    result = CPORImpl(random_seed=2**64 - 1, sample_size=2**31 - 1, sampler=sampler).solve(rooms())
+    assert result.status == Status.SOLVED_SATISFICING
+
+
 @pytest.mark.parametrize(
     "make",
     [
@@ -607,13 +618,16 @@ def unwritable(request, tmp_path):
     return path
 
 
-def test_a_trace_file_that_cannot_be_written(unwritable):
+def test_a_trace_file_that_cannot_be_written(caplog, unwritable):
+    """What is missing in a file that was opened is reported when it is closed."""
     result = CPORImpl(trace_path=unwritable).solve(rooms())
     assert (result.status, result.plan) == (Status.INTERNAL_ERROR, None)
     assert re.match("FileNotFoundError|OSError", result.metrics["reason"])
     with pytest.raises(ActionSelectionError) as error:
         SDRImpl(rooms(), trace_path=unwritable)
     assert error.value.status == Status.INTERNAL_ERROR
+    reports = [message for message in caplog.messages if message.startswith("the trace file is not complete: ")]
+    assert len(reports) == (2 if unwritable.exists() else 0)
 
 
 @pytest.mark.parametrize("problem", [rooms(), without(rooms(), "finish")], ids=["plan", "no plan"])
@@ -634,7 +648,9 @@ def test_the_package_logs_nothing_unless_asked_to():
 
 def test_metrics():
     """The message of a solve gives three of them."""
+    start = time.perf_counter()
     result = CPORImpl().solve(six_rooms())
+    duration = time.perf_counter() - start
     metrics = result.metrics
     [message] = result.log_messages
     assert re.findall(r"\d+", message.message) == [
@@ -648,12 +664,21 @@ def test_metrics():
     seconds = {name.removesuffix("_seconds"): float(value) for name, value in metrics.items() if "_seconds" in name}
     assert seconds.keys() >= {"grounding", "planning", "export", "belief", "sat", "sampling", "translation"}
     assert seconds["planning"] > seconds["classical_planner"] > 0
+    assert sum(seconds[stage] for stage in ("grounding", "planning", "export")) < duration + 1e-5  # they are rounded
+
+
+def test_a_goal_that_holds_initially_needs_no_plan():
+    result = CPORImpl().solve(rooms(goals=(ALLOWED,)))
+    assert result.plan.root_node is None
+    assert re.findall(r"\d+", result.log_messages[0].message) == ["0", "0", "0"]
 
 
 def test_ignored_arguments_give_a_warning():
+    """The warning names the line that calls solve()."""
     for argument in ({"heuristic": lambda state: 0.0}, {"warm_start_plan": CPORImpl().solve(rooms()).plan}):
-        with pytest.warns(UserWarning, match=f"ignores {next(iter(argument))}"):
+        with pytest.warns(UserWarning, match=f"ignores {next(iter(argument))}") as warnings:
             assert CPORImpl().solve(rooms(), **argument).status == Status.SOLVED_SATISFICING
+        assert [warning.filename for warning in warnings] == [__file__]
 
 
 # The factory of unified-planning
@@ -870,14 +895,16 @@ def test_a_session_goes_on_after_its_time_limit_was_raised():
 
 
 def test_an_exception_for_missing_memory_does_not_keep_it_from_being_freed(monkeypatch):
+    """Not even if what was built is part of a reference cycle with another exception."""
     built = []
 
     def fail(*_):
-        large = set(range(3))
+        large: set[Any] = set(range(3))
         built.append(weakref.ref(large))
         try:
             raise KeyError
-        except KeyError:
+        except KeyError as error:
+            large.add(error)  # its traceback refers to this frame
             raise MemoryError from None
 
     monkeypatch.setattr(engine, "ground", fail)

@@ -15,6 +15,12 @@ AND2, OR2 = _core.conjunction_token(2), _core.disjunction_token(2)
 TRUE = [_core.conjunction_token(0)]
 
 
+@pytest.mark.skipif("site-packages" in _core.__file__, reason="a wheel has no test components")
+def test_a_build_for_development_has_the_test_components():
+    """Without them, the tests that need them are skipped."""
+    assert hasattr(_core, "testing")
+
+
 def problem() -> Problem:
     result = Problem(["p", "q"])
     result.set_known(P)
@@ -67,6 +73,7 @@ def plan_of_no_node() -> _core.CporPlanner:
         lambda pr: pr.set_known(Literal(2, True)),
         lambda pr: pr.add_oneof([Literal(2, True)]),
         lambda pr: pr.add_sensing_action("s", TRUE, 2),
+        lambda pr: pr.add_sensing_action("s", TRUE, -1),
         lambda pr: pr.add_action("a", TRUE, [(TRUE, Literal(2, True))]),
         lambda pr: pr.is_hidden(2),
         lambda pr: State([True])[1],
@@ -86,12 +93,25 @@ def test_arguments_that_do_not_fit_are_rejected(call):
         call(problem())
 
 
-@pytest.mark.parametrize("missing", ["problem", "classical_planner", "sampler", "run"])
-def test_a_planner_needs_all_its_parts(missing):
-    pr = problem()
-    parts = {"problem": pr, "classical_planner": OnePlan(), "sampler": _core.RandomSampler(pr), "run": _core.Run()}
+@pytest.mark.parametrize(
+    "make, missing",
+    [
+        *((_core.OnlinePlanner, part) for part in ("problem", "classical_planner", "sampler", "run")),
+        *((_core.RegressionBelief, part) for part in ("problem", "run")),
+        *((planner, "belief") for planner in (_core.CporPlanner, _core.SdrSession)),
+    ],
+)
+def test_planners_and_beliefs_need_all_their_parts(make, missing):
+    pr, run = problem(), _core.Run()
+    parts = {"problem": pr, "run": run}
+    if make is _core.OnlinePlanner:
+        parts |= {"classical_planner": OnePlan(), "sampler": _core.RandomSampler(pr), "sample_size": 1}
+    elif make is not _core.RegressionBelief:
+        online = _core.OnlinePlanner(pr, OnePlan(), _core.RandomSampler(pr), 1, run)
+        parts = {"planner": online, "belief": _core.RegressionBelief(pr, run)}
+    make(**parts)
     with pytest.raises(TypeError):
-        _core.OnlinePlanner(sample_size=1, **parts | {missing: None})
+        make(**parts | {missing: None})
 
 
 @pytest.mark.parametrize("fact", [-1, 2**30])
@@ -160,12 +180,16 @@ def test_a_run_reports_its_deadline():
 
 def test_a_run_has_one_use_at_a_time():
     run = _core.Run()
-    with run.use():
+    run.use()  # ends here, because nobody has it
+    first = run.use()
+    with first:
         for call in (run.use, lambda: run.counts, lambda: run.seconds):
             with pytest.raises(RuntimeError, match="another call"):
                 call()
     with run.use():
-        pass
+        del first  # has ended already, so this does not end the other one
+        with pytest.raises(RuntimeError, match="another call"):
+            run.use()
     assert run.counts == run.seconds == {}
 
 
@@ -198,18 +222,24 @@ def test_translation_to_a_classical_task():
 
 
 def test_other_threads_run_while_a_planner_is_made():
-    """That takes longer than the time limit: the goal is a long chain of implications, followed one after the other."""
-    facts = range(5000)
+    """That takes a while: the goal is a long chain of implications, followed one after the other."""
+    facts = range(3000)
     pr = Problem([str(fact) for fact in facts])
     links = [t for fact in facts[1:] for t in (Literal(fact - 1, False).code, Literal(fact, True).code, OR2)]
     pr.set_goal([P.code, *links, _core.conjunction_token(len(facts))])
     run = _core.Run()
-    run.deadline.start(0.3)
+
+    def make() -> _core.OnlinePlanner:
+        return _core.OnlinePlanner(pr, OnePlan(), _core.RandomSampler(pr), 2, run)
+
     turns = 0
     with ThreadPoolExecutor(1) as pool:
-        planner = pool.submit(_core.OnlinePlanner, pr, OnePlan(), _core.RandomSampler(pr), 2, run)
+        planner = pool.submit(make)
         while not planner.done():
             time.sleep(0.01)
             turns += 1
-    assert isinstance(planner.exception(), _core.Interrupted)
+    planner.result()
     assert turns > 2  # one, if they had to wait
+    run.deadline.start(0.1)
+    with pytest.raises(_core.Interrupted):
+        make()

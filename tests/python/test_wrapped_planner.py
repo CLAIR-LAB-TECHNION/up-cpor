@@ -149,8 +149,10 @@ def test_an_engine_that_raises(error, reason):
     def answer(*_):
         raise error
 
-    failure = solve(answer)
-    assert (failure.outcome, failure.reason) == (Outcome.INTERNAL_ERROR, reason)
+    planner = WrappedPlanner(engine_class(CLASSICAL, answer)(), get_environment())
+    in_time = Mock(remaining=Mock(return_value=0.1))
+    for failure in (solve(answer), planner.solve(ONE_STEP, in_time)):
+        assert (failure.outcome, failure.reason) == (Outcome.INTERNAL_ERROR, reason)
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, MemoryError])
@@ -190,14 +192,21 @@ def test_ctrl_c_stops_an_engine_that_cannot_clean_up():
         solve(answer)
 
 
-def test_an_engine_that_raises_after_an_earlier_ctrl_c():
+@pytest.mark.parametrize("hides_context", [False, True])
+def test_an_engine_that_raises_after_an_earlier_ctrl_c(hides_context):
     def answer(*_):
-        raise ValueError
+        try:
+            raise ValueError("no luck")
+        except ValueError as error:
+            if hides_context:
+                error.__context__ = None
+            raise
 
     try:
         raise KeyboardInterrupt
     except KeyboardInterrupt:
-        assert solve(answer).outcome == Outcome.INTERNAL_ERROR
+        failure = solve(answer)
+    assert (failure.outcome, failure.reason) == (Outcome.INTERNAL_ERROR, "fake raised ValueError: no luck")
 
 
 def test_the_engine_gets_the_time_that_is_left():
@@ -260,6 +269,18 @@ def test_the_compilers_are_destroyed(monkeypatch):
     task = ClassicalTask(3, [0], [2], [operator([], ([0, 1], [2], []), ([], [0], []))])
     solve(lambda *_: result(Status.UNSOLVABLE_PROVEN), task, {"ACTION_BASED", "FLAT_TYPING"})
     destroy.assert_called_once()
+
+
+def test_nothing_is_started_after_the_deadline(monkeypatch):
+    """The first time it passes while the compilers run, which are not interrupted. The second time it has passed."""
+    run = Run()
+    compiled = Mock(side_effect=lambda: run.deadline.start(0.0))
+    monkeypatch.setattr(CompilersPipeline, "destroy", compiled)
+    task = ClassicalTask(3, [0], [2], [operator([], ([0], [2], []), ([1], [], [2]))])  # needs a negative condition
+    for _ in range(2):
+        answer = solve(None, task, CLASSICAL - {"NEGATIVE_CONDITIONS"}, run)
+        assert (answer.outcome, answer.reason) == (Outcome.INTERRUPTED, "the time limit was reached")
+        compiled.assert_called_once()
 
 
 def test_conditional_effects_become_actions():
@@ -363,7 +384,13 @@ def search(problem, _):
 )
 def test_features_are_compiled_away(lacking):
     """The checked planner carries out the plans on the task and searches for one where the engine has found none."""
-    planner = WrappedPlanner(engine_class(CLASSICAL - lacking, search)(), get_environment())
+    features = set()
+
+    def answer(problem, timeout):
+        features.update(problem.kind.features)
+        return search(problem, timeout)
+
+    planner = WrappedPlanner(engine_class(CLASSICAL - lacking, answer)(), get_environment())
     checked = testing.CheckedPlanner(planner, testing.BfsPlanner(1000))
     random = Random(0)
     outcomes = set()
@@ -372,3 +399,5 @@ def test_features_are_compiled_away(lacking):
         task = ClassicalTask(4, initial, goal, random_operators(random, 3))
         outcomes.add(checked.solve(task, Run().deadline).outcome)
     assert outcomes == {Outcome.PLAN, Outcome.EXHAUSTED}
+    conditions = {"CONDITIONAL_EFFECTS", "NEGATIVE_CONDITIONS", "DISJUNCTIVE_CONDITIONS"}
+    assert features == {"ACTION_BASED", "FLAT_TYPING", *(conditions - lacking)}

@@ -99,6 +99,7 @@ def test_the_seed_selects_one_of_the_possible_states():
     states = [hidden_state(SDRSimulator(search(), seed)) for seed in range(20)]
     assert set(states) == {(True, False), (False, True)}
     assert states == [hidden_state(SDRSimulator(search(), seed)) for seed in range(20)]
+    assert states[0] == hidden_state(SDRSimulator(search()))
 
 
 def test_the_seed_selects_what_the_given_world_leaves_open():
@@ -111,13 +112,15 @@ def test_the_seed_selects_what_the_given_world_leaves_open():
     }
 
 
-@pytest.mark.parametrize(
-    "world",
-    [{IN(A): True, IN(B): True}, {IN(A): False, IN(B): False}, {AT(A): False}, {FOUND(): True}, {Not(IN(A)): True}],
-    ids=str,
-)
+@pytest.mark.parametrize("world", [{IN(A): True, IN(B): True}, {IN(A): False, IN(B): False}], ids=str)
 def test_worlds_that_the_problem_excludes(world):
-    with pytest.raises(UPUsageError):
+    with pytest.raises(UPUsageError, match="no initial state with the given values"):
+        SDRSimulator(search(), world=world)
+
+
+@pytest.mark.parametrize("world", [{AT(A): False}, {FOUND(): True}, {Not(IN(A)): True}], ids=str)
+def test_values_that_cannot_be_chosen(world):
+    with pytest.raises(UPUsageError, match=r"does not leave the initial value of .* open"):
         SDRSimulator(search(), world=world)
 
 
@@ -131,7 +134,7 @@ def test_problems_that_cannot_be_simulated():
     contradictory = search()
     contradictory.add_or_initial_constraint([Not(IN(A))])
     contradictory.add_or_initial_constraint([Not(IN(B))])
-    with pytest.raises(UPUsageError, match="no initial state"):
+    with pytest.raises(UPUsageError, match=r"no initial state$"):
         SDRSimulator(contradictory)
     unsupported = search()
     unsupported.add_action(SensingAction("no-observation"))

@@ -10,6 +10,7 @@ from unified_planning.engines import PlanGenerationResultStatus as Status
 from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.engines.sequential_simulator import UPSequentialSimulator
 from unified_planning.environment import Environment
+from unified_planning.exceptions import UPUsageError
 from unified_planning.model import Fluent, InstantaneousAction, State
 from unified_planning.model.contingent import ContingentProblem, SensingAction
 from unified_planning.model.problem_kind import classical_kind
@@ -211,6 +212,20 @@ def test_a_problem_that_is_not_supported(monkeypatch):
     with pytest.raises(ActionSelectionError) as error:
         SDRMetaEngineImpl[Search](problem)
     assert error.value.status == Status.UNSUPPORTED_PROBLEM
+    assert len(destroyed) == 1
+    with pytest.raises(UPUsageError):
+        SDRMetaEngineImpl[Search](problem, error_on_failed_checks=True)
+
+
+def test_ctrl_c_while_an_online_engine_is_made_destroys_the_wrapped_engine(monkeypatch):
+    def interrupt(*_):
+        raise KeyboardInterrupt
+
+    destroyed = []
+    monkeypatch.setattr(Search, "destroy", lambda self: destroyed.append(self))
+    monkeypatch.setattr("up_cpor.engine.ground", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        SDRMetaEngineImpl[Search](two_doors(Environment()))
     assert len(destroyed) == 1
 
 

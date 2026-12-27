@@ -110,6 +110,17 @@ def test_a_helper_that_cannot_be_started(tmp_path):
     assert "No such file" in result.reason
 
 
+def test_the_helper_gets_the_whole_task(tmp_path, script):
+    sent = message(ONE_STEP)
+    assert solve(ONE_STEP, script(f"head -c {len(sent)} <&0 >'{tmp_path}/task'; {ANSWER}")).plan == [1]
+    assert (tmp_path / "task").read_bytes() == sent
+
+
+def test_an_answer_that_comes_in_pieces(script):
+    first, others = r"printf '\0' >&0", r"printf '\0\0\0\1\0\0\0\1\0\0\0' >&0"
+    assert solve(ONE_STEP, script(f"{first}; sleep 0.1; {others}")).plan == [1]
+
+
 def test_output_of_the_helper_reaches_nobody(script, capfd):
     result = solve(ONE_STEP, script(f"echo noise; {ANSWER}; echo noise"))
     assert (result.outcome, result.plan) == (Outcome.PLAN, [1])
@@ -142,6 +153,26 @@ def test_the_deadline_ends_a_search(leaves_no_child):
 
 def test_the_deadline_ends_a_helper_that_only_closes_the_connection(leaves_no_child, script):
     assert solve(ONE_STEP, script("exec 0<&-; exec sleep 5"), seconds=0.2).outcome == Outcome.INTERRUPTED
+
+
+def test_the_deadline_ends_a_helper_that_does_not_read_the_task(leaves_no_child, script):
+    facts = list(range(1 << 18))  # too many for the connection
+    start = time.monotonic()
+    result = solve((len(facts), facts, [], []), script("exec sleep 5"), seconds=0.2)
+    assert result.outcome == Outcome.INTERRUPTED
+    assert time.monotonic() - start < 4
+
+
+def test_signals_all_the_time_do_not_disturb_a_search(leaves_no_child):
+    """They interrupt system calls, also the one that waits for the end of a helper that has been killed."""
+    previous = signal.signal(signal.SIGALRM, lambda *_: None)
+    signal.setitimer(signal.ITIMER_REAL, 1e-4, 1e-4)
+    try:
+        assert solve(ONE_STEP).plan == [1]
+        assert solve(endless(facts=100_000), seconds=0.3).outcome == Outcome.INTERRUPTED
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def test_an_exception_of_a_signal_handler_ends_a_search(leaves_no_child):
@@ -191,6 +222,8 @@ def test_a_caller_without_standard_input():
     os.close(0)
     try:
         assert solve(ONE_STEP).plan == [1]
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(0)  # the connection got this number, and it is closed again
     finally:
         os.dup2(stdin, 0)
         os.close(stdin)
@@ -230,6 +263,7 @@ def test_a_caller_that_ignores_its_children(script):
     previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
     try:
         assert solve(ONE_STEP).plan == [1]
+        assert solve(endless(), seconds=0.1).outcome == Outcome.INTERRUPTED
         result = solve(ONE_STEP, script("exit 12"))
         assert result.outcome == Outcome.INTERNAL_ERROR
         assert "no exit status" in result.reason
@@ -279,6 +313,7 @@ def start_helper(connection: socket.socket) -> subprocess.Popen:
         pytest.param(struct.pack("=qq3i", 3, 0, 1, 5, 0), 11, id="a list is longer than the task"),
         pytest.param(struct.pack("=qq3i", 3, 0, 1, -1, 0), 11, id="a list has a negative length"),
         pytest.param(struct.pack("=qq3i", 3, 0, 1, 0, 0), 11, id="the number of operators is missing"),
+        pytest.param(struct.pack("=qq", 0, (1 << 31) - 1), 11, id="as many effects as there can be, but no task"),
         pytest.param(message(endless()), 12, id="the caller is gone during the search"),
         pytest.param(struct.pack("=qq", 0, 1 << 31), 13, id="nobody reads the answer"),
     ],
@@ -328,4 +363,30 @@ def test_a_helper_that_is_slow_to_read_the_task():
         time.sleep(0.3)
         helper.send_signal(signal.SIGCONT)
         assert ours.makefile("rb").read() == struct.pack("=iii", 0, 1, 1)
+        assert helper.wait(10) == 0
+
+
+def test_a_task_that_comes_byte_by_byte():
+    ours, theirs = socket.socketpair()
+    with ours, theirs, start_helper(theirs) as helper:
+        for byte in message(ONE_STEP):
+            ours.sendall(bytes([byte]))
+            while select.select([theirs], [], [], 0)[0] and helper.poll() is None:
+                pass  # the helper has not read it yet
+        theirs.close()
+        assert ours.makefile("rb").read() == struct.pack("=iii", 0, 1, 1)
+        assert helper.wait(10) == 0
+
+
+def test_an_answer_that_is_read_late():
+    """The helper looks for its caller while it writes, which can cut the answer into pieces."""
+    steps = 3000  # each has a number of its own in the answer
+    ours, theirs = socket.socketpair()
+    theirs.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024)  # the answer does not fit in the connection
+    with ours, theirs, start_helper(theirs) as helper:
+        theirs.close()
+        ours.sendall(message((steps + 1, [0], [steps], [([i], [i + 1], [i]) for i in range(steps)])))
+        assert select.select([ours], [], [], 10)[0]
+        time.sleep(0.3)
+        assert ours.makefile("rb").read() == struct.pack(f"=ii{steps}i", 0, steps, *range(steps))
         assert helper.wait(10) == 0

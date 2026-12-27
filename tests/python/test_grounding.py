@@ -194,7 +194,7 @@ LEVELS = {
 
 @pytest.mark.parametrize("level", LEVELS.values(), ids=LEVELS)
 def test_deep_formulas(level):
-    problem = small(Problem())
+    problem = small(ContingentProblem())
     formula = P(A)
     for _ in range(3_000):
         formula = level(formula)
@@ -202,8 +202,9 @@ def test_deep_formulas(level):
     action = InstantaneousAction("act")
     action.add_precondition(formula)
     problem.add_action(action)
-    core = grounding.ground(problem, Countdown(200_000)).core
-    for value, condition in product((False, True), (core.goal, core.actions[-1].precondition)):
+    problem.add_or_initial_constraint([formula])
+    core = grounding.ground(problem, Countdown(300_000)).core
+    for value, condition in product((False, True), (core.goal, core.actions[-1].precondition, *core.constraints)):
         assert core.holds(condition, State([value, *[False] * 4])) == value
 
 
@@ -558,6 +559,8 @@ def test_instantiation_follows_static_atoms():
 def test_atoms_that_only_impossible_actions_would_write_are_static():
     problem = chain(4)
     problem.add_fluent(Q)
+    meet = InstantaneousAction("meet", x=THING, y=THING)
+    meet.add_precondition(And(LINK(meet.x, meet.y), P(meet.x), P(meet.y)))
     move = InstantaneousAction("move", x=THING, y=THING)
     move.add_precondition(And(LINK(move.x, move.y), P(move.x)))
     move.add_effect(P(move.y), True)
@@ -565,12 +568,12 @@ def test_atoms_that_only_impossible_actions_would_write_are_static():
     look.add_observed_fluent(P(look.x))
     arrive = InstantaneousAction("arrive")
     arrive.add_effect(Q(Y), True, P(Y), [Y])
-    problem.add_actions([move, look, arrive])
+    problem.add_actions([meet, move, look, arrive])
     problem.add_goal(P(problem.object("o1")))
     core = ground(problem).core
     # No action writes p(o0), so that nothing can move from o0 to o1, so that no action writes p(o1), and so on.
     assert core.fact_names == ["p(o3)", "q(o3)"]
-    assert [action.name for action in core.actions] == ["move(o3, o3)", "look(o3)", "arrive"]
+    assert [action.name for action in core.actions] == ["meet(o3, o3)", "move(o3, o3)", "look(o3)", "arrive"]
     assert core.postfix(core.goal) == [_core.disjunction_token(0)]
 
 

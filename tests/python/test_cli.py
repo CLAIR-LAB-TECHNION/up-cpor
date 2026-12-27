@@ -32,16 +32,17 @@ def test_offline(files, capsys):
 
 
 def test_online(files, capsys):
-    rooms = set()
-    for seed in range(5):
-        assert main([*files("found"), "--online", "--world-seed", str(seed)]) == 0
+    rooms = []
+    for seed in ([], *(["--world-seed", str(seed)] for seed in range(5))):
+        assert main([*files("found"), "--online", *seed]) == 0
         look, fetch, *metrics, last = capsys.readouterr().out.splitlines()
         assert last == "the goal is reached"
         assert "facts: 3" in metrics
         room = fetch[len("fetch(") : -1]
         assert look in {f"look({r}) -> in({r}): {'true' if r == room else 'false'}" for r in "ab"}
-        rooms.add(room)
-    assert rooms == {"a", "b"}
+        rooms.append(room)
+    assert set(rooms) == {"a", "b"}
+    assert rooms[0] == rooms[1]
 
 
 @pytest.mark.parametrize("mode", [[], ["--online"]])
@@ -64,14 +65,17 @@ def test_files_that_cannot_be_read(files, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("mode", [[], ["--online"]])
-def test_options(files, tmp_path, capsys, caplog, mode):
-    caplog.set_level(logging.WARNING, "up_cpor")  # which the command changes
-    caplog.handler.setLevel(logging.NOTSET)
+def test_options(files, tmp_path, capsys, caplog, monkeypatch, mode):
+    """The logger reports to the error stream, but only if it is asked to."""
+    caplog.set_level(logging.NOTSET, "up_cpor")  # which the command changes
+    monkeypatch.setattr(logging.root, "handlers", [])  # pytest has some, and then the command adds none
+    assert main([*files("found"), *mode]) == 0
+    assert capsys.readouterr().err == ""
     options = ["--random-seed", "2", "--sample-size", "1", "--sampler", "diverse", "--verbosity", "1"]
     assert main([*files("found"), *mode, *options, "--trace-path", str(tmp_path / "trace"), "--timeout", "60"]) == 0
     events = [json.loads(line) for line in (tmp_path / "trace").read_text().splitlines()]
     assert next(event["worlds"] for event in events if event["event"] == "plan") == 1
-    assert any(message.startswith("plan {'worlds': 1,") for message in caplog.messages)
+    assert capsys.readouterr().err.startswith("plan {'worlds': 1,")
     with pytest.raises(SystemExit) as end:
         main([*files("found"), *mode, "--sample-size", "0"])
     assert end.value.code == 2

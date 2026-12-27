@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Contingent plans made from plan graphs, and what unified-planning does with them."""
 
+import gc
 import pickle
 import sys
+import weakref
 from collections import OrderedDict
 from dis import opname
 from types import CodeType, SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from unified_planning.environment import Environment
@@ -17,6 +20,7 @@ from unified_planning.plans import ActionInstance, ContingentPlan, ContingentPla
 from unified_planning.shortcuts import BoolType
 
 from up_cpor import _core
+from up_cpor import plan as plan_module
 from up_cpor.grounding import GroundProblem
 from up_cpor.plan import PlanNode, contingent_plan
 
@@ -52,12 +56,14 @@ class Graph(list):
     root = 0
 
 
-def exported(steps: list[tuple[int, int, int]], of: ContingentProblem | None = None, root: int = 0) -> Any:
+def exported(
+    steps: list[tuple[int, int, int]], of: ContingentProblem | None = None, root: int = 0, deadline: Any = None
+) -> Any:
     """The plan of a graph whose nodes are given as an action and the successors after False and after True."""
     of = of or problem()
     graph = Graph(SimpleNamespace(action=a, next=[n, m]) for a, n, m in steps)
     graph.root = root
-    return contingent_plan(graph, GroundProblem(of, None, [], instances(of), {}), _core.Run().deadline)
+    return contingent_plan(graph, GroundProblem(of, None, [], instances(of), {}), deadline or _core.Run().deadline)
 
 
 def rebuilt(node: ContingentPlanNode) -> ContingentPlanNode:
@@ -106,9 +112,28 @@ def test_the_empty_plan():
 def test_the_deadline_stops_the_export():
     run = _core.Run()
     run.deadline.start(0)
-    graph = Graph([SimpleNamespace(action=0, next=[GOAL, OPEN])])
     with pytest.raises(_core.Interrupted):
-        contingent_plan(graph, GroundProblem(problem(), None, [], instances(problem()), {}), run.deadline)
+        exported([(0, GOAL, OPEN)], deadline=run.deadline)
+
+
+def test_the_nodes_of_a_failed_export_do_not_keep_each_other(monkeypatch):
+    """Python frees a chain of them recursively, and ends the process if there is no memory for the stack."""
+    nodes = []
+
+    def recorded(*arguments):
+        nodes.append(PlanNode(*arguments))
+        return nodes[-1]
+
+    monkeypatch.setattr(plan_module, "PlanNode", recorded)
+    with pytest.raises(MemoryError):
+        exported(
+            [(0, 1, OPEN), (0, 2, OPEN), (0, GOAL, OPEN)],
+            deadline=Mock(check=Mock(side_effect=[None, None, MemoryError])),
+        )
+    last, _ = map(weakref.ref, nodes)
+    del nodes[0]
+    gc.collect()
+    assert last() is None
 
 
 def test_the_export_makes_no_function_per_node():
@@ -149,15 +174,17 @@ STEPS = [(6, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)]
 def test_plans_are_equal_if_they_do_the_same(other):
     of = problem()
     plan = exported(STEPS, of)
+    numbered_backwards = exported([(1, GOAL, OPEN), (7, GOAL, 0), (0, 0, OPEN), (6, 2, 1)], of, root=3)
     without_sharing = ContingentPlan(rebuilt(plan.root_node))
-    for same in (exported(STEPS, of), without_sharing):
+    for same in (exported(STEPS, of), numbered_backwards, without_sharing):
         assert plan == same
         assert same == plan
         assert hash(plan) == hash(same)
         assert str(plan) == str(same)
     different = exported(other, of)
-    assert plan != different
-    assert ContingentPlan(rebuilt(different.root_node)) != plan
+    for unequal in (different, ContingentPlan(rebuilt(different.root_node))):
+        assert (plan == unequal) is (unequal == plan) is False
+        assert plan != unequal
     assert plan.root_node != "a plan"
 
 
@@ -168,6 +195,19 @@ def test_plans_of_an_action_that_was_changed_in_between_are_equal():
     assert isinstance(action, InstantaneousAction)
     action.add_effect(of.fluent("flag")(of.object("o1")), True)
     assert plan == exported(STEPS, of)
+
+
+def test_a_comparison_visits_no_more_nodes_than_it_has_to(monkeypatch):
+    """unified-planning compares many nodes with each other when it prints a plan."""
+    compare = Mock(side_effect=ActionInstance.is_semantically_equivalent)
+    monkeypatch.setattr(ActionInstance, "is_semantically_equivalent", lambda *instances: compare(*instances))
+    of = problem()
+    plan = exported([(6, 1, 2), (1, 3, OPEN), (1, 3, OPEN), (0, GOAL, OPEN)], of)
+    [(_, left), (_, right)] = plan.root_node.children
+    assert left == right
+    assert compare.call_count == 1  # both go on with the same node
+    assert plan != exported([(6, 1, 1), (1, 2, OPEN), (2, GOAL, OPEN)], of)
+    assert compare.call_count == 1  # none, although the first actions are the same
 
 
 def test_equality_ignores_the_order_of_the_successors():
@@ -230,6 +270,7 @@ def test_large_plans(steps):
     assert plan != exported([*steps[:-1], (5, GOAL, OPEN)], of)
     assert ActionInstance(of.action("act0")) in plan
     assert ActionInstance(of.action("act1"), [of.object("o2")]) not in plan
+    assert of.action("act0") not in plan
     assert plan.replace_action_instances(lambda a: a) == plan
     copy = of.normalize_plan(pickle.loads(pickle.dumps(plan)))
     assert copy == plan
