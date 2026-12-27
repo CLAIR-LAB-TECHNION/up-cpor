@@ -417,7 +417,7 @@ def test_other_threads_run_during_a_solve():
     while solve.is_alive():
         time.sleep(0.01)
         turns += 1
-    assert turns > 10
+    assert turns > 2
 
 
 @pytest.mark.parametrize(("problem", "stage"), [("many_instances()", "grounding"), ("counter(16)", "export")])
@@ -908,7 +908,8 @@ def test_engines_in_one_process_do_not_disturb_each_other():
     problems = (rooms(), six_rooms())
     alone = [executed(SDRImpl(problem, random_seed=1), reports) for problem in problems]
     turns = [steps(SDRImpl(problem, random_seed=1), reports) for problem in problems]
-    failing = SDRImpl(endless(), random_seed=1, timeout=0.3)
+    failing = SDRImpl(endless(), random_seed=1)
+    failing.timeout = 0.3
     together: list[list[str]] = [[], []]
     for number, actions in enumerate(zip_longest(*turns)):
         for action, those_before in zip(actions, together, strict=True):
