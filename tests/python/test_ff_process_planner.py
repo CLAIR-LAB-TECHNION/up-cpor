@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """FfProcessPlanner and its helper program: every way in which a call can end. FF's answers are checked in C++."""
 
+import fcntl
 import json
 import os
 import resource
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -88,9 +90,12 @@ ANSWER = r"printf '\0\0\0\0\1\0\0\0\1\0\0\0' >&0"  # the plan of ONE_STEP
         ("kill -KILL $$", Outcome.OUT_OF_MEMORY, "was killed"),
         ("kill -TERM $$", Outcome.INTERNAL_ERROR, "signal 15"),
         ("exit 12", Outcome.INTERNAL_ERROR, "status 12"),
+        (f"{ANSWER}; kill -KILL $$", Outcome.OUT_OF_MEMORY, "was killed"),
+        (f"{ANSWER}; kill -TERM $$", Outcome.INTERNAL_ERROR, "signal 15"),
         (f"{ANSWER}; exit 12", Outcome.INTERNAL_ERROR, "status 12"),
         ("exit 0", Outcome.INTERNAL_ERROR, "no valid answer"),
         (r"printf '\0\0\0\0\2\0\0\0\1\0\0\0' >&0", Outcome.INTERNAL_ERROR, "no valid answer"),
+        (f"{ANSWER}; {ANSWER}", Outcome.INTERNAL_ERROR, "no valid answer"),
         (r"printf '\7\0\0\0\0\0\0\0' >&0", Outcome.INTERNAL_ERROR, "no valid answer"),
         ("exec 3<&0; sleep 5 & exit 12", Outcome.INTERNAL_ERROR, "status 12"),
         ("exec 0<&-; sleep 0.2; exit 12", Outcome.INTERNAL_ERROR, "status 12"),
@@ -229,6 +234,26 @@ def test_a_caller_without_standard_input():
         os.close(stdin)
 
 
+def test_the_descriptors_of_the_caller_stay_as_they_are(tmp_path):
+    def flags():
+        found = {}
+        for descriptor in range(256):
+            with suppress(OSError):
+                found[descriptor] = [fcntl.fcntl(descriptor, command) for command in (fcntl.F_GETFD, fcntl.F_GETFL)]
+        return found
+
+    inheritable = os.get_inheritable(0)
+    os.set_inheritable(0, True)  # as in any program, but pytest can have changed it
+    try:
+        before = flags()
+        assert solve(ONE_STEP).outcome == Outcome.PLAN
+        assert solve(ONE_STEP, seconds=0).outcome == Outcome.INTERRUPTED
+        assert solve(ONE_STEP, tmp_path / "missing").outcome == Outcome.INTERNAL_ERROR
+        assert flags() == before
+    finally:
+        os.set_inheritable(0, inheritable)
+
+
 def first_free_descriptor() -> int:
     descriptor = os.dup(0)
     os.close(descriptor)
@@ -324,6 +349,23 @@ def test_the_exit_status_tells_what_went_wrong(sent, status):
         ours.sendall(sent)
     with theirs, start_helper(theirs) as helper:  # starts late, so that it finds the connection closed
         assert helper.wait(10) == status
+
+
+def test_an_answer_whose_last_byte_cannot_be_written(tmp_path):
+    """With a file as the connection, a limit on its size cuts a write short and refuses the next one."""
+    too_many_effects = struct.pack("=qq", 0, 1 << 31)
+    connection = tmp_path / "connection"
+    connection.write_bytes(too_many_effects)
+    size = len(too_many_effects) + struct.calcsize("=ii") - 1
+    with connection.open("r+b") as stdin:
+        helper = subprocess.run(
+            [HELPER],
+            stdin=stdin,
+            restore_signals=False,
+            preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (size, size)),
+        )
+    assert connection.stat().st_size == size
+    assert helper.returncode == 13
 
 
 def test_the_number_of_effects_has_a_limit():

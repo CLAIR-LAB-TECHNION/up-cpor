@@ -207,7 +207,10 @@ TEST_CASE("a formula and its negation share a variable") {
 TEST_CASE("a required disjunction is evaluated by a helper operator if keeping it up to date takes too much") {
   for (bool in_goal : {false, true}) {
     CAPTURE(in_goal);
-    CHECK(helpers_of(form_of(search(5, in_goal))) == 0);
+    // With n places, the size of the problem is 8 n + 4, or 8 n + 6 with the disjunction in the goal, and the upkeep of
+    // the disjunction is n^2 + 16 n. That is up to 8 times the size as long as n is at most 48.
+    CHECK(helpers_of(form_of(search(48, in_goal))) == 0);
+    CHECK(helpers_of(form_of(search(49, in_goal))) == 1);
     const ConjunctiveForm large = form_of(search(200, in_goal));
     CHECK(helpers_of(large) == 1);
     CHECK_FALSE(large.operators()[in_goal ? 201 : 200].action);

@@ -65,13 +65,10 @@ TEST_CASE("bounded numbers and shuffling") {
   std::vector<int> seen(3);
   for (int i = 0; i < 300; ++i) ++seen.at(rng.below(3));
   CHECK(*std::min_element(seen.begin(), seen.end()) > 60);
-  // 2^64 is no multiple of this bound: the lowest third would come up as often as the rest together if that did not
-  // matter.
-  constexpr std::uint64_t kThird = std::uint64_t{1} << 62;
-  int low = 0;
-  for (int i = 0; i < 3000; ++i) low += rng.below(3 * kThird) < kThird ? 1 : 0;
-  CHECK(low > 900);
-  CHECK(low < 1100);
+  // With the bound 2^64 - n, results below n would come up twice as often if numbers below n were not skipped.
+  const std::uint64_t first = Rng(1234567).next();
+  CHECK(Rng(1234567).below(-first) == first);
+  CHECK(Rng(1234567).below(-(first + 1)) == 9817491932198370423u);  // the third number, as the second is even lower
   std::vector<int> items{1, 2, 3, 4, 5};
   rng.shuffle(items);
   std::sort(items.begin(), items.end());
@@ -83,7 +80,7 @@ TEST_CASE("bounded numbers and shuffling") {
     ++orders[std::string(letters.begin(), letters.end())];
   }
   CHECK(orders.size() == 6);
-  for (const auto& [order, count] : orders) CHECK_MESSAGE((count > 70 && count < 130), order);
+  for (const auto& entry : orders) CHECK_MESSAGE((entry.second > 70 && entry.second < 130), entry.first);
 }
 
 TEST_CASE("a deadline interrupts once it has passed") {

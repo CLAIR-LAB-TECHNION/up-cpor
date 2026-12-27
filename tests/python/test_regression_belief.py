@@ -36,7 +36,8 @@ def test_answers_agree_with_the_formula_over_the_history(seed):
             belief = belief.apply(action)
         fact = rng.below(options.facts)
         belief = belief.observe(Literal(fact, belief.world([literal()]).current[fact]))
-    contradiction = belief.observe(~literal()).observe(literal())
-    contradiction.entails(problem.goal)
-    contradiction.consistent()
+    seen = literal()
+    contradiction = belief.observe(~seen).observe(seen)
+    assert not contradiction.consistent()
+    assert contradiction.entails(Formula(literal()))
     assert run.counts["belief"] > run.counts["sat"] > 0

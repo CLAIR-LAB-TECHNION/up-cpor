@@ -263,21 +263,35 @@ TEST_CASE("random corridors: plans that branch and reuse their parts are valid")
   CHECK(reused > 200);
 }
 
-TEST_CASE("without an informative observation, a branch replans at most once for every initial world") {
+TEST_CASE("a plan that fails is followed by one for one more world, unless an observation comes in between") {
   Rng rng(13);
-  for (int round = 0; round < 200; ++round) {
-    RandomProblemOptions options;
-    options.sensing_actions = 0;
-    options.hidden = 4;
-    const Setup setup(random_problem(options, rng), round, 1);
+  int at_the_start = 0, after_observations = 0;
+  for (int round = 0; round < 500; ++round) {
+    const Setup setup(random_corridor(1 + round % 3, 3 + round % 4, rng, round % 2 == 0), round, 1);
+    const auto possible = static_cast<std::int64_t>(setup.belief->worlds().size());
+    std::int64_t worlds = 0;  // of the last plan; 0 after an observation
+    bool failed = false, observed = false;
+    setup.run->trace = Trace(TraceLevel::Branches, [&](const TraceEvent& event) {
+      if (event.name == "branch") {
+        worlds = 0;
+        observed = true;
+      } else if (event.name == "plan") {
+        const auto now = std::get<std::int64_t>(event.values[0].second);
+        REQUIRE(now <= possible);
+        if (failed && worlds > 0) {
+          REQUIRE(now == worlds + 1);
+          ++(observed ? after_observations : at_the_start);
+        }
+        worlds = now;
+      }
+      failed = event.name == "precondition_witness" || event.name == "goal_witness";
+    });
     try {
-      solve(setup);
-    } catch (const PlanningFailure&) {
-      continue;
+      solve(setup, false);
+    } catch (const PlanningFailure& failure) {  // the plans before it count as well
+      REQUIRE(failure.outcome == ClassicalResult::Outcome::Exhausted);
     }
-    const auto& counts = setup.run->metrics.counts;
-    const auto count = [&](const char* name) { return counts.count(name) ? counts.at(name) : 0; };
-    REQUIRE(count("precondition_witness") + count("goal_witness") <
-            static_cast<std::int64_t>(setup.belief->worlds().size()));
   }
+  CHECK(at_the_start > 100);
+  CHECK(after_observations > 20);
 }
