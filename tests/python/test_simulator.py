@@ -13,23 +13,24 @@ from up_cpor.simulator import SDRSimulator
 
 DIRECTORY = UserType("directory")
 A, B = Object("a", DIRECTORY), Object("b", DIRECTORY)
-IN, AT, FOUND = Fluent("in", x=DIRECTORY), Fluent("at", x=DIRECTORY), Fluent("found")
+IN, AT, ABOVE = Fluent("in", x=DIRECTORY), Fluent("at", x=DIRECTORY), Fluent("above", x=DIRECTORY, y=DIRECTORY)
 
 
 def search() -> ContingentProblem:
     """A file is in one of two directories. It can be taken from the present directory if it is there, and put back."""
     problem = ContingentProblem("search")
     problem.add_objects([A, B])
-    for fluent in (IN, AT, FOUND):
+    for fluent in (IN, AT, ABOVE):
         problem.add_fluent(fluent, default_initial_value=False)
+    problem.set_initial_value(ABOVE(A, B), True)
     problem.add_oneof_initial_constraint([IN(A), IN(B)])
     enter = InstantaneousAction("enter", x=DIRECTORY)
     enter.add_effect(AT(enter.x), True)
     ls = SensingAction("ls", x=DIRECTORY)
     ls.add_precondition(AT(ls.x))
     ls.add_observed_fluent(Not(IN(ls.x)))
-    look = SensingAction("look")  # what it observes is known and never changes
-    look.add_observed_fluent(FOUND())
+    look = SensingAction("look", x=DIRECTORY, y=DIRECTORY)  # what it observes is known and never changes
+    look.add_observed_fluent(Not(ABOVE(look.y, look.x)))
     take = InstantaneousAction("take", x=DIRECTORY)
     take.add_precondition(IN(take.x))
     take.add_precondition(AT(take.x))
@@ -51,8 +52,10 @@ def test_an_execution(place, other):
     def reported(action, *parameters):
         return simulator.apply(ActionInstance(problem.action(action), parameters))
 
-    assert simulator.state == {IN(place): True, IN(other): False, AT(A): False, AT(B): False, FOUND(): False}
-    assert reported("look") == {FOUND(): FALSE()}
+    known = {ABOVE(A, A): False, ABOVE(A, B): True, ABOVE(B, A): False, ABOVE(B, B): False}
+    assert simulator.state == {IN(place): True, IN(other): False, AT(A): False, AT(B): False, **known}
+    assert reported("look", A, B) == {ABOVE(B, A): FALSE()}
+    assert reported("look", B, A) == {ABOVE(A, B): TRUE()}
     for x, value in ((other, FALSE()), (place, TRUE())):
         assert reported("enter", x) == {}
         assert reported("ls", x) == {IN(x): value}
@@ -60,7 +63,7 @@ def test_an_execution(place, other):
     assert reported("take", place) == {}
     assert reported("ls", place) == {IN(place): FALSE()}
     assert simulator.is_goal_reached() is True
-    assert simulator.state == {IN(A): False, IN(B): False, AT(A): True, AT(B): True, FOUND(): False}
+    assert simulator.state == {IN(A): False, IN(B): False, AT(A): True, AT(B): True, **known}
     assert reported("put", other) == {}
     assert simulator.is_goal_reached() is False
 
@@ -72,7 +75,7 @@ def test_an_inapplicable_action_is_refused_and_changes_nothing():
     before = simulator.state
     take, enter, ls = problem.action("take"), problem.action("enter"), problem.action("ls")
     assert isinstance(enter, InstantaneousAction)
-    enter.add_precondition(Not(FOUND()))
+    enter.add_precondition(Not(ABOVE(B, A)))
     for action in (take, enter, ls):
         with pytest.raises(UPUsageError, match="not an applicable action"):
             simulator.apply(ActionInstance(action, [A]))
@@ -111,9 +114,9 @@ def test_the_seed_selects_one_of_the_possible_states():
 
 def test_the_seed_selects_what_the_given_world_leaves_open():
     problem = search()
-    problem.add_unknown_initial_constraint(FOUND())
+    problem.add_unknown_initial_constraint(ABOVE(B, A))
     states = [SDRSimulator(problem, seed, {IN(B): True}).state for seed in range(20)]
-    assert {(state[IN(A)], state[IN(B)], state[FOUND()]) for state in states} == {
+    assert {(state[IN(A)], state[IN(B)], state[ABOVE(B, A)]) for state in states} == {
         (False, True, False),
         (False, True, True),
     }
@@ -126,7 +129,7 @@ def test_worlds_that_the_problem_excludes(world):
 
 
 @pytest.mark.parametrize(
-    "world", [{AT(A): False}, {FOUND(): True}, {Not(IN(A)): True}, {IN(A): True, AT(A): False}], ids=str
+    "world", [{AT(A): False}, {ABOVE(A, B): True}, {Not(IN(A)): True}, {IN(A): True, AT(A): False}], ids=str
 )
 def test_values_that_cannot_be_chosen(world):
     with pytest.raises(UPUsageError, match=r"does not leave the initial value of .* open"):

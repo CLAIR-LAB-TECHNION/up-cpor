@@ -15,7 +15,7 @@ from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.engines.oversubscription_planner import OversubscriptionPlanner
 from unified_planning.engines.results import LogLevel, LogMessage
 from unified_planning.environment import Environment, get_environment
-from unified_planning.model import Fluent, FNode, ProblemKind
+from unified_planning.model import Fluent, FNode, Problem, ProblemKind
 from unified_planning.model.problem_kind import classical_kind
 from unified_planning.plans import (
     ActionInstance,
@@ -106,11 +106,52 @@ def test_which_engines_can_be_wrapped(engine, accepted):
     assert can_wrap(engine) == accepted
 
 
-@pytest.mark.parametrize("status", [Status.SOLVED_SATISFICING, Status.SOLVED_OPTIMALLY])
+# A task and what the engine does not support.
+MODES = {
+    "as it is": (ONE_STEP, set[str]()),
+    "compiled": (NEGATIVE, {"NEGATIVE_CONDITIONS"}),
+    "an action for each case": (NEGATIVE, {"CONDITIONAL_EFFECTS"}),
+    "an action for each case, compiled": (NEGATIVE, {"CONDITIONAL_EFFECTS", "NEGATIVE_CONDITIONS"}),
+}
+OUTCOMES = {
+    Status.SOLVED_SATISFICING: Outcome.PLAN,
+    Status.SOLVED_OPTIMALLY: Outcome.PLAN,
+    Status.UNSOLVABLE_PROVEN: Outcome.EXHAUSTED,
+    Status.UNSOLVABLE_INCOMPLETELY: Outcome.CUT_OFF,
+    Status.TIMEOUT: Outcome.CUT_OFF,
+    Status.MEMOUT: Outcome.OUT_OF_MEMORY,
+    Status.UNSUPPORTED_PROBLEM: Outcome.UNSUPPORTED,
+    Status.INTERNAL_ERROR: Outcome.INTERNAL_ERROR,
+    Status.INTERMEDIATE: Outcome.INTERNAL_ERROR,
+}
+
+
+@pytest.mark.parametrize("is_late", [False, True], ids=["in time", "at the deadline"])
+@pytest.mark.parametrize("status", Status)
+@pytest.mark.parametrize(("task", "lacking"), MODES.values(), ids=MODES)
+def test_every_answer(task, lacking, status, is_late):
+    """What the engine has found counts, also if the deadline passes just then."""
+    run = Run()
+
+    def answer(problem, timeout):
+        if is_late:
+            run.deadline.start(0.0)
+        plan = search(problem, timeout).plan if OUTCOMES[status] == Outcome.PLAN else None
+        return result(status, plan, ["searching\nno luck\n", " "])
+
+    given = solve(answer, task, CLASSICAL - lacking, run)
+    if status == Status.TIMEOUT and is_late:
+        assert (given.outcome, given.reason) == (Outcome.INTERRUPTED, "the time limit was reached")
+    elif OUTCOMES[status] == Outcome.PLAN:
+        assert (given.outcome, given.plan) == (Outcome.PLAN, [1 if task is ONE_STEP else 0])
+    else:
+        assert (given.outcome, given.reason) == (OUTCOMES[status], f"fake: {status.name}: no luck")
+
+
 @pytest.mark.parametrize("plan", [SequentialPlan, lambda actions: PartialOrderPlan({action: [] for action in actions})])
-def test_a_plan_names_the_operators(status, plan):
+def test_a_plan_names_the_operators(plan):
     """The operator without effects is not part of the problem. The other one is in the plan twice."""
-    answer = solve(lambda problem, _: result(status, plan([*steps(problem), *steps(problem)])))
+    answer = solve(lambda problem, _: result(Status.SOLVED_SATISFICING, plan([*steps(problem), *steps(problem)])))
     assert (answer.outcome, answer.plan) == (Outcome.PLAN, [1, 1])
 
 
@@ -127,51 +168,52 @@ def test_a_plan_that_is_not_sequential(plan):
     assert answer.reason.startswith("fake raised UPUsageError: ")
 
 
+# What is called in a solve, one after another.
+PLACES = {
+    "export": (Problem, "add_action"),
+    "compilers": (CompilersPipeline, "compile"),
+    "engine": (OneshotPlannerMixin, "solve"),
+    "plan": (SequentialPlan, "convert_to"),
+}
+
+
+@pytest.mark.parametrize("is_late", [False, True], ids=["in time", "at the deadline"])
 @pytest.mark.parametrize(
-    ("status", "outcome"),
+    ("mode", "place"),
     [
-        (Status.UNSOLVABLE_PROVEN, Outcome.EXHAUSTED),
-        (Status.UNSOLVABLE_INCOMPLETELY, Outcome.CUT_OFF),
-        (Status.TIMEOUT, Outcome.CUT_OFF),
-        (Status.MEMOUT, Outcome.OUT_OF_MEMORY),
-        (Status.UNSUPPORTED_PROBLEM, Outcome.UNSUPPORTED),
-        (Status.INTERNAL_ERROR, Outcome.INTERNAL_ERROR),
-        (Status.INTERMEDIATE, Outcome.INTERNAL_ERROR),
+        (mode, place)
+        for mode in ("as it is", "compiled")
+        for place in PLACES
+        if (mode, place) != ("as it is", "compilers")
     ],
 )
-def test_no_plan(status, outcome):
-    answer = solve(lambda *_: result(status, logged=["searching\nno luck\n", " "]))
-    assert (answer.outcome, answer.reason) == (outcome, f"fake: {status.name}: no luck")
+def test_a_solve_that_fails(monkeypatch, mode, place, is_late):
+    """Ctrl-C and missing memory end more than the solve, always. An engine that is stopped may fail to clean up."""
+    task, lacking = MODES[mode]
+    run = Run()
+
+    def solve_with(error):
+        def fail(*_, **__):
+            if is_late:
+                run.deadline.start(0.0)
+            raise error
+
+        run.deadline.start(None)
+        monkeypatch.setattr(*PLACES[place], fail)
+        return solve(search, task, CLASSICAL - lacking, run)
+
+    for stop in (KeyboardInterrupt, MemoryError):
+        with pytest.raises(stop):
+            solve_with(stop)
+    outcome = Outcome.INTERRUPTED if is_late else Outcome.INTERNAL_ERROR
+    for error, reason in ((TimeoutError("no luck"), "TimeoutError: no luck"), (SystemExit(1), "SystemExit: 1")):
+        failure = solve_with(error)
+        assert (failure.outcome, failure.reason) == (outcome, f"fake raised {reason}")
 
 
-@pytest.mark.parametrize(
-    ("error", "reason"),
-    [
-        (TimeoutError("no luck"), "fake raised TimeoutError: no luck"),
-        (SystemExit(1), "fake raised SystemExit: 1"),
-    ],
-)
-def test_an_engine_that_raises(error, reason):
-    def answer(*_):
-        raise error
-
-    planner = WrappedPlanner(engine_class(CLASSICAL, answer)(), get_environment())
-    in_time = Mock(remaining=Mock(return_value=0.1))
-    for failure in (solve(answer), planner.solve(ONE_STEP, in_time)):
-        assert (failure.outcome, failure.reason) == (Outcome.INTERNAL_ERROR, reason)
-
-
-@pytest.mark.parametrize("error", [KeyboardInterrupt, MemoryError])
-def test_ctrl_c_and_missing_memory_end_the_solve(monkeypatch, error):
-    """In the engine and in a compiler."""
-
-    def fail(*_):
-        raise error
-
-    monkeypatch.setattr(CompilersPipeline, "compile", fail)
-    for task in (ONE_STEP, NEGATIVE):
-        with pytest.raises(error):
-            solve(fail, task, CLASSICAL - {"NEGATIVE_CONDITIONS"})
+def test_an_engine_that_raises_just_before_the_deadline():
+    planner = WrappedPlanner(engine_class(CLASSICAL, Mock(side_effect=OSError))(), get_environment())
+    assert planner.solve(ONE_STEP, Mock(remaining=Mock(return_value=0.1))).outcome == Outcome.INTERNAL_ERROR
 
 
 def test_a_solve_that_had_no_memory_for_an_atom_can_be_repeated(monkeypatch):
@@ -188,8 +230,12 @@ def test_a_solve_that_had_no_memory_for_an_atom_can_be_repeated(monkeypatch):
     assert planner.solve(ONE_STEP, Run().deadline).plan == [1]
 
 
-def test_ctrl_c_stops_an_engine_that_cannot_clean_up():
+@pytest.mark.parametrize("seconds", [None, 0.0], ids=["in time", "at the deadline"])
+def test_ctrl_c_stops_an_engine_that_cannot_clean_up(seconds):
+    run = Run()
+
     def answer(*_):
+        run.deadline.start(seconds)
         try:
             try:
                 raise KeyboardInterrupt
@@ -199,7 +245,7 @@ def test_ctrl_c_stops_an_engine_that_cannot_clean_up():
             raise ValueError
 
     with pytest.raises(KeyboardInterrupt):
-        solve(answer)
+        solve(answer, run=run)
 
 
 @pytest.mark.parametrize("hides_context", [False, True])
@@ -237,11 +283,12 @@ def test_the_engine_gets_the_time_that_is_left():
 
 
 @pytest.mark.parametrize("seconds", [0.25, 0.0])
-def test_hardly_any_time_is_not_unlimited_time(seconds):
+@pytest.mark.parametrize(("task", "lacking"), MODES.values(), ids=MODES)
+def test_hardly_any_time_is_not_unlimited_time(task, lacking, seconds):
     """There can be none left although the deadline had not passed a moment before."""
     answer = Mock(return_value=result(Status.TIMEOUT))
-    planner = WrappedPlanner(engine_class(CLASSICAL, answer)(), get_environment())
-    planner.solve(ONE_STEP, Mock(remaining=Mock(return_value=seconds)))
+    planner = WrappedPlanner(engine_class(CLASSICAL - lacking, answer)(), get_environment())
+    planner.solve(task, Mock(remaining=Mock(return_value=seconds)))
     [(_, timeout)] = [call.args for call in answer.call_args_list]
     assert timeout == seconds
 
@@ -257,30 +304,6 @@ def test_the_engine_gets_the_time_that_the_compilers_leave(monkeypatch):
     compiled.assert_called_once()
     [(_, timeout)] = [call.args for call in answer.call_args_list]
     assert timeout == 0.25
-
-
-@pytest.mark.parametrize(
-    ("ending", "outcome"),
-    [
-        (Status.TIMEOUT, Outcome.INTERRUPTED),
-        (OSError("the directory is not empty"), Outcome.INTERRUPTED),
-        (Status.UNSOLVABLE_PROVEN, Outcome.EXHAUSTED),
-        (Status.MEMOUT, Outcome.OUT_OF_MEMORY),
-        (Status.SOLVED_SATISFICING, Outcome.PLAN),
-    ],
-    ids=str,
-)
-def test_an_engine_that_ends_at_the_deadline(ending, outcome):
-    """What it has found counts."""
-    run = Run()
-
-    def answer(problem, _):
-        run.deadline.start(0.0)
-        if isinstance(ending, OSError):
-            raise ending
-        return result(ending, SequentialPlan(steps(problem)) if outcome == Outcome.PLAN else None)
-
-    assert solve(answer, run=run).outcome == outcome
 
 
 def test_a_goal_that_holds_needs_no_engine():

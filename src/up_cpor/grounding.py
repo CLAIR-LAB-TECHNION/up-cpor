@@ -490,6 +490,7 @@ class _Grounder:
                 return value, [_Part(implication, value, scope) for implication in implications]
             case OperatorKind.EXISTS | OperatorKind.FORALL:
                 body = expression.arg(0)
+                # Also those that the body does not use: if there is no object for one, the quantifier has no instance.
                 variables = [self._manager.VariableExp(variable) for variable in expression.variables()]
                 condition = body if expression.is_exists() else self._manager.TRUE()
                 bindings = self._bindings(variables, condition, scope.binding)

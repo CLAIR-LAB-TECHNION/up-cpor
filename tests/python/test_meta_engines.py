@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The meta-engines: that they plan with the engine they are given, and how parameters are shared out."""
+"""The meta-engines: that they plan with the engine they are given, how parameters are shared out, and that parameters,
+time limits and failures are the same to all four engines."""
 
 import io
 import json
+import math
+from contextlib import suppress
+from itertools import product
+from unittest.mock import Mock, patch
 
 import pytest
 from unified_planning.engines import Engine, PlanGenerationResult
@@ -16,8 +21,8 @@ from unified_planning.model.contingent import ContingentProblem, SensingAction
 from unified_planning.model.problem_kind import classical_kind
 from unified_planning.plans import ActionInstance, SequentialPlan
 
-from up_cpor import CREDITS
-from up_cpor.engine import ActionSelectionError, CPORImpl, CPORMetaEngineImpl, SDRImpl, SDRMetaEngineImpl
+from up_cpor import CREDITS, _core
+from up_cpor.engine import SAMPLERS, ActionSelectionError, CPORImpl, CPORMetaEngineImpl, SDRImpl, SDRMetaEngineImpl
 from up_cpor.simulator import SDRSimulator
 
 
@@ -90,6 +95,17 @@ def two_doors(environment, hidden=True):
     return problem
 
 
+OFFLINE = {"CPOR": CPORImpl, "meta CPOR": CPORMetaEngineImpl[Search]}
+ONLINE = {"SDR": SDRImpl, "meta SDR": SDRMetaEngineImpl[Search]}
+
+
+def solve(name, problem, **parameters):
+    """The plan or, online, the first action."""
+    if name in OFFLINE:
+        return OFFLINE[name](**parameters).solve(problem).plan
+    return ONLINE[name](problem, **parameters).get_action()
+
+
 def test_offline_with_the_wrapped_engine(factory):
     problem = two_doors(factory.environment)
     with factory.OneshotPlanner(name="MetaCPORPlanning[search]", params={"random_seed": 1}) as planner:
@@ -152,32 +168,81 @@ def test_parameters_that_are_not_ours_go_to_the_wrapped_engine():
     planner = CPORMetaEngineImpl[Search](sample_size=1, answer=Status.UNSOLVABLE_INCOMPLETELY)
     assert planner._parameters.sample_size == 1
     assert planner.engine.answer == Status.UNSOLVABLE_INCOMPLETELY
-    for colour in ("red", None):
-        with pytest.raises(TypeError, match="colour"):
-            CPORMetaEngineImpl[Search](colour=colour)
+    for name in ("meta CPOR", "meta SDR"):
+        for colour in ("red", None):
+            with pytest.raises(TypeError, match="colour"):
+                solve(name, two_doors(Environment()), colour=colour)
+
+
+@pytest.mark.parametrize(
+    ("name", "parameter", "value"),
+    [
+        *product(("meta CPOR", "meta SDR"), ("random_seed", "sample_size", "sampler", "verbosity"), (-1, None)),
+        ("meta CPOR", "reuse", None),
+        ("meta SDR", "timeout", -1),
+    ],
+)
+def test_wrong_values_of_our_parameters_are_refused(name, parameter, value):
+    with pytest.raises(UPUsageError, match=f"^{parameter} must be "):
+        solve(name, two_doors(Environment()), **{parameter: value})
 
 
 def test_the_parameters_mean_the_same_to_all_engines(tmp_path):
     """All of them decide for which worlds the first plan is made."""
     problem = two_doors(Environment())
 
-    def worlds(plan, **parameters):
-        plan(verbosity=3, trace_path=tmp_path / "trace", **parameters)
+    def worlds(name, **parameters):
+        solve(name, problem, verbosity=3, trace_path=tmp_path / "trace", **parameters)
         events = [json.loads(line) for line in (tmp_path / "trace").read_text().splitlines()]
         first_plan = [event["event"] for event in events].index("plan")
         return [event for event in events[:first_plan] if event["event"] == "world"]
 
-    engines = [
-        lambda **parameters: CPORImpl(**parameters).solve(problem),
-        lambda **parameters: CPORMetaEngineImpl[Search](**parameters).solve(problem),
-        lambda **parameters: SDRImpl(problem, **parameters).get_action(),
-        lambda **parameters: SDRMetaEngineImpl[Search](problem, **parameters).get_action(),
-    ]
     given = {"random_seed": 1, "sample_size": 3, "sampler": "diverse"}
-    expected = worlds(engines[0], **given)
-    assert all(worlds(plan, **given) == expected for plan in engines)
-    for name in given:
-        assert worlds(engines[0], **{other: value for other, value in given.items() if other != name}) != expected
+    expected = worlds("CPOR", **given)
+    assert all(worlds(name, **given) == expected for name in OFFLINE | ONLINE)
+    for parameter in given:
+        assert worlds("CPOR", **{other: value for other, value in given.items() if other != parameter}) != expected
+
+
+@pytest.mark.parametrize("name", OFFLINE | ONLINE)
+@pytest.mark.parametrize(
+    ("seed", "size", "sampler", "verbosity"),
+    [(0, 1, "random", 0), (2**32 + 1, 2**31 - 1, "diverse", 1), (2**64 - 1, 2**31 - 1, "random", 3)],
+    ids=["least", "more than 32 bits", "greatest"],
+)
+def test_the_core_gets_the_parameters_as_they_are(monkeypatch, name, seed, size, sampler, verbosity):
+    run, planner = Mock(side_effect=_core.Run), Mock(side_effect=_core.OnlinePlanner)
+    monkeypatch.setattr(_core, "Run", run)
+    monkeypatch.setattr(_core, "OnlinePlanner", planner)
+    parameters = {"random_seed": seed, "sample_size": size, "sampler": sampler, "verbosity": verbosity}
+    assert solve(name, two_doors(Environment()), **parameters) is not None
+    assert run.call_args.args[:2] == (seed, _core.TraceLevel(verbosity))
+    _, _, chosen, number, _ = planner.call_args.args
+    assert (type(chosen), number) == (SAMPLERS[sampler], size)
+
+
+@pytest.mark.parametrize("limit", [None, 0, 0.04, 10**9, math.inf])
+def test_every_call_has_the_time_limit_that_was_given(monkeypatch, limit):
+    """It begins once in every call. Here it is replaced by an infinite one, so that no call depends on the clock."""
+    start, limits = _core.Deadline.start, []
+
+    def note(deadline, seconds):
+        limits.append(seconds)
+        start(deadline, math.inf)
+
+    monkeypatch.setattr(_core.Deadline, "start", note)
+    problem = two_doors(Environment())
+    for engine in OFFLINE.values():
+        assert engine().solve(problem, timeout=limit).plan is not None
+    assert limits == [limit] * 2
+    for engine in ONLINE.values():
+        limits.clear()
+        planner, changed = engine(problem, timeout=limit), engine(problem, timeout=60)
+        changed.timeout = limit
+        for each in (planner, changed):
+            assert each.timeout == limit
+            each.update(SDRSimulator(problem).apply(each.get_action()))
+        assert limits == [limit, 60, *[limit] * 4]
 
 
 def test_reuse_time_limits_and_the_output_stream_work_as_in_the_other_engines():
@@ -194,14 +259,33 @@ def test_reuse_time_limits_and_the_output_stream_work_as_in_the_other_engines():
     assert error.value.status == Status.TIMEOUT
 
 
-def test_a_failure_of_the_wrapped_engine_is_reported(factory):
-    problem = two_doors(factory.environment)
-    result = CPORMetaEngineImpl[Search](answer=Status.INTERNAL_ERROR).solve(problem)
-    assert result.status == Status.INTERNAL_ERROR
-    assert "search" in result.log_messages[0].message
-    with pytest.raises(ActionSelectionError, match="search") as error:
-        SDRMetaEngineImpl[Search](problem, answer=Status.UNSOLVABLE_INCOMPLETELY).get_action()
-    assert error.value.status == Status.UNSOLVABLE_INCOMPLETELY
+@pytest.mark.parametrize(
+    ("answer", "status"),
+    [
+        (Status.INTERNAL_ERROR, Status.INTERNAL_ERROR),
+        (Status.MEMOUT, Status.MEMOUT),
+        (Status.UNSOLVABLE_PROVEN, Status.UNSOLVABLE_INCOMPLETELY),
+        (Status.UNSOLVABLE_INCOMPLETELY, Status.UNSOLVABLE_INCOMPLETELY),
+        (Status.UNSUPPORTED_PROBLEM, Status.UNSOLVABLE_INCOMPLETELY),
+        (Status.TIMEOUT, Status.UNSOLVABLE_INCOMPLETELY),
+    ],
+    ids=lambda status: status.name,
+)
+def test_a_failure_of_the_wrapped_engine_is_reported(answer, status):
+    """After it, the planner works as soon as that engine does."""
+    problem = two_doors(Environment())
+    offline = CPORMetaEngineImpl[Search](answer=answer)
+    result = offline.solve(problem)
+    assert result.status == status
+    online = SDRMetaEngineImpl[Search](problem, answer=answer)
+    with pytest.raises(ActionSelectionError) as error:
+        online.get_action()
+    assert error.value.status == status
+    for message in (result.log_messages[0].message, str(error.value)):
+        assert (f"search: {answer.name}" in message) == (answer != Status.MEMOUT)
+    offline.engine.answer = online.engine.answer = None
+    assert offline.solve(problem).status == Status.SOLVED_SATISFICING
+    assert online.get_action().action.name == "look"
 
 
 @pytest.fixture
@@ -235,12 +319,68 @@ def raising(error):
     return fail
 
 
-@pytest.mark.parametrize("part", ["_Work", "ground", "WrappedPlanner"])
-def test_ctrl_c_while_an_online_engine_is_made_destroys_the_wrapped_engine(monkeypatch, destroyed, part):
-    monkeypatch.setattr(f"up_cpor.engine.{part}", raising(KeyboardInterrupt()))
-    with pytest.raises(KeyboardInterrupt):
-        SDRMetaEngineImpl[Search](two_doors(Environment()))
-    assert len(destroyed) == 1
+@pytest.fixture
+def traces(monkeypatch):
+    """The trace files that were opened. They are kept here, so nothing else closes them."""
+    files = []
+
+    def opened(*arguments, **options):
+        files.append(open(*arguments, **options))  # noqa: SIM115
+        return files[-1]
+
+    monkeypatch.setattr("up_cpor.engine.open", opened, raising=False)
+    return files
+
+
+@pytest.mark.parametrize("name", OFFLINE | ONLINE)
+@pytest.mark.parametrize("part", ["_Work", "ground", "_core.OnlinePlanner"])
+@pytest.mark.parametrize("error", [KeyboardInterrupt, _core.Interrupted, MemoryError, OSError])
+def test_what_a_failure_leaves_open(monkeypatch, tmp_path, traces, destroyed, name, part, error):
+    """Not the trace. The wrapped engine is destroyed if nobody else can do it: while an online engine is made."""
+    monkeypatch.setattr(f"up_cpor.engine.{part}", raising(error()))
+    with suppress(error, ActionSelectionError):
+        assert solve(name, two_doors(Environment()), trace_path=tmp_path / "trace") is None
+    assert [trace.closed for trace in traces] == [True] * (part != "_Work")
+    assert len(destroyed) == (name == "meta SDR")
+
+
+@pytest.mark.parametrize("engine", ONLINE.values(), ids=ONLINE)
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (KeyboardInterrupt(), None),
+        (_core.Interrupted(), Status.TIMEOUT),
+        (MemoryError(), Status.MEMOUT),
+        (OSError(), Status.INTERNAL_ERROR),
+    ],
+    ids=["Ctrl-C", "time limit", "no memory", "full disk"],
+)
+def test_every_call_that_failed_can_be_repeated(tmp_path, destroyed, engine, error, status):
+    """The failures come when the work is done and is reported. The trace goes on after them."""
+    problem = two_doors(Environment())
+    planner = engine(problem, timeout=60, verbosity=2, trace_path=tmp_path / "trace")
+
+    def repeated(call):
+        given, metrics = planner._session.given, planner.metrics
+        with (
+            patch.object(planner._work.reporter, "record", side_effect=error),
+            pytest.raises(ActionSelectionError if status else KeyboardInterrupt) as failure,
+        ):
+            call()
+        if status:
+            assert str(failure.value).startswith(f"{status.name}: planning ended: ")
+        assert (planner._session.given, planner.timeout, destroyed) == (given, 60, [])
+        assert all(float(planner.metrics[name]) >= float(value) for name, value in metrics.items())
+        return call()
+
+    environment = SDRSimulator(problem)
+    observation = environment.apply(repeated(planner.get_action))
+    assert planner.metrics["classical_planner_calls"] == "2"
+    repeated(lambda: planner.update(observation))
+    planner.update(environment.apply(repeated(planner.get_action)))
+    assert environment.is_goal_reached()
+    events = [json.loads(line)["event"] for line in (tmp_path / "trace").read_text().splitlines()]
+    assert [event for event in events if event != "plan"] == ["problem", "action", "observation", "action"]
 
 
 @pytest.mark.parametrize(

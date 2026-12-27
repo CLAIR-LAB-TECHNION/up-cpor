@@ -62,7 +62,11 @@ def test_a_goal_that_holds_initially(files, capsys):
 @pytest.mark.parametrize("mode", [[], ["--online"]])
 @pytest.mark.parametrize(
     ("problem", "options", "message"),
-    [("both", [], "UNSOLVABLE_INCOMPLETELY: planning"), ("found", ["--timeout", "0"], "TIMEOUT: grounding")],
+    [
+        ("both", [], "UNSOLVABLE_INCOMPLETELY: planning"),
+        ("found", ["--timeout", "0"], "TIMEOUT: grounding"),
+        ("found", ["--trace-path", "/no folder/trace"], "INTERNAL_ERROR: grounding"),
+    ],
 )
 def test_failure(files, capsys, mode, problem, options, message):
     assert main([*files(problem), *mode, *options]) == 1
@@ -124,10 +128,13 @@ def test_files_that_cannot_be_read(files, tmp_path, capsys):
     ("options", "timeout", "world_seed", "parameters"),
     [
         ([], None, 0, [0, 2, "random", 0, None]),
-        (["--timeout", "0.9", "--world-seed", "3"], 0.9, 3, [0, 2, "random", 0, None]),
+        (["--timeout", "0.04", "--world-seed", "3"], 0.04, 3, [0, 2, "random", 0, None]),
         (
-            [*("--random-seed", "4", "--sample-size", "5", "--sampler", "diverse"), "--trace-path", "file"],
-            *(None, 0, [4, 5, "diverse", 0, "file"]),
+            [
+                *("--timeout", "1000000000", "--world-seed", str(2**64 - 1), "--random-seed", str(2**64 - 2)),
+                *("--sample-size", str(2**31 - 1), "--sampler", "diverse", "--trace-path", "file"),
+            ],
+            *(10**9, 2**64 - 1, [2**64 - 2, 2**31 - 1, "diverse", 0, "file"]),
         ),
     ],
 )
@@ -159,8 +166,22 @@ def test_options(files, tmp_path, capsys, caplog, monkeypatch, mode):
     assert next(event["worlds"] for event in events if event["event"] == "plan") == 1
     reports = capsys.readouterr().err.splitlines()
     assert {"plan", "entails"} <= {report.split()[0] for report in reports}
-    for name, value in (("sample-size", "0"), ("sampler", "best")):
-        with pytest.raises(SystemExit) as end:
-            main([*files("found"), *mode, f"--{name}", value])
-        assert end.value.code == 2
-        assert f"error: {name.replace('-', '_')} must be " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("options", "name"),
+    [
+        (["--sample-size", "0"], "sample_size"),
+        (["--sampler", "best"], "sampler"),
+        (["--timeout", "-1"], "timeout"),
+        (["--online", "--sample-size", "0"], "sample_size"),
+        (["--online", "--sampler", "best"], "sampler"),
+        (["--online", "--timeout", "-1"], "timeout"),
+        (["--online", "--world-seed", "-1"], "random_seed"),
+    ],
+)
+def test_wrong_options(files, capsys, options, name):
+    with pytest.raises(SystemExit) as end:
+        main([*files("found"), *options])
+    assert end.value.code == 2
+    assert f"error: {name} must be " in capsys.readouterr().err

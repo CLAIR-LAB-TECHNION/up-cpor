@@ -48,6 +48,7 @@ Execution execute(const Problem& problem, SdrSession& session, State state) {
     const Action& action = problem.actions[*given];
     REQUIRE(holds(problem.formulas, action.precondition, execution.final));
     execution.actions.push_back(*given);
+    REQUIRE(execution.actions.size() < 1000);
     session.update(action.observed ? std::optional<bool>(execution.final[*action.observed]) : std::nullopt);
     execution.final = progress(problem.formulas, action, execution.final);
   }
@@ -268,6 +269,10 @@ TEST_CASE("a call that throws leaves the session as it was") {
         return;
       } catch (const std::bad_alloc&) {
         REQUIRE((now() == before));
+        REQUIRE(allocations < 10000);
+      } catch (...) {
+        allocations_left = 0;  // so that there is memory to report it
+        throw;
       }
     }
   };

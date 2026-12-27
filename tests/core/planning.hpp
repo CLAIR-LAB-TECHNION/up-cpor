@@ -13,6 +13,7 @@
 #include "oracles/explicit_belief.hpp"
 #include "sdr/online_planner.hpp"
 #include "sdr/sampler.hpp"
+#include "util/deadline.hpp"
 #include "util/run.hpp"
 
 namespace cpor {
@@ -29,12 +30,16 @@ class ScriptedPlanner : public ClassicalPlanner {
   std::vector<ClassicalResult> script_;
 };
 
+/// Counts the steps of a run instead of the time, so that a planner that goes on for ever fails soon. No test needs a
+/// tenth of the steps.
+Deadline step_limit();
+
 /// The planners on top of the exact, slow components.
 struct Setup {
   explicit Setup(std::shared_ptr<const Problem> pr, std::uint64_t seed = 0, int sample_size = 2,
                  std::shared_ptr<ClassicalPlanner> classical = std::make_shared<BfsPlanner>())
       : problem(std::move(pr)),
-        run(std::make_shared<Run>(seed)),
+        run(std::make_shared<Run>(seed, Trace(), step_limit())),
         belief(std::make_shared<ExplicitBelief>(problem, 10000, run)),
         planner(problem, std::move(classical), std::make_shared<RandomSampler>(*problem), sample_size, run) {}
 

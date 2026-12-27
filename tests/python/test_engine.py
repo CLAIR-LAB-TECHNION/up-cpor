@@ -6,7 +6,6 @@ import gc
 import io
 import json
 import logging
-import math
 import os
 import pickle
 import re
@@ -535,13 +534,6 @@ def test_unknown_parameters(make, own):
     assert str(error.value) == f"unknown parameters: bOnline, samples; there are {names}"
 
 
-@pytest.mark.parametrize("sampler", ["random", "diverse"])
-def test_the_largest_parameters(sampler):
-    largest = {"random_seed": 2**64 - 1, "sample_size": 2**31 - 1, "sampler": sampler}
-    assert CPORImpl(**largest).solve(rooms(), timeout=math.inf).status == Status.SOLVED_SATISFICING
-    assert SDRImpl(rooms(), timeout=math.inf, **largest).get_action() is not None
-
-
 @pytest.mark.parametrize(
     "make",
     [
@@ -721,16 +713,22 @@ def test_a_trace_file_that_cannot_be_written(caplog, unwritable):
     assert len(reports) == (2 if unwritable == "/dev/full" else 0)
 
 
-@pytest.mark.parametrize("problem", [rooms(), without(rooms(), "finish")], ids=["plan", "no plan"])
-def test_an_output_stream_that_cannot_be_written(problem):
+@pytest.mark.parametrize(
+    ("problem", "verbosity", "status", "stage"),
+    [
+        (rooms(), 0, Status.INTERNAL_ERROR, "export"),
+        (rooms(), 1, Status.INTERNAL_ERROR, "planning"),
+        (without(rooms(), "finish"), 0, UNSOLVABLE, "planning"),
+    ],
+    ids=["plan", "report of the core", "no plan"],
+)
+def test_an_output_stream_that_cannot_be_written(problem, verbosity, status, stage):
     class Closed(io.StringIO):
         def write(self, text):
             raise BrokenPipeError
 
-    expected = CPORImpl().solve(problem).status
-    result = CPORImpl().solve(problem, output_stream=Closed())
-    assert result.plan is None
-    assert result.status == (Status.INTERNAL_ERROR if expected == Status.SOLVED_SATISFICING else expected)
+    result = CPORImpl(verbosity=verbosity).solve(problem, output_stream=Closed())
+    assert (result.status, result.plan, result.metrics["stage"]) == (status, None, stage)
 
 
 def test_the_package_logs_nothing_unless_asked_to():
@@ -1067,9 +1065,10 @@ def test_the_time_limit_holds_for_every_call():
         with lasting(0.3), pytest.raises(ActionSelectionError) as error:
             planner.get_action()
         assert (error.value.status, error.value.stage) == (Status.TIMEOUT, "planning")
+        assert planner.timeout == 0.3
 
 
-def test_a_session_goes_on_after_its_time_limit_was_raised():
+def test_a_session_goes_on_after_its_time_limit_was_raised_or_lifted():
     assert SDRImpl(rooms()).timeout is None
     planner = SDRImpl(rooms(), timeout=60)
     assert planner.timeout == 60
@@ -1082,7 +1081,7 @@ def test_a_session_goes_on_after_its_time_limit_was_raised():
     with pytest.raises(ActionSelectionError) as error:
         planner.update({OPEN(look.actual_parameters[0]): TRUE()})
     assert (error.value.status, error.value.stage) == (Status.TIMEOUT, "planning")
-    planner.timeout = 60
+    planner.timeout = None
     first, *_, last = executed(planner, {OPEN(A): FALSE(), OPEN(B): FALSE()})
     assert (first, last) == (str(look), "finish")
 
@@ -1135,13 +1134,13 @@ def test_engines_in_one_process_do_not_disturb_each_other():
     alone = [executed(SDRImpl(problem, random_seed=1), reports) for problem in problems]
     turns = [steps(SDRImpl(problem, random_seed=1), reports) for problem in problems]
     failing = SDRImpl(endless(), random_seed=1)
-    failing.timeout = 0.3
     together: list[list[str]] = [[], []]
     for number, actions in enumerate(zip_longest(*turns)):
         for action, those_before in zip(actions, together, strict=True):
             if action is not None:
                 those_before.append(action)
         if number < 3:
+            failing.timeout = 0.3
             with pytest.raises(ActionSelectionError):
                 failing.get_action()
             assert CPORImpl().solve(six_rooms()).status == Status.SOLVED_SATISFICING

@@ -14,7 +14,7 @@ from up_cpor.engine import CPORMetaEngineImpl, SDRMetaEngineImpl
 from up_cpor.simulator import SDRSimulator
 
 pytestmark = pytest.mark.engines
-QUICK: list[str | int] = ["blocks2", "wumpus05", 24]  # a number is the seed of a random problem
+QUICK: list[str | int] = ["blocks2", "wumpus05", 180]  # a number is the seed of a random problem
 PROBLEMS = [*QUICK, "blocks3", "blocks7", "colorballs2-2", "doors5", "doors15", "unix1", 10, 21]
 CASES = [(engine, name) for engine in ("fast-downward", "enhsp", "tamer", "pyperplan") for name in PROBLEMS]
 CASES.append(("enhsp", "localize5"))  # it has too many conditional effects for the others

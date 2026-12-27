@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,10 +67,11 @@ bool check(const std::shared_ptr<Problem>& problem, const BeliefSpace& space, co
 /// A seed with which the plans of an initial situation are made for a world that satisfies `l`.
 std::uint64_t seed_for(Literal l, const std::shared_ptr<Problem>& problem) {
   const Setup setup(problem);
-  for (std::uint64_t seed = 0;; ++seed) {
+  for (std::uint64_t seed = 0; seed < 1000; ++seed) {
     Rng rng(seed);
     if (RandomSampler(*problem).sample(*setup.belief, 1, rng).front().initial.satisfies(l)) return seed;
   }
+  throw std::logic_error("no seed gives such a world");
 }
 
 PlanGraph solve(const Setup& setup, bool reuse = true) {

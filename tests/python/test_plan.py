@@ -26,14 +26,14 @@ GOAL, OPEN = _core.PlanGraph.GOAL, _core.PlanGraph.OPEN
 
 
 def problem() -> ContingentProblem:
-    """`look` observes `not flag(x)`; `act1` to `act5` have as many parameters as their name says."""
+    """`look` observes `not link(y, x)`; `act1` to `act5` have as many parameters as their name says."""
     result = ContingentProblem("p", Environment())
     thing = result.environment.type_manager.UserType("thing")
-    flag = Fluent("flag", BoolType(), x=thing, environment=result.environment)
-    result.add_fluent(flag, default_initial_value=False)
+    link = Fluent("link", BoolType(), x=thing, y=thing, environment=result.environment)
+    result.add_fluent(link, default_initial_value=False)
     result.add_objects([Object(f"o{i}", thing, result.environment) for i in range(1, 6)])
-    look = SensingAction("look", x=thing, _env=result.environment)
-    look.add_observed_fluent(result.environment.expression_manager.Not(flag(look.x)))
+    look = SensingAction("look", x=thing, y=thing, _env=result.environment)
+    look.add_observed_fluent(result.environment.expression_manager.Not(link(look.y, look.x)))
     result.add_action(look)
     for arity in range(6):
         parameters = OrderedDict((f"x{i}", thing) for i in range(arity))
@@ -42,10 +42,10 @@ def problem() -> ContingentProblem:
 
 
 def instances(of: ContingentProblem) -> list[ActionInstance]:
-    """act0 to act5 and, with the numbers 6 and 7, look(o1) and look(o2)."""
+    """act0 to act5 and, with the numbers 6 and 7, look(o1, o2) and look(o2, o1)."""
     objects = of.all_objects
     actions = [ActionInstance(of.action(f"act{arity}"), objects[:arity]) for arity in range(6)]
-    return actions + [ActionInstance(of.action("look"), [o]) for o in objects[:2]]
+    return actions + [ActionInstance(of.action("look"), pair) for pair in (objects[:2], objects[1::-1])]
 
 
 def exported(
@@ -81,10 +81,12 @@ def test_children_are_keyed_by_the_value_of_the_observed_fluent():
     of = problem()
     node = exported([(6, 1, 2), (0, GOAL, OPEN), (7, GOAL, 1)], of).root_node
     manager = of.environment.expression_manager
-    o1, o2 = (of.fluent("flag")(o) for o in of.all_objects[:2])
-    assert [observation for observation, _ in node.children] == [{o1: manager.FALSE()}, {o1: manager.TRUE()}]
+    link, (o1, o2, *_) = of.fluent("link"), of.all_objects
+    assert [observation for observation, _ in node.children] == [
+        {link(o2, o1): value} for value in (manager.FALSE(), manager.TRUE())
+    ]
     [(observation, last)] = node.children[1][1].children
-    assert observation == {o2: manager.TRUE()}
+    assert observation == {link(o1, o2): manager.TRUE()}
     assert last is node.children[0][1]  # shared in the graph
 
 
@@ -200,11 +202,17 @@ def test_plans_of_an_action_that_was_changed_in_between_are_equal():
     assert plan == exported(STEPS, before)
     action = of.action("act0")
     assert isinstance(action, InstantaneousAction)
-    action.add_effect(of.fluent("flag")(of.object("o1")), True)
+    action.add_effect(of.fluent("link")(of.object("o1"), of.object("o2")), True)
     assert plan == exported(STEPS, of)
     assert plan != exported(STEPS, before)
     assert all(instances(of)[number] in plan for number, *_ in STEPS)
     assert ActionInstance(before.action("act0")) not in plan
+
+
+def test_a_plan_contains_an_action_with_its_arguments_in_their_order():
+    of = problem()
+    plan = exported([(7, GOAL, GOAL)], of)
+    assert [action in plan for action in instances(of)] == [False] * 7 + [True]
 
 
 def test_a_comparison_visits_no_more_nodes_than_it_has_to(monkeypatch):
@@ -249,7 +257,7 @@ def test_actions_are_replaced_and_removed():
     assert replaced.root_node.children[0][1] is replaced.root_node.children[1][1].children[0][1]
     longer = exported([*STEPS, (2, 0, OPEN)], of, root=len(STEPS))
     assert longer.replace_action_instances(lambda a: None if a.action.name == "act2" else a) == plan
-    for removed in ("look(o1)", "look(o2)", "act1(o1)"):  # it would be open what comes next
+    for removed in ("look(o1, o2)", "look(o2, o1)", "act1(o1)"):  # it would be open what comes next
         with pytest.raises(UPUsageError, match=re.escape(removed)):
             plan.replace_action_instances(lambda a, name=removed: None if str(a) == name else a)
     assert plan == exported(STEPS, of)  # replacing makes a new plan
@@ -258,9 +266,8 @@ def test_actions_are_replaced_and_removed():
 def test_an_action_may_get_other_arguments():
     """What a sensing action observes changes with them."""
     of = problem()
-    plan = exported([(6, 1, 2), (1, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)], of)
-    o1, o2 = (look.actual_parameters for look in instances(of)[6:])
-    swapped = plan.replace_action_instances(lambda a: ActionInstance(a.action, {o1: o2, o2: o1}[a.actual_parameters]))
+    plan = exported([(6, 1, 2), (2, 3, OPEN), (7, GOAL, 3), (2, GOAL, OPEN)], of)
+    swapped = plan.replace_action_instances(lambda a: ActionInstance(a.action, a.actual_parameters[::-1]))
     assert str(swapped) == re.sub("o1|o2", lambda name: {"o1": "o2", "o2": "o1"}[name[0]], str(plan))
 
 

@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/planning.hpp"
 
+#include <stdexcept>
+
 #include "belief/regression_belief.hpp"
 #include "model/transition.hpp"
 
 namespace cpor {
+
+Deadline step_limit() {
+  const auto count = [steps = 0]() mutable {
+    if (++steps > 100'000) throw std::logic_error("the planner does not come to an end");
+  };
+  return Deadline(count, Deadline::Clock::duration::zero());
+}
 
 Belief::Ptr belief_of(const Setup& setup, bool exact) {
   if (exact) return setup.belief;
