@@ -583,11 +583,12 @@ def test_copies_of_a_run_count_once(tmp_path: Path) -> None:
         ("valid", {"phases": PHASES | {"solve": 0.8}}),
         ("valid", {"plan": PLAN * 2}),
         ("valid", {"peak_rss_mb": 100.5}),
+        ("valid", {"planner": "another build"}),
         ("invalid", {}),
         (None, {}),
         (None, {"status": "TIMEOUT", "set_by": "harness", "plan": None, "phases": {}}),
     ],
-    ids=["time", "plan", "memory", "verdict", "not validated", "killed"],
+    ids=["time", "plan", "memory", "build", "verdict", "not validated", "killed"],
 )
 def test_different_runs_with_the_same_seed_are_an_error(
     tmp_path: Path, verdict: str | None, changes: dict[str, Any]
@@ -733,6 +734,11 @@ def test_only_complete_results_are_scored(
     for file, planner in ((run / "run.json", "new"), (path, "old")):
         file.write_text(json.dumps(json.loads(file.read_text()) | {"planner": planner}))
     with pytest.raises(SystemExit, match=r"^not scored, because the version .* changes in the runs of cpor$"):
+        score.main()
+    assert not capsys.readouterr().out
+    for configuration, planner_of_run in (("cpor", "new"), ("of my own", None)):
+        store(results, 5, "valid", configuration=configuration, problem="blocks2", planner=planner_of_run)
+    with pytest.raises(SystemExit, match=r"^not scored, .* does not ask for all runs: cpor on blocks2 with seed 5$"):
         score.main()
     assert not capsys.readouterr().out
     for missing in ("cpor/blocks2/seed3", "cpor/blocks2/seed1", "csharp/blocks2/seed2"):

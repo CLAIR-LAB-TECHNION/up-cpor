@@ -431,6 +431,17 @@ def test_formulas_in_or_constraints(condition):
     }
 
 
+def test_all_atoms_of_an_or_constraint_are_hidden():
+    problem = small(ContingentProblem())
+    problem.add_or_initial_constraint([Forall(P(Y), Y), Implies(R(), Q(A))])
+    assert initial_states(problem) == {
+        true
+        for values in product([False, True], repeat=len(ATOMS))
+        if Q(B) not in (true := frozenset(compress(ATOMS, values)))
+        and (true >= {P(A), P(B)} or R() not in true or Q(A) in true)
+    }
+
+
 def test_a_constraint_hides_the_atoms_of_its_ground_form():
     problem = small(ContingentProblem(), p_default=True)
     problem.add_or_initial_constraint([Forall(And(P(A), SEEN(G)), G), Exists(P(Y), Y, G)])  # has none, as there is no g

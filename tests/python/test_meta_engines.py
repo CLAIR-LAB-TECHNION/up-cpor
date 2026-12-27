@@ -221,7 +221,7 @@ def test_the_core_gets_the_parameters_as_they_are(monkeypatch, name, seed, size,
     assert (type(chosen), number) == (SAMPLERS[sampler], size)
 
 
-@pytest.mark.parametrize("limit", [None, 0, 0.04, 10**9, math.inf])
+@pytest.mark.parametrize("limit", [None, 0, 0.04, 1.75, 10**9, math.inf])
 def test_every_call_has_the_time_limit_that_was_given(monkeypatch, limit):
     """It begins once in every call. Here it is replaced by an infinite one, so that no call depends on the clock."""
     start, limits = _core.Deadline.start, []
@@ -338,7 +338,7 @@ def traces(monkeypatch):
 def test_what_a_failure_leaves_open(monkeypatch, tmp_path, traces, destroyed, name, part, error):
     """Not the trace. The wrapped engine is destroyed if nobody else can do it: while an online engine is made."""
     monkeypatch.setattr(f"up_cpor.engine.{part}", raising(error()))
-    with suppress(error, ActionSelectionError):
+    with pytest.raises(error) if error is KeyboardInterrupt else suppress(error, ActionSelectionError):
         assert solve(name, two_doors(Environment()), trace_path=tmp_path / "trace") is None
     assert [trace.closed for trace in traces] == [True] * (part != "_Work")
     assert len(destroyed) == (name == "meta SDR")
@@ -356,27 +356,26 @@ def test_what_a_failure_leaves_open(monkeypatch, tmp_path, traces, destroyed, na
     ids=["Ctrl-C", "time limit", "no memory", "full disk"],
 )
 def test_every_call_that_failed_can_be_repeated(tmp_path, destroyed, engine, error, status):
-    """The failures come when the work is done and is reported. The trace goes on after them."""
+    """The failures come when the work is done and is reported, and in an update also before. The trace goes on."""
     problem = two_doors(Environment())
     planner = engine(problem, timeout=60, verbosity=2, trace_path=tmp_path / "trace")
 
-    def repeated(call):
+    def repeated(call, *earlier):
         given, metrics = planner._session.given, planner.metrics
-        with (
-            patch.object(planner._work.reporter, "record", side_effect=error),
-            pytest.raises(ActionSelectionError if status else KeyboardInterrupt) as failure,
-        ):
-            call()
-        if status:
-            assert str(failure.value).startswith(f"{status.name}: planning ended: ")
-        assert (planner._session.given, planner.timeout, destroyed) == (given, 60, [])
-        assert all(float(planner.metrics[name]) >= float(value) for name, value in metrics.items())
+        parts = [patch(part, side_effect=error) for part in earlier]
+        for part in (*parts, patch.object(planner._work.reporter, "record", side_effect=error)):
+            with part, pytest.raises(ActionSelectionError if status else KeyboardInterrupt) as failure:
+                call()
+            if status:
+                assert str(failure.value).startswith(f"{status.name}: planning ended: ")
+            assert (planner._session.given, planner.timeout, destroyed) == (given, 60, [])
+            assert all(float(planner.metrics[name]) >= float(value) for name, value in metrics.items())
         return call()
 
     environment = SDRSimulator(problem)
     observation = environment.apply(repeated(planner.get_action))
     assert planner.metrics["classical_planner_calls"] == "2"
-    repeated(lambda: planner.update(observation))
+    repeated(lambda: planner.update(observation), "up_cpor.grounding.observation", "up_cpor.engine.copy")
     planner.update(environment.apply(repeated(planner.get_action)))
     assert environment.is_goal_reached()
     events = [json.loads(line)["event"] for line in (tmp_path / "trace").read_text().splitlines()]
@@ -411,6 +410,10 @@ def test_a_failure_to_connect_the_wrapped_engine_has_a_status(monkeypatch, destr
         SDRMetaEngineImpl[Search](problem)
     assert (error.value.status, error.value.stage) == (Status.MEMOUT, "planning")
     assert len(destroyed) == 1
+    monkeypatch.setattr("up_cpor.engine.WrappedPlanner", raising(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        SDRMetaEngineImpl[Search](problem)
+    assert len(destroyed) == 2
 
 
 def test_the_problems_that_are_supported_do_not_depend_on_the_wrapped_engine():

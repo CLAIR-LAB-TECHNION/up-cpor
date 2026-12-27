@@ -3,9 +3,9 @@
 
     cd benchmarks; python -m harness.score RESULTS...
 
-Nothing is scored unless every run that `configurations.toml` asks for is there and each planner was the same version in
-all of its runs. An item is listed with its points, or with "?" if a reviewer has to decide. The exit status is 1 if
-nothing is scored or a rule is broken.
+Nothing is scored unless exactly the runs are there that `configurations.toml` asks for, apart from other
+configurations, and each planner was the same version in all of its runs. An item is listed with its points, or with "?"
+if a reviewer has to decide. The exit status is 1 if nothing is scored or a rule is broken.
 """
 
 from __future__ import annotations
@@ -279,14 +279,21 @@ def broken_rules(results: Results, configurations: dict[str, Any], rules: dict[s
     return broken
 
 
-def missing_runs(results: Results) -> Counter[str]:
-    """How many runs that `configurations.toml` asks for do not exist, per configuration."""
-    present = {(run.configuration, run.problem.name, run.seed) for runs in results.runs.values() for run in runs}
-    return Counter(
-        job.configuration.name
-        for job in jobs(load_configurations().values(), results.manifest)
-        if (job.configuration.name, job.problem.name, job.seed) not in present
-    )
+def missing_and_additional_runs(results: Results) -> tuple[Counter[str], list[str]]:
+    """The runs that `configurations.toml` asks for and that do not exist, as their number per configuration, and those
+    of the same configurations that it does not ask for. Medians with other seeds could not be compared."""
+    configurations = load_configurations()
+    present = {
+        (run.configuration, run.problem.name, run.seed)
+        for name in configurations
+        for runs in results.of(name).values()
+        for run in runs
+    }
+    wanted = {
+        (job.configuration.name, job.problem.name, job.seed) for job in jobs(configurations.values(), results.manifest)
+    }
+    additional = [f"{name} on {problem} with seed {seed}" for name, problem, seed in sorted(present - wanted)]
+    return Counter(name for name, _, _ in wanted - present), additional
 
 
 def mixed_planners(results: Results, configurations: dict[str, Any]) -> list[str]:
@@ -302,10 +309,12 @@ def main() -> None:
     parser.add_argument("--benchmarks", type=Path, default=BENCHMARKS, help="directory of the manifest")
     arguments = parser.parse_args()
     results = Results.load(arguments.results, load_manifest(arguments.benchmarks))
-    missing = missing_runs(results)
+    missing, additional = missing_and_additional_runs(results)
     if missing:
-        counts = ", ".join(f"{count} of {name}" for name, count in missing.items())
+        counts = ", ".join(f"{count} of {name}" for name, count in sorted(missing.items()))
         sys.exit(f"not scored, because runs are missing: {counts}")
+    if additional:
+        sys.exit(f"not scored, because configurations.toml does not ask for all runs: {', '.join(additional)}")
     acceptance = tomllib.loads((BENCHMARKS / "acceptance.toml").read_text())
     configurations = acceptance["configurations"]
     mixed = mixed_planners(results, configurations)

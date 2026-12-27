@@ -461,6 +461,7 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
 
     def _update(self, observation: Mapping[FNode, FNode]) -> None:
         def updated() -> _core.SdrSession:
+            value = observed_value(self._work.problem.actions[given], observation)
             session = copy(self._session)
             session.update(value)
             return session
@@ -470,19 +471,21 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
             given = self._session.given
             if given is None:
                 raise UPUsageError("update() reports on the action that get_action() has given, but there is none")
-            value = observed_value(self._work.problem.actions[given], observation)
-            with self._call():
+            with self._call(UPUsageError):  # for a report that does not fit
                 session = self._work.during("planning", updated)
             self._session = session  # the last step, so that Ctrl-C before it changes nothing
         finally:
             del use  # this ends it; a `with` block would end it by a call, and Ctrl-C can come after every call
 
     @contextmanager
-    def _call(self) -> Iterator[None]:
-        """Limits the time of a call and says in the words of unified-planning why it failed."""
+    def _call(self, *mistakes: type[Exception]) -> Iterator[None]:
+        """Limits the time of a call and says in the words of unified-planning why it failed. `mistakes` are errors of
+        the caller, which are passed on."""
         self._work.deadline.start(self._timeout)
         try:
             yield
+        except mistakes:
+            raise
         except Exception as error:
             status, reason = _explain(error)
             raise ActionSelectionError(status, self._work.stage, reason) from error
