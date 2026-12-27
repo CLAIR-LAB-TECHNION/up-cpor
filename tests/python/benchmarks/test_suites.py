@@ -14,3 +14,4 @@ def test_manifest_lists_every_problem_and_family_once() -> None:
     assert sorted(files) == sorted(str(path.relative_to(BENCHMARKS)) for path in BENCHMARKS.glob("*/*/*.pddl"))
     assert len({entry["name"] for entry in problems}) == len(problems)
     assert {entry["family"] for entry in problems} == set(manifest["domains"])
+    assert all(entry["solvable"] for entry in problems if "SOLVED_SATISFICING" in entry["expected"])

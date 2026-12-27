@@ -3,6 +3,7 @@ import json
 import os
 import platform
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 
 from harness.claims import claimed
+from harness.manifest import BENCHMARKS
 
 
 def leave_claim(folder: Path, **owner: Any) -> None:
@@ -28,7 +30,9 @@ def can_claim(folder: Path, **options: bool) -> bool:
 def test_job_is_held_until_it_is_released(tmp_path: Path) -> None:
     with claimed(tmp_path / "job") as mine:
         assert mine
+        memory = bytes(2**28)  # that this process changes does not matter
         assert not can_claim(tmp_path / "job")
+        del memory
     assert can_claim(tmp_path / "job")
 
 
@@ -47,9 +51,16 @@ def test_only_one_of_many_gets_a_job(tmp_path: Path) -> None:
 
 
 def test_claim_of_a_process_that_ended_is_superseded(tmp_path: Path) -> None:
-    ended = subprocess.Popen(["true"])
-    ended.wait()
-    leave_claim(tmp_path, host=platform.node(), pid=ended.pid)
+    code = """
+import os
+from pathlib import Path
+from harness.claims import claimed
+with claimed(Path()):
+    os._exit(0)
+"""
+    environment = os.environ | {"PYTHONPATH": str(BENCHMARKS)}
+    subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=environment, check=True)
+    assert [path.name for path in (tmp_path / "claim-0").iterdir()] == ["owner.json"]
     assert can_claim(tmp_path)
 
 

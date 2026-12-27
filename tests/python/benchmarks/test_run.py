@@ -2,6 +2,8 @@
 """Complete runs by the driver: real processes, unified-planning and the validator, with a planner made up here."""
 
 import json
+import os
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -12,16 +14,20 @@ from unified_planning.engines import PlanGenerationResult, PlanGenerationResultS
 
 from harness import driver, plan_hashes
 from harness.adapters import CSharpAdapter
-from harness.manifest import load_manifest
+from harness.manifest import BENCHMARKS, load_manifest
 from harness.plan_graph import digest
+from harness.run import _limited_memory
 
 PLANNER = '''
 import os
+import unified_planning.environment
 from unified_planning.engines import Engine, MetaEngine, PlanGenerationResult, PlanGenerationResultStatus as Status
 from unified_planning.engines.results import LogLevel, LogMessage
 from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.model import ProblemKind
 from unified_planning.plans import ActionInstance, ContingentPlan, ContingentPlanNode
+
+ENVIRONMENT = unified_planning.environment.GLOBAL_ENVIRONMENT  # as it is when the planner is imported
 
 
 class CPORImpl(Engine, OneshotPlannerMixin):
@@ -50,7 +56,7 @@ class CPORImpl(Engine, OneshotPlannerMixin):
         if output_stream:
             output_stream.write("löst")
         metrics = {"seed": str(self.random_seed), "timeout": str(timeout), "checked": str(not self.skip_checks)}
-        metrics["engine"] = self.name
+        metrics |= {"engine": self.name, "environment": str(ENVIRONMENT is problem.environment)}
         root = ContingentPlanNode(ActionInstance(problem.action(self.plan)))
         messages = [LogMessage(LogLevel.INFO, "found")]
         return PlanGenerationResult(Status.SOLVED_SATISFICING, ContingentPlan(root), self.name, metrics, messages)
@@ -138,12 +144,12 @@ def results(folder: Path) -> dict[str, dict[str, Any]]:
         "sdr": ["--engine", "SDRPlanning"],
     }
     tables = [
-        f"[{name}]\nproblems = ['line']\narguments = {[*options, '--package-dir', '$PLANNER_DIR']}"
-        for name, options in arguments.items()
+        f"[{name}]\narguments = {[*options, '--package-dir', '$PLANNER_DIR']}" for name, options in arguments.items()
     ]
     tables.append("seeds = 2")  # of the last configuration
     (folder / "configurations.toml").write_text("\n".join(tables))
     command = ["results", *arguments, "--benchmarks", ".", "--configuration-file", "configurations.toml"]
+    command += ["--problems", "line"]
     with pytest.MonkeyPatch.context() as patch:
         patch.chdir(folder)
         patch.setenv("PLANNER_DIR", str(folder / "planner"))
@@ -167,11 +173,15 @@ def test_solved_run(results: dict[str, dict[str, Any]]) -> None:
         "valid",
     )
     assert run["plan"] == [{"action": "reach", "parameters": [], "edges": []}]
-    assert run["metrics"] == {"seed": "0", "timeout": "2.5", "checked": "True", "engine": "CPORPlanning"}
+    asked = {"seed": "0", "timeout": "2.5", "checked": "True", "engine": "CPORPlanning"}
+    assert run["metrics"] == asked | {"environment": "True"}  # importing the planner did not have to make it
     assert run["log_messages"] == ["found"]
     assert run["declared_supported"] is False
     assert run["output_stream_bytes"] == len("löst".encode())
-    assert {"import_planner", "parse", "engine_setup", "solve", "total"} <= run["phases"].keys()
+    phases = run["phases"]
+    assert {"import_planner", "parse", "engine_setup", "solve", "total"} <= phases.keys()
+    assert min(phases.values()) > 0
+    assert sum(phases.values()) - phases["total"] <= phases["total"] <= run["wall_seconds"]
     assert run["peak_rss_mb"] > 10
 
 
@@ -196,17 +206,44 @@ def test_earlier_planners(results: dict[str, dict[str, Any]]) -> None:
     assert (results["csharp"]["status"], results["csharp"]["set_by"]) == ("UNSUPPORTED_PROBLEM", "planner")
 
 
-def test_original_planner_may_call_a_supported_problem_unsolvable() -> None:
-    answer = PlanGenerationResult(PlanGenerationResultStatus.UNSOLVABLE_PROVEN, None, "planner")
-    assert CSharpAdapter(None, None).status(answer, declared_supported=True) == "UNSOLVABLE_PROVEN"
+def test_only_unsolvable_and_unsupported_together_mean_rejected_by_the_original_planner() -> None:
+    def status(reported: PlanGenerationResultStatus, declared_supported: bool) -> str:
+        return CSharpAdapter(None, None).status(PlanGenerationResult(reported, None, "planner"), declared_supported)
+
+    assert status(PlanGenerationResultStatus.UNSOLVABLE_PROVEN, True) == "UNSOLVABLE_PROVEN"
+    assert status(PlanGenerationResultStatus.TIMEOUT, False) == "TIMEOUT"
+
+
+def test_what_is_measured_as_the_import_of_the_planner(folder: Path) -> None:
+    """unified-planning is not imported with the program, and `load` imports the planner that is asked for."""
+    (folder / "elsewhere" / "up_cpor").mkdir(parents=True)
+    (folder / "elsewhere" / "up_cpor" / "__init__.py").touch()
+    code = """
+import sys
+import harness.run
+assert "unified_planning" not in sys.modules
+harness.run.ADAPTERS["package"](None, sys.argv[1]).load()
+assert sys.modules["up_cpor.engine"].__file__.startswith(sys.argv[1])
+"""
+    command = [sys.executable, "-c", code, str(folder / "planner")]
+    subprocess.run(command, cwd=folder / "elsewhere", env=os.environ | {"PYTHONPATH": str(BENCHMARKS)}, check=True)
+
+
+def test_memory_limit_is_for_what_is_added_in_the_context() -> None:
+    with _limited_memory(0.5):
+        bytes(450 * 2**20)  # takes only address space, because nothing is written to it
+        with pytest.raises(MemoryError):
+            bytes(550 * 2**20)
+    bytes(550 * 2**20)
 
 
 def test_plans_of_two_platforms(
     folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     line = load_manifest(folder)["line"]
-    problems = {"line": line, "no input": replace(line, parses=False), "no plan": replace(line, expected=("MEMOUT",))}
-    monkeypatch.setattr(plan_hashes, "load_manifest", lambda: problems)
+    no_input = replace(line, name="no input", parses=False)
+    no_plan = replace(line, name="no plan", expected=("MEMOUT",))
+    monkeypatch.setattr(plan_hashes, "load_manifest", lambda: {p.name: p for p in (line, no_input, no_plan)})
     monkeypatch.setenv("PYTHONPATH", str(folder / "planner"))
     here, there = folder / "here.json", folder / "there.json"
 
@@ -217,6 +254,7 @@ def test_plans_of_two_platforms(
     main("write", str(here))
     assert json.loads(here.read_text()) == {"line": digest([{"action": "reach", "parameters": [], "edges": []}])}
     main("compare", str(here), str(here))
+    assert "1 problems, not compared because of the time limit: none" in capsys.readouterr().out
     there.write_text(json.dumps({"line": "TIMEOUT"}))
     main("compare", str(here), str(there))
     assert "time limit: line" in capsys.readouterr().out

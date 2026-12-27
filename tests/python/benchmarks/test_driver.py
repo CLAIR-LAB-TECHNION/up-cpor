@@ -70,6 +70,10 @@ def drive(results: Path, *todo: Job, **options: bool) -> int:
     return Driver(results, results, LIMITS, **options).work(todo, [os.sched_getaffinity(0)] * 2)
 
 
+def files(results: Path, job: Job) -> set[str]:
+    return {path.name for path in job.folder(results).iterdir()}
+
+
 def result_of(results: Path, job: Job) -> dict[str, Any]:
     content: dict[str, Any] = json.loads((job.folder(results) / "run.json").read_text())
     return content
@@ -88,7 +92,7 @@ def test_result_of_the_planner_is_completed_and_not_computed_again(tmp_path: Pat
     ]
     assert drive(tmp_path, job) == 0
     assert (tmp_path / "calls").read_text() == "x"
-    assert not (job.folder(tmp_path) / "claim-1").exists()
+    assert files(tmp_path, job) == {"claim-0", "log.txt", "run.json"}
 
 
 def test_run_killed_at_a_limit_is_not_tried_with_other_seeds(tmp_path: Path, stub: str) -> None:
@@ -101,12 +105,14 @@ def test_run_killed_at_a_limit_is_not_tried_with_other_seeds(tmp_path: Path, stu
         assert (result["status"], result["set_by"], result["declared_supported"]) == ("TIMEOUT", "harness", False)
     assert first["peak_rss_mb"] > 1
     assert "not run" in second["error"]
+    assert (second["returncode"], second["wall_seconds"], second["peak_rss_mb"]) == (None, 0, 0)
     assert (tmp_path / "calls").read_text() == "x"
 
 
-def test_other_seeds_are_tried_after_a_timeout_of_the_planner(tmp_path: Path, stub: str) -> None:
+@pytest.mark.parametrize("arguments", [[], ["die"]], ids=["timeout of the planner", "crash"])
+def test_other_seeds_are_tried_after_any_other_failure(tmp_path: Path, stub: str, arguments: list[str]) -> None:
     for seed in (0, 1):
-        drive(tmp_path, Job(Configuration("a", python=stub), problem("p"), seed))
+        drive(tmp_path, Job(Configuration("a", python=stub, arguments=arguments), problem("p"), seed))
     assert (tmp_path / "calls").read_text() == "xx"
 
 
@@ -136,12 +142,22 @@ def test_result_of_an_interrupted_run_is_not_taken_for_that_of_the_next(tmp_path
 def test_validation_can_be_left_to_a_later_call(tmp_path: Path, stub: str) -> None:
     job = Job(Configuration("a", python=stub, arguments=["plan"]), problem("p"), 0)
     drive(tmp_path, job, validate=False)
-    assert not (job.folder(tmp_path) / "verdict.json").exists()
+    assert "verdict.json" not in files(tmp_path, job)
     drive(tmp_path, job)
+    drive(tmp_path, job)  # has nothing left to do
+    assert files(tmp_path, job) == {"claim-0", "claim-1", "log.txt", "run.json", "validator.txt", "verdict.json"}
     verdict = json.loads((job.folder(tmp_path) / "verdict.json").read_text())
     # The validator fails, because the problem has no PDDL files.
     assert (verdict["result"], verdict["reason"]) == ("inconclusive", "the validator ended with exit code 1")
     assert (tmp_path / "calls").read_text() == "x"
+
+
+def test_validator_that_reaches_a_limit_is_inconclusive(tmp_path: Path, stub: str) -> None:
+    job = Job(Configuration("a", python=stub, arguments=["plan"]), problem("p"), 0)
+    drive(tmp_path, job, validate=False)
+    Driver(tmp_path, tmp_path, LIMITS | {"memory_gb": 0}).work([job], [os.sched_getaffinity(0)])
+    verdict = json.loads((job.folder(tmp_path) / "verdict.json").read_text())
+    assert (verdict["result"], verdict["reason"]) == ("inconclusive", "the validator ended with MEMOUT")
 
 
 def test_runs_are_bound_to_the_cpus_of_their_worker(tmp_path: Path, stub: str) -> None:
@@ -235,7 +251,7 @@ def test_jobs_go_seed_by_seed_with_the_configurations_side_by_side() -> None:
 
 
 def test_configuration_file(tmp_path: Path) -> None:
-    (tmp_path / "file.toml").write_text('[a]\narguments = ["--timeout", "5"]\nseeds = 3\n')
+    (tmp_path / "file.toml").write_text('[a]\narguments = ["--timeout", "5"]\nproblems = ["p"]\nseeds = 3\n')
     assert load_configurations(tmp_path / "file.toml") == {
-        "a": Configuration("a", arguments=["--timeout", "5"], seeds=3)
+        "a": Configuration("a", arguments=["--timeout", "5"], problems=["p"], seeds=3)
     }

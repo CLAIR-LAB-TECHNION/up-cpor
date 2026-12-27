@@ -122,7 +122,8 @@ def test_branching_plan_is_valid(sensing: str) -> None:
         (graph(("look r1", [(YES, 1), ({"open r1": "lit"}, 2)]), *ENTER_BOTH), "a value that is not a Boolean"),
         (graph(("look r1", [(YES, 1), (NO, 3)]), *ENTER_BOTH), "a child is not a node of the plan"),
         (graph(("look r1", [(YES, 1), (NO, -1)]), *ENTER_BOTH), "a child is not a node of the plan"),
-        (graph(("leave", [({}, 1)]), ("leave", [({}, 0)])), "is on a cycle"),
+        (graph(("leave", [({}, 1)]), ("leave", [({}, 0)])), "node 0, leave() is on a cycle"),
+        (graph(("leave", [({}, 1)]), ("enter r1", [({}, 1)])), "node 1, enter(r1) is on a cycle"),
     ],
 )
 def test_malformed_plan(plan: PlanGraph, reason: str) -> None:
@@ -244,6 +245,8 @@ def test_constraint_members_can_be_quantified() -> None:
     problem.add_oneof_initial_constraint([Forall(OPEN(room), room), Not(OPEN(R1))])
     both = frozenset({"open(r1)", "open(r2)"})
     assert worlds(problem, [OPEN(R1), OPEN(R2)]) == {both, frozenset({"open(r2)"}), frozenset()}
+    problem.add_or_initial_constraint([Exists(OPEN(room), room)])
+    assert worlds(problem, [OPEN(R1), OPEN(R2)]) == {both, frozenset({"open(r2)"})}
 
 
 def test_atom_that_occurs_only_negated_is_hidden() -> None:
@@ -256,6 +259,12 @@ def test_atom_without_a_value_is_inconclusive() -> None:
     problem, _ = flat()
     problem.add_fluent("p")
     assert "p has no initial value" in validate(problem, chain("wait")).reason
+
+
+def test_number_without_a_value_does_not_matter() -> None:
+    problem, _ = flat()
+    problem.add_fluent("level", IntType())
+    assert validate(problem, chain("wait")).result == "valid"
 
 
 def test_contradictory_constraints_are_inconclusive() -> None:
@@ -347,6 +356,13 @@ def unsupported_problems() -> Iterator[tuple[ContingentProblem, str, str]]:
     level = problem.add_fluent("level", IntType(), default_initial_value=0)
     problem.add_goal(level() < 1)
     yield problem, "wait", "the expression (level < 1) is not supported"
+
+    problem, _ = flat()
+    level = problem.add_fluent("level", IntType(), default_initial_value=0)
+    copy = InstantaneousAction("copy")
+    copy.add_effect(level, level)
+    problem.add_action(copy)
+    yield problem, "copy", "the expression level is not supported"
 
     problem, _ = flat()
     problem.add_action(DurativeAction("last"))

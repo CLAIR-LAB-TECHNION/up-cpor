@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from harness import process
+from harness.manifest import BENCHMARKS
 from harness.process import Execution, descendants, resident_bytes, run_limited
 
 # Starts a child in a session of its own, writes its process number to the file `child`, and sleeps for some seconds.
@@ -54,6 +55,15 @@ def test_command_that_ends(tmp_path: Path) -> None:
     assert sorted((tmp_path / "log").read_text().split()) == ["err", "out"]
 
 
+def test_command_that_kills_its_process_group_does_not_kill_its_supervisor(tmp_path: Path) -> None:
+    execution = run(tmp_path, "sh", "-c", "kill 0")
+    assert (execution.returncode, execution.exceeded) == (-signal.SIGTERM, None)
+
+
+def test_supervision_adds_no_noticeable_time(tmp_path: Path) -> None:
+    assert any(run(tmp_path, "true").seconds < 0.9 for _ in range(10))  # the machine may be slow for a while
+
+
 def test_command_that_does_not_exist(tmp_path: Path) -> None:
     with pytest.raises(subprocess.CalledProcessError):
         run(tmp_path, "no-such-command")
@@ -64,6 +74,20 @@ def test_process_left_behind_is_killed(tmp_path: Path) -> None:
     assert child_was_killed(tmp_path)
 
 
+def test_process_started_while_the_others_are_killed_is_killed_too() -> None:
+    """The list of descendants, which is taken first, does not have it."""
+    code = """
+import itertools, os, subprocess
+from harness import process
+late = subprocess.Popen(["sleep", "60"]).pid
+found = itertools.chain([[]], itertools.repeat([late]))
+process.descendants = lambda root: next(found)
+process._kill_descendants()
+assert not os.path.exists(f"/proc/{late}")
+"""
+    subprocess.run([sys.executable, "-c", code], env=os.environ | {"PYTHONPATH": str(BENCHMARKS)}, check=True)
+
+
 def test_time_limit_kills_all_processes(tmp_path: Path) -> None:
     execution = run(tmp_path, *WITH_CHILD, "60", seconds=1)
     assert (execution.returncode, execution.exceeded) == (-9, "TIMEOUT")
@@ -71,15 +95,16 @@ def test_time_limit_kills_all_processes(tmp_path: Path) -> None:
     assert child_was_killed(tmp_path)
 
 
-def test_memory_limit_counts_a_process_whose_parent_has_ended(tmp_path: Path) -> None:
+@pytest.mark.parametrize("script", ['"$@"; true', '(setsid "$@" &); sleep 60'], ids=["child", "parent has ended"])
+def test_memory_limit_counts_all_processes(tmp_path: Path, script: str) -> None:
     code = "import time; block = b'x' * 200 * 2**20; time.sleep(60)"
-    execution = run(tmp_path, "sh", "-c", '(setsid "$@" &); sleep 60', "sh", sys.executable, "-c", code, memory_gb=0.15)
+    execution = run(tmp_path, "sh", "-c", script, "sh", sys.executable, "-c", code, memory_gb=0.15)
     assert execution.exceeded == "MEMOUT"
     assert execution.peak_rss_mb > 150
 
 
 def test_peak_memory_of_a_command_that_ends_before_it_is_sampled(tmp_path: Path) -> None:
-    assert run(tmp_path, sys.executable, "-IS", "-c", "b'x' * 100 * 2**20").peak_rss_mb > 100
+    assert 100 < run(tmp_path, sys.executable, "-IS", "-c", "b'x' * 100 * 2**20").peak_rss_mb < 150
 
 
 def test_stop_kills_all_processes(tmp_path: Path) -> None:
@@ -97,6 +122,7 @@ def test_stop_kills_all_processes(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("ending", [signal.SIGHUP, signal.SIGKILL])
 def test_death_of_the_caller_kills_all_processes(tmp_path: Path, ending: signal.Signals) -> None:
+    """Also if the signal goes to the whole process group of the caller, as when a terminal is closed."""
     code = f"""
 import os, threading
 from pathlib import Path
@@ -105,11 +131,11 @@ here = Path({str(tmp_path)!r})
 run_limited({[*WITH_CHILD, "60"]}, directory=here, log=here / "log", environment=os.environ, seconds=60, memory_gb=1,
             stop=threading.Event())
 """
-    benchmarks = Path(process.__file__).parent.parent
-    caller = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(benchmarks)})
+    environment = os.environ | {"PYTHONPATH": str(BENCHMARKS)}
+    caller = subprocess.Popen([sys.executable, "-c", code], env=environment, start_new_session=True)
     assert wait_until(lambda: child_was_started(tmp_path))
     assert not child_was_killed(tmp_path)
-    caller.send_signal(ending)
+    os.killpg(caller.pid, ending)
     caller.wait()
     assert wait_until(lambda: child_was_killed(tmp_path))
 
