@@ -200,11 +200,17 @@ def test_a_failure_of_the_wrapped_engine_is_reported(factory):
     assert error.value.status == Status.UNSOLVABLE_INCOMPLETELY
 
 
+@pytest.fixture
+def destroyed(monkeypatch):
+    """The wrapped engines, every time that one is destroyed."""
+    engines = []
+    monkeypatch.setattr(Search, "destroy", lambda self: engines.append(self))
+    return engines
+
+
 @pytest.mark.filterwarnings("ignore:We cannot establish")
-def test_a_problem_that_is_not_supported(monkeypatch):
+def test_a_problem_that_is_not_supported(destroyed):
     """It is a failure like others. Online, the wrapped engine is destroyed, because nobody else can do it."""
-    destroyed = []
-    monkeypatch.setattr(Search, "destroy", lambda self: destroyed.append(self))
     problem = two_doors(environment := Environment())
     problem.add_fluent("level", environment.type_manager.IntType(), default_initial_value=0)
     assert CPORMetaEngineImpl[Search]().solve(problem).status == Status.UNSUPPORTED_PROBLEM
@@ -218,15 +224,48 @@ def test_a_problem_that_is_not_supported(monkeypatch):
     assert len(destroyed) == 2
 
 
-def test_ctrl_c_while_an_online_engine_is_made_destroys_the_wrapped_engine(monkeypatch):
-    def interrupt(*_):
-        raise KeyboardInterrupt
+def raising(error):
+    def fail(*_):
+        raise error
 
-    destroyed = []
-    monkeypatch.setattr(Search, "destroy", lambda self: destroyed.append(self))
-    monkeypatch.setattr("up_cpor.engine.ground", interrupt)
+    return fail
+
+
+@pytest.mark.parametrize("part", ["_Work", "ground", "WrappedPlanner"])
+def test_ctrl_c_while_an_online_engine_is_made_destroys_the_wrapped_engine(monkeypatch, destroyed, part):
+    monkeypatch.setattr(f"up_cpor.engine.{part}", raising(KeyboardInterrupt()))
     with pytest.raises(KeyboardInterrupt):
         SDRMetaEngineImpl[Search](two_doors(Environment()))
+    assert len(destroyed) == 1
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda wrapped: CPORMetaEngineImpl[wrapped](),
+        lambda wrapped: SDRMetaEngineImpl[wrapped](two_doors(Environment())),
+    ],
+    ids=["CPOR", "SDR"],
+)
+def test_a_wrapped_engine_that_refuses_a_setting_is_destroyed(destroyed, make):
+    class Stubborn(Search):
+        error_on_failed_checks = property(lambda self: True, raising(AttributeError()))
+
+    with pytest.raises(AttributeError):
+        make(Stubborn)
+    assert len(destroyed) == 1
+
+
+def test_a_failure_to_connect_the_wrapped_engine_has_a_status(monkeypatch, destroyed):
+    """Offline, the wrapped engine can be used for another solve."""
+    problem = two_doors(Environment())
+    monkeypatch.setattr("up_cpor.engine.WrappedPlanner", raising(MemoryError()))
+    result = CPORMetaEngineImpl[Search]().solve(problem)
+    assert (result.status, result.plan, result.metrics["stage"]) == (Status.MEMOUT, None, "planning")
+    assert destroyed == []
+    with pytest.raises(ActionSelectionError) as error:
+        SDRMetaEngineImpl[Search](problem)
+    assert (error.value.status, error.value.stage) == (Status.MEMOUT, "planning")
     assert len(destroyed) == 1
 
 

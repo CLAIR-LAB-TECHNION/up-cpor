@@ -10,14 +10,16 @@ import os
 import pickle
 import re
 import signal
+import sys
 import threading
 import time
 import weakref
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from itertools import chain, combinations, zip_longest
+from itertools import chain, combinations, count, product, takewhile, zip_longest
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 import pytest
@@ -48,6 +50,7 @@ from harness.validator import validate
 from up_cpor import _core, engine
 from up_cpor._core import ClassicalResult
 from up_cpor.engine import DEFAULT_COMPONENTS, ActionSelectionError, Components
+from up_cpor.simulator import SDRSimulator
 
 # The tests know which of the optional parts of a result are there.
 CPORImpl: Any = engine.CPORImpl
@@ -187,8 +190,10 @@ class Scripted(_core.ClassicalPlanner):
     def __init__(self, *script: ClassicalResult | BaseException | None):
         super().__init__()
         self.script = list(script)
+        self.calls = 0
 
     def solve(self, task, deadline):
+        self.calls += 1
         answer = self.script.pop(0) if self.script else None
         if isinstance(answer, BaseException):
             raise answer
@@ -238,8 +243,8 @@ FEATURES: dict[str, ContingentProblem] = {
 }
 
 
-@pytest.mark.parametrize("feature", sorted(CPORImpl.supported_kind().features))
-def test_every_declared_feature_works(feature):
+@pytest.mark.parametrize("feature", FEATURES)
+def test_every_feature_works(feature):
     problem = FEATURES[feature]
     assert feature in problem.kind.features
     assert CPORImpl.supports(problem.kind)
@@ -250,8 +255,22 @@ def test_every_declared_feature_works(feature):
 
 
 def test_all_features_may_come_together():
+    problem = rooms(
+        {"x": ROOM, "y": PLACE},
+        lambda x, y: [Not(Equals(x, y)), Or(OPEN(x), LIT(x)), Exists(OPEN(X), X), Forall(Or(OPEN(X), Not(SEEN(X))), X)],
+        lambda x, y: [(LIT(X), True, OPEN(X), [X]), (SEEN(y), OPEN(x)), (DONE, ALLOWED)],
+        (DONE, LIT(A), LIT(B), SEEN(B)),
+    )
     for planner in (CPORImpl, SDRImpl):
-        assert planner.supports(planner.supported_kind())
+        assert planner.supported_kind().features == problem.kind.features == FEATURES.keys()
+        assert planner.supports(problem.kind)
+    assert validate(problem, CPORImpl().solve(problem).plan).result == "valid"
+    for a, b in product((True, False), repeat=2):
+        environment = SDRSimulator(problem, world={OPEN(A): a, OPEN(B): b})
+        planner = SDRImpl(problem)
+        while (action := planner.get_action()) is not None:
+            planner.update(environment.apply(action))
+        assert environment.is_goal_reached()
 
 
 def test_an_action_that_needs_what_never_holds_is_left_out():
@@ -351,7 +370,9 @@ def test_failures_online_are_exceptions(problem, script, status, stage, reason):
 
 
 @pytest.mark.parametrize(
-    ("function", "stage"), [("ground", "grounding"), ("contingent_plan", "export")], ids=["grounding", "export"]
+    ("function", "stage"),
+    [("_Work", None), ("ground", "grounding"), ("contingent_plan", "export")],
+    ids=["start", "grounding", "export"],
 )
 @pytest.mark.parametrize(
     ("error", "status"),
@@ -364,7 +385,8 @@ def test_failures_outside_the_core(monkeypatch, function, stage, error, status):
 
     monkeypatch.setattr(engine, function, fail)
     result = CPORImpl().solve(rooms())
-    assert (result.status, result.plan, result.metrics["stage"]) == (status, None, stage)
+    assert (result.status, result.plan, (result.metrics or {}).get("stage")) == (status, None, stage)
+    assert result.log_messages[0].message
 
 
 def test_an_unsupported_kind_raises_only_on_request():
@@ -413,16 +435,6 @@ def test_ctrl_c_stops_every_component(leaves_no_child, plan, problem):
         plan(problem, timeout=20)
     assert time.monotonic() - start < 2.5
     assert plan(rooms(), timeout=60) is not None
-
-
-def test_other_threads_run_during_a_solve():
-    solve = threading.Thread(target=lambda: CPORImpl().solve(endless(), timeout=0.5))
-    solve.start()
-    turns = 0
-    while solve.is_alive():
-        time.sleep(0.01)
-        turns += 1
-    assert turns > 2
 
 
 @pytest.mark.parametrize(("problem", "stage"), [("many_instances()", "grounding"), ("counter(16)", "export")])
@@ -737,11 +749,11 @@ def test_a_solve_in_parallel_processes(factory):
 
 
 def test_an_execution():
-    problem = rooms(conditions=lambda: [OPEN(A), OPEN(B)])
-    with SDRImpl(problem) as planner:
+    problem, components = rooms(conditions=lambda: [OPEN(A), OPEN(B)]), scripted()
+    with SDRImpl(problem, _components=components) as planner:
         assert set(executed(planner, {OPEN(A): FALSE(), OPEN(B): TRUE()})[:-1]) == {"look(a)", "look(b)", "unlock(a)"}
         assert planner.get_action() is None
-        assert int(planner.metrics["classical_planner_calls"]) > 0
+        assert int(planner.metrics["classical_planner_calls"]) == components.classical_planner.calls > 1
 
 
 def test_an_action_is_given_until_its_report():
@@ -821,6 +833,70 @@ def test_a_call_during_another_one_is_refused():
     assert len(refused) == 6 * int(planner.metrics["classical_planner_calls"]) > 0
 
 
+def at_moment(number: int, event: Callable[[], object], call: Callable[[], Any]) -> Any:
+    """Makes the call and returns its result. During it, the event happens at the moment with this number, if there are
+    so many: whenever a function of the engine begins or gets a result from C. There Python handles signals, and other
+    threads can get their turn."""
+
+    def look(frame: FrameType, kind: str, _: object) -> None:
+        nonlocal number
+        if kind in ("call", "c_return") and frame.f_code.co_filename == engine.__file__:
+            number -= 1
+            if number == 0:
+                event()
+
+    sys.setprofile(look)
+    try:
+        return call()
+    finally:
+        sys.setprofile(None)
+
+
+def test_one_of_two_overlapping_updates_is_accepted():
+    """Whenever the second one comes. They report opposite values, and the next action fits the accepted one."""
+
+    def overlap(moment: int) -> bool:
+        planner = SDRImpl(rooms())
+        fluent = OPEN(planner.get_action().actual_parameters[0])
+        tried, accepted = [], []
+
+        def update(value: Any) -> None:
+            tried.append(value)
+            with suppress(RuntimeError, UPUsageError):
+                planner.update({fluent: value})
+                accepted.append(value)
+
+        at_moment(moment, lambda: update(FALSE()), lambda: update(TRUE()))
+        assert len(accepted) == 1
+        assert planner.get_action().action.name == ("finish" if accepted == [TRUE()] else "unlock")
+        return len(tried) == 2
+
+    assert len([*takewhile(overlap, count(1))]) > 5
+
+
+def test_a_call_can_be_repeated_whenever_ctrl_c_ends_it():
+
+    def interrupt() -> None:
+        raise KeyboardInterrupt
+
+    def until_it_ends(call: Callable[[], Any]) -> Any:
+        for moment in count(1):
+            with suppress(KeyboardInterrupt):
+                return at_moment(moment, interrupt, call)
+
+    class Persistent(engine.SDRImpl):
+        """Every call has to be repeated until Ctrl-C, which comes later every time, does not end it any more."""
+
+        def get_action(self) -> Any:
+            return until_it_ends(super().get_action)
+
+        def update(self, observation: Any) -> None:
+            until_it_ends(lambda: super(Persistent, self).update(observation))
+
+    reports = {OPEN(A): FALSE(), OPEN(B): FALSE()}
+    assert executed(Persistent(rooms()), reports) == executed(SDRImpl(rooms()), reports)
+
+
 @pytest.fixture
 def ends_before() -> Iterator[Callable[[Callable[[], object], float], bool]]:
     """Tells whether a call ends before Ctrl-C ends it, which comes after a given number of seconds."""
@@ -851,7 +927,7 @@ def ends_before() -> Iterator[Callable[[Callable[[], object], float], bool]]:
 
 
 def test_an_update_that_ctrl_c_ended_can_be_repeated(ends_before):
-    """The moment of Ctrl-C moves over the whole duration of a call."""
+    """Real signals come, at a moment that moves over the whole duration of a call."""
     planner = SDRImpl(counter(9))
     actions = []
     interruptions = 0
@@ -925,8 +1001,13 @@ def test_the_time_between_calls_does_not_count():
 
 def test_the_trace_file_online(tmp_path):
     with SDRImpl(rooms(), trace_path=tmp_path / "trace", verbosity=2) as planner:
-        planner.update({OPEN(planner.get_action().actual_parameters[0]): TRUE()})
-    assert [line["event"] for line in lines(tmp_path / "trace")] == ["problem", "plan", "action", "observation"]
+        look = planner.get_action()
+        planner.update({OPEN(look.actual_parameters[0]): TRUE()})
+    problem, plan, action, observation = lines(tmp_path / "trace")
+    assert (problem["event"], plan["event"]) == ("problem", "plan")
+    assert action == {"event": "action", "action": str(look)}
+    is_surprise = "unlock(a)" in plan["actions"]
+    assert observation == {"event": "observation", "literal": "open(a)", "as_planned": not is_surprise}
 
 
 def test_engines_in_one_process_do_not_disturb_each_other():

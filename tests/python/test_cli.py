@@ -5,8 +5,11 @@ import json
 import logging
 
 import pytest
+from unified_planning.engines import PlanGenerationResultStatus as Status
 
+from up_cpor import cli
 from up_cpor.cli import main
+from up_cpor.engine import ActionSelectionError, SDRImpl
 
 DOMAIN = """(define (domain rooms) (:requirements :strips :typing :contingent) (:types room)
  (:predicates (in ?r - room) (found))
@@ -53,6 +56,25 @@ def test_online(files, capsys):
 def test_failure(files, capsys, mode, problem, options, message):
     assert main([*files(problem), *mode, *options]) == 1
     assert message in capsys.readouterr().out
+
+
+def test_the_time_limit_online_is_for_every_action(files, capsys, monkeypatch):
+    """What was executed before it was reached is still printed."""
+    limits = []
+
+    class Slow(SDRImpl):
+        def get_action(self):
+            limits.append(self.timeout)
+            if len(limits) == 2:
+                raise ActionSelectionError(Status.TIMEOUT, "planning", "the time limit was reached")
+            return super().get_action()
+
+    monkeypatch.setattr(cli, "SDRImpl", Slow)
+    assert main([*files("found"), "--online", "--timeout", "60"]) == 1
+    assert limits == [60, 60]
+    look, end = capsys.readouterr().out.splitlines()
+    assert look.startswith("look(")
+    assert end == "TIMEOUT: planning ended: the time limit was reached"
 
 
 def test_files_that_cannot_be_read(files, tmp_path, capsys):

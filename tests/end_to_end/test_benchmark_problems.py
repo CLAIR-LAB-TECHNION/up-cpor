@@ -3,6 +3,7 @@
 
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -17,7 +18,8 @@ from end_to_end.executions import MAX_STEPS, execute, initial_worlds, load
 from harness.manifest import load_manifest
 from harness.plan_graph import PlanGraph
 from harness.validator import validate
-from up_cpor.engine import ActionSelectionError, CPORImpl, SDRImpl
+from up_cpor import _core
+from up_cpor.engine import DEFAULT_COMPONENTS, ActionSelectionError, CPORImpl, SDRImpl
 from up_cpor.simulator import SDRSimulator
 
 pytestmark = pytest.mark.filterwarnings("ignore:We cannot establish")
@@ -130,14 +132,34 @@ def test_time_limits_on_large_problems(name, limit, request):
     assert time.monotonic() - start < limit + 5
 
 
+class Meeting(_core.ClassicalPlanner):
+    """Plans with FF, the first time only after another thread has come as far."""
+
+    def __init__(self, barrier: threading.Barrier):
+        super().__init__()
+        self.barrier: threading.Barrier | None = barrier
+
+    def solve(self, task: Any, deadline: Any) -> Any:
+        if self.barrier:
+            self.barrier.wait(timeout=30)
+            self.barrier = None
+        return DEFAULT_COMPONENTS.classical_planner.solve(task, deadline)
+
+
 def test_solves_in_two_threads():
-    """An environment of unified-planning is for one thread, so every problem has its own."""
+    """They overlap. An environment of unified-planning is for one thread, so every problem has its own."""
     sources = [MANIFEST[name].source for name in ("doors7", "colorballs2-2")]
     problems: list[Any] = [PDDLReader(Environment()).parse_problem(*source[1::2]) for source in sources]
-    alone = [str(CPORImpl().solve(problem).plan) for problem in problems]
+    alone: list[Any] = [CPORImpl().solve(problem).plan for problem in problems]
+    assert None not in alone
+    barrier = threading.Barrier(2)
+
+    def plans(problem: Any) -> list[str]:
+        planner = CPORImpl(_components=DEFAULT_COMPONENTS._replace(classical_planner=Meeting(barrier)))
+        return [str(planner.solve(problem).plan) for _ in range(3)]
+
     with ThreadPoolExecutor(2) as pool:
-        together = pool.map(lambda problem: [str(CPORImpl().solve(problem).plan) for _ in range(3)], problems)
-        assert [*together] == [[plan] * 3 for plan in alone]
+        assert [*pool.map(plans, problems)] == [[str(plan)] * 3 for plan in alone]
 
 
 def test_earlier_solves_in_the_same_process_do_not_change_a_plan():

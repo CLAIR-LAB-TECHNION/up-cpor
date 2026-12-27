@@ -188,13 +188,12 @@ class _Reporter:
 
 
 class _Work:
-    """One solve or one online session: its components, the stage it is in and what the stages took."""
+    """One solve or one online session: the stage it is in and what the stages took."""
 
     problem: GroundProblem
 
-    def __init__(self, parameters: Parameters, components: Components, stream: IO[str] | None = None):
+    def __init__(self, parameters: Parameters, stream: IO[str] | None = None):
         self._parameters = parameters
-        self._components = components
         self.reporter = _Reporter(stream)
         self.run = _core.Run(parameters.random_seed, _core.TraceLevel(parameters.verbosity), self.reporter)
         self.deadline = self.run.deadline
@@ -226,10 +225,12 @@ class _Work:
         finally:
             self._seconds[stage] += time.perf_counter() - start
 
-    def prepare(self, problem: AbstractProblem) -> tuple[_core.OnlinePlanner, _core.Belief]:
+    def prepare(
+        self, problem: AbstractProblem, components_for: Callable[[Environment], Components]
+    ) -> tuple[_core.OnlinePlanner, _core.Belief]:
         """Grounds the problem. Returns the planner for it and what is known at the start."""
         self.during("grounding", lambda: self._ground(problem))
-        return self.during("planning", self._planner_and_belief)
+        return self.during("planning", lambda: self._planner_and_belief(components_for(problem.environment)))
 
     def _ground(self, problem: AbstractProblem) -> None:
         if self._parameters.trace_path is not None:
@@ -238,13 +239,13 @@ class _Work:
         self.counts |= {"facts": len(self.problem.fluents), "actions": len(self.problem.actions)}
         self.reporter.record("problem", lambda: dump.problem(self.problem.core, self.deadline))
 
-    def _planner_and_belief(self) -> tuple[_core.OnlinePlanner, _core.Belief]:
+    def _planner_and_belief(self, components: Components) -> tuple[_core.OnlinePlanner, _core.Belief]:
         core = self.problem.core
         sampler = SAMPLERS[self._parameters.sampler](core)
         planner = _core.OnlinePlanner(
-            core, self._components.classical_planner, sampler, self._parameters.sample_size, self.run
+            core, components.classical_planner, sampler, self._parameters.sample_size, self.run
         )
-        return planner, self._components.initial_belief(core, self.run)
+        return planner, components.initial_belief(core, self.run)
 
     def record_graph(self, graph: _core.PlanGraph) -> None:
         self.reporter.record("plan_graph", lambda: dump.plan_graph(self.problem.core, graph, self.deadline))
@@ -305,6 +306,10 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
 
     _parameters: OfflineParameters
 
+    def _start(self) -> None:
+        OneshotPlannerMixin.__init__(self)
+        self.error_on_failed_checks = False  # solve() has a status for a problem that is not supported
+
     @abstractmethod
     def _components_for(self, environment: Environment) -> Components:
         """The replaceable parts for a problem of `environment`."""
@@ -337,7 +342,12 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
         for name, value in (("heuristic", heuristic), ("warm_start_plan", warm_start_plan)):
             if value is not None:
                 warn(f"{self.name} ignores {name}", stacklevel=3)
-        with _Work(self._parameters, self._components_for(problem.environment), output_stream) as work:
+        try:
+            work = _Work(self._parameters, output_stream)
+        except Exception as error:
+            status, reason = _explain(error)
+            return PlanGenerationResult(status, None, self.name, log_messages=[LogMessage(LogLevel.ERROR, reason)])
+        with work:
             try:
                 work.deadline.start(timeout)
                 plan = self._plan(problem, work)
@@ -360,7 +370,7 @@ class _OfflinePlanner(_ContingentPlanner, OneshotPlannerMixin):
             return PlanGenerationResult(status, None, self.name, metrics, [LogMessage(LogLevel.ERROR, message)])
 
     def _plan(self, problem: AbstractProblem, work: _Work) -> ContingentPlan:
-        planner, belief = work.prepare(problem)
+        planner, belief = work.prepare(problem, self._components_for)
 
         def search() -> _core.PlanGraph:
             cpor = _core.CporPlanner(planner, belief, reuse=self._parameters.reuse)
@@ -407,16 +417,23 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
     _work: _Work
     _session: _core.SdrSession
 
-    def _start(self, problem: AbstractProblem, parameters: OnlineParameters, components: Components) -> None:
+    def _start(
+        self,
+        problem: AbstractProblem,
+        error_on_failed_checks: bool,
+        parameters: OnlineParameters,
+        components_for: Callable[[Environment], Components],
+    ) -> None:
+        self.error_on_failed_checks = error_on_failed_checks
         self._timeout = parameters.timeout
-        self._work = _Work(parameters, components)
+        self._work = _Work(parameters)
         try:
             ActionSelectorMixin.__init__(self, problem)  # may raise, if the problem is not supported
             with self._call():
-                planner, belief = self._work.prepare(problem)
+                planner, belief = self._work.prepare(problem, components_for)
                 self._session = self._work.during("planning", lambda: _core.SdrSession(planner, belief))
         except BaseException:
-            self.destroy()
+            self._work.reporter.close()
             raise
 
     @property
@@ -445,14 +462,17 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
             session.update(value)
             return session
 
-        with self._work.run.use():
+        use = self._work.run.use()
+        try:
             given = self._session.given
             if given is None:
                 raise UPUsageError("update() reports on the action that get_action() has given, but there is none")
             value = observed_value(self._work.problem.actions[given], observation)
             with self._call():
                 session = self._work.during("planning", updated)
-        self._session = session  # the last step, so that Ctrl-C before it changes nothing
+            self._session = session  # the last step, so that Ctrl-C before it changes nothing
+        finally:
+            del use  # this ends it; a `with` block would end it by a call, and Ctrl-C can come after every call
 
     @contextmanager
     def _call(self) -> Iterator[None]:
@@ -475,10 +495,9 @@ class CPORImpl(_OfflinePlanner, Engine):
 
     def __init__(self, *, _components: Components = DEFAULT_COMPONENTS, **parameters: Any):
         Engine.__init__(self)
-        OneshotPlannerMixin.__init__(self)
-        self.error_on_failed_checks = False  # solve() has a status for a problem that is not supported
         self._parameters = OfflineParameters.of(parameters)
         self._components = _components
+        self._start()
 
     def _components_for(self, environment: Environment) -> Components:
         return self._components
@@ -498,14 +517,22 @@ class SDRImpl(_OnlinePlanner, Engine):
         **parameters: Any,
     ):
         Engine.__init__(self)
-        self.error_on_failed_checks = error_on_failed_checks
-        self._start(problem, OnlineParameters.of(parameters), _components)
+        self._start(problem, error_on_failed_checks, OnlineParameters.of(parameters), lambda _: _components)
 
 
 class _OverAnyEngine(MetaEngine):
     """The part of a meta-engine that does not depend on whether it plans offline or online."""
 
     _name: str
+
+    def __init__(self, start: Callable[[], None], /, **parameters: Any):
+        """Makes the wrapped engine with these parameters. If `start` then fails, destroys it: nobody else can."""
+        MetaEngine.__init__(self, **parameters)
+        try:
+            start()
+        except BaseException:
+            self.engine.destroy()
+            raise
 
     @property
     def name(self) -> str:
@@ -541,9 +568,7 @@ class CPORMetaEngineImpl(_OverAnyEngine, _OfflinePlanner):
 
     def __init__(self, **parameters: Any):
         self._parameters, others = OfflineParameters.split(parameters)
-        MetaEngine.__init__(self, **others)
-        OneshotPlannerMixin.__init__(self)
-        self.error_on_failed_checks = False  # solve() has a status for a problem that is not supported
+        super().__init__(self._start, **others)
 
     def destroy(self) -> None:
         self.engine.destroy()
@@ -559,9 +584,10 @@ class SDRMetaEngineImpl(_OverAnyEngine, _OnlinePlanner):
 
     def __init__(self, problem: AbstractProblem, error_on_failed_checks: bool = False, **parameters: Any):
         own, others = OnlineParameters.split(parameters)
-        MetaEngine.__init__(self, **others)
-        self.error_on_failed_checks = error_on_failed_checks
-        self._start(problem, own, self._components_for(problem.environment))
+        super().__init__(
+            lambda: self._start(problem, error_on_failed_checks, own, self._components_for),
+            **others,
+        )
 
     def destroy(self) -> None:
         _OnlinePlanner.destroy(self)

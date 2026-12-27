@@ -2,6 +2,7 @@
 """The extension module: building problems, checking what crosses the binding, implementing interfaces in Python."""
 
 import gc
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -222,24 +223,26 @@ def test_translation_to_a_classical_task():
 
 
 def test_other_threads_run_while_a_planner_is_made():
-    """That takes a while: the goal is a long chain of implications, followed one after the other."""
-    facts = range(3000)
+    """That would take seconds: the goal is a long chain of implications, followed one after the other. The time limit
+    ends it."""
+    facts = range(10_000)
     pr = Problem([str(fact) for fact in facts])
     links = [t for fact in facts[1:] for t in (Literal(fact - 1, False).code, Literal(fact, True).code, OR2)]
     pr.set_goal([P.code, *links, _core.conjunction_token(len(facts))])
-    run = _core.Run()
+    run, sampler, has_begun = _core.Run(), _core.RandomSampler(pr), threading.Event()
 
-    def make() -> _core.OnlinePlanner:
-        return _core.OnlinePlanner(pr, OnePlan(), _core.RandomSampler(pr), 2, run)
+    def make() -> None:
+        run.deadline.start(0.3)
+        has_begun.set()
+        _core.OnlinePlanner(pr, OnePlan(), sampler, 2, run)
 
     turns = 0
     with ThreadPoolExecutor(1) as pool:
         planner = pool.submit(make)
+        has_begun.wait()
         while not planner.done():
-            time.sleep(0.01)
+            time.sleep(0.001)
             turns += 1
-    planner.result()
-    assert turns > 2  # one, if they had to wait
-    run.deadline.start(0.1)
     with pytest.raises(_core.Interrupted):
-        make()
+        planner.result()
+    assert turns > 20  # a few, if they had to wait
