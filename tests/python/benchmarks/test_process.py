@@ -50,8 +50,9 @@ def child_was_killed(directory: Path) -> bool:
     return has_ended(int((directory / "child").read_text()))
 
 
-def test_command_that_ends(tmp_path: Path) -> None:
-    execution = run(tmp_path, "sh", "-c", "cat; echo out; echo err >&2; exit 3")  # `cat` gets no input
+def test_command_that_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path.parent)
+    execution = run(Path(tmp_path.name), "sh", "-c", "cat; echo out; echo err >&2; exit 3")  # `cat` gets no input
     assert (execution.returncode, execution.exceeded) == (3, None)
     assert sorted((tmp_path / "log").read_text().split()) == ["err", "out"]
 
@@ -90,9 +91,9 @@ assert not os.path.exists(f"/proc/{late}")
 
 
 def test_time_limit_kills_all_processes(tmp_path: Path) -> None:
-    execution = run(tmp_path, *WITH_CHILD, "60", seconds=1)
+    execution = run(tmp_path, *WITH_CHILD, "60", seconds=0.9)
     assert (execution.returncode, execution.exceeded) == (-9, "TIMEOUT")
-    assert 1 <= execution.seconds < 10
+    assert 0.9 <= execution.seconds < 10
     assert child_was_killed(tmp_path)
 
 
@@ -109,20 +110,28 @@ def test_peak_memory_of_a_command_that_ends_before_it_is_sampled(tmp_path: Path)
     assert 100 < run(tmp_path, sys.executable, "-IS", "-c", "b'x' * 100 * 2**20").peak_rss_mb < 150
 
 
-def test_peak_memory_is_that_of_the_largest_sample() -> None:
+def test_peak_memory_is_that_of_the_largest_sample_or_process() -> None:
     code = """
 import os, sys
 from pathlib import Path
+from types import SimpleNamespace
 from harness import process
 read, write = os.pipe()
 sys.stdin = os.fdopen(read)
 def sizes():
-    yield 2**40
+    yield 2**30  # just as much as is allowed
     os.close(write)  # there is no third sample
     yield 0
 samples = sizes()
 process.resident_bytes = lambda pids: next(samples)
-assert process._supervise(["sleep", "60"], Path(os.devnull), 60, 2**11).peak_rss_mb == 2**20
+execution = process._supervise(["sleep", "60"], Path(os.devnull), 60, 1)
+assert (execution.peak_rss_mb, execution.exceeded) == (2**10, None)
+
+def largest_process(who):
+    assert process.descendants(os.getpid()) == []  # only those that have ended count
+    return SimpleNamespace(ru_maxrss=2**20)
+process.resource.getrusage = largest_process
+assert process._supervise(["sleep", "60"], Path(os.devnull), 60, 1).peak_rss_mb == 2**10
 """
     subprocess.run([sys.executable, "-c", code], env=os.environ | {"PYTHONPATH": str(BENCHMARKS)}, check=True)
 
@@ -173,6 +182,16 @@ def test_process_that_has_just_ended_is_ignored() -> None:
     ended.wait()
     assert descendants(ended.pid) == []
     assert resident_bytes([ended.pid, os.getpid()]) == pytest.approx(resident_bytes([os.getpid()]), rel=0.1)
+
+
+def test_other_descendants_of_a_process_that_has_just_ended_are_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for pid, children in {1: "2 3 4", 2: "5", 4: "6", 5: "", 6: ""}.items():  # 3 has ended
+        (tmp_path / f"proc/{pid}/task/{pid}").mkdir(parents=True)
+        (tmp_path / f"proc/{pid}/task/{pid}/children").write_text(children)
+    monkeypatch.setattr(process, "Path", lambda path: tmp_path / path.removeprefix("/"))
+    assert sorted(descendants(1)) == [2, 3, 4, 5, 6]
 
 
 def test_reserved_address_space_is_not_resident() -> None:

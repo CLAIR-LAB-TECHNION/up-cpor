@@ -38,7 +38,8 @@ def _claim(folder: Path, supersede: bool) -> Path | None:
         try:
             directory.mkdir(parents=True)
         except FileExistsError:
-            if not supersede and not _is_free(directory, me):
+            is_superseded = (folder / f"claim-{generation + 1}").exists()
+            if not (supersede or is_superseded or _is_free(directory, me)):
                 break
         else:
             (directory / "owner.json").write_text(json.dumps(me))
@@ -77,6 +78,6 @@ def _start_time(pid: int) -> str | None:
     """When the process started, which tells it from a later one with the same number; None if there is none."""
     try:
         status = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # the latter if it ends while the file is read
         return None
     return status.rpartition(")")[2].split()[19]

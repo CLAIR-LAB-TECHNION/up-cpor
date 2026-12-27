@@ -113,8 +113,9 @@ class _GroundSemantics:
     """The initial worlds of a problem, and the meaning of its expressions and actions."""
 
     def __init__(self, problem: ContingentProblem) -> None:
-        if problem.trajectory_constraints:
-            raise _Inconclusive("trajectory constraints are not supported")
+        for feature in ("trajectory constraints", "timed goals", "timed effects", "events", "processes"):
+            if getattr(problem, feature.replace(" ", "_")):
+                raise _Inconclusive(f"{feature} are not supported")
         self.problem = problem
         self.manager = problem.environment.expression_manager
         self.actions: dict[str, InstantaneousAction] = {}
