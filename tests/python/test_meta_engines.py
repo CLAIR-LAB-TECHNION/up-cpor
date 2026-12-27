@@ -215,6 +215,7 @@ def test_a_problem_that_is_not_supported(monkeypatch):
     assert len(destroyed) == 1
     with pytest.raises(UPUsageError):
         SDRMetaEngineImpl[Search](problem, error_on_failed_checks=True)
+    assert len(destroyed) == 2
 
 
 def test_ctrl_c_while_an_online_engine_is_made_destroys_the_wrapped_engine(monkeypatch):

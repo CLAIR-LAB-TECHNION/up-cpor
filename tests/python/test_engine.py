@@ -505,7 +505,7 @@ def change_time_limit(problem: ContingentProblem, timeout: Any) -> None:
 
 
 @pytest.mark.parametrize("call", [CPORImpl().solve, SDRImpl, change_time_limit], ids=["CPOR", "SDR", "SDR later"])
-@pytest.mark.parametrize("timeout", [-1, "1", float("nan"), True])
+@pytest.mark.parametrize("timeout", [-1, "1", float("nan"), True, pytest.param(2**1024, id="too large")])
 def test_invalid_time_limits(call, timeout):
     with pytest.raises(UPUsageError, match="timeout"):
         call(rooms(), timeout=timeout)

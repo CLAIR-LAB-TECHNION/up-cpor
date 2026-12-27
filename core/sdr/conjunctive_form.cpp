@@ -34,6 +34,7 @@ bool conjoin(const FormulaPool& pool, std::vector<Formula> formulas, LiteralSet&
   };
   // A disjunction with a true part holds, and one with a single part that is not false is that part.
   const auto is_decided = [&](Formula disjunction) {
+    deadline.check();
     std::vector<Formula> open;
     for (Formula part : pool.parts(disjunction)) {
       const std::optional<bool> value = pool.evaluate(part, value_of_fact);
@@ -76,9 +77,9 @@ std::set<Formula> compounds_in(const FormulaPool& pool, std::vector<Formula> for
   while (!formulas.empty()) {
     const Formula f = formulas.back();
     formulas.pop_back();
-    const std::vector<Formula> parts = pool.parts(f);
-    if (parts.empty() || !compounds.insert(f).second) continue;
-    formulas.insert(formulas.end(), parts.begin(), parts.end());
+    const bool is_compound = pool.kind(f) == Kind::Conjunction || pool.kind(f) == Kind::Disjunction;
+    if (!is_compound || !compounds.insert(f).second) continue;
+    for (Formula part : pool.parts(f)) formulas.push_back(part);
   }
   return compounds;
 }
@@ -321,6 +322,7 @@ std::vector<Formula> disjunctions_to_keep(const Problem& problem, const std::vec
   std::size_t left = growth * problem_size;
   std::vector<Formula> kept;
   for (Formula disjunction : required) {
+    deadline.check();
     std::size_t size = 0;
     for (Formula f : compounds_in(pool, {disjunction})) size += upkeep.at(std::min(f, ~f)).size;
     if (size > left) continue;
@@ -373,6 +375,7 @@ ConjunctiveForm::ConjunctiveForm(const Problem& problem, Deadline& deadline, std
     if (!conjunction) continue;
     std::vector<Formula> without_variable;
     for (Formula f : conjunction->disjunctions) {
+      deadline.check();
       const auto it = literal_of.find(f);
       if (it != literal_of.end()) {
         conjunction->literals.push_back(it->second);

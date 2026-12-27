@@ -23,7 +23,11 @@ from harness.plan_graph import digest
 
 @dataclass(frozen=True)
 class Run:
-    """One stored run. `verdict` is that of the validator, or None if there is none."""
+    """One stored run.
+
+    `error` is the message of the harness, or for an internal error those of the planner. `verdict` is that of the
+    validator, or None if there is none.
+    """
 
     configuration: str
     problem: Problem
@@ -127,7 +131,7 @@ def _load_run(path: Path, manifest: dict[str, Problem]) -> Run:
         seed=data["seed"],
         status=data["status"],
         set_by=data["set_by"],
-        error=data["error"],
+        error="\n".join(data["log_messages"]) if data["status"] == "INTERNAL_ERROR" else data["error"],
         returncode=data["returncode"],
         phases=data["phases"],
         metrics=data.get("metrics") or {},

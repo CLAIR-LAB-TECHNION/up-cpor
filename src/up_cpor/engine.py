@@ -22,8 +22,10 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from copy import copy
 from dataclasses import dataclass, fields
+from math import inf
 from os import PathLike
 from pathlib import Path
+from sys import float_info
 from typing import IO, Any, NamedTuple, Self, TypeVar
 from warnings import warn
 
@@ -128,7 +130,11 @@ def _is_integer(value: object, least: int, greatest: int) -> bool:
 def _check_timeout(timeout: object) -> None:
     if timeout is None:
         return
-    if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not timeout >= 0:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int | float)
+        or not (0 <= timeout <= float_info.max or timeout == inf)  # an int can be larger than any float
+    ):
         raise UPUsageError(f"timeout must be a number of seconds, not {timeout!r}")
 
 
@@ -405,6 +411,7 @@ class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):
         self._timeout = parameters.timeout
         self._work = _Work(parameters, components)
         try:
+            ActionSelectorMixin.__init__(self, problem)  # may raise, if the problem is not supported
             with self._call():
                 planner, belief = self._work.prepare(problem)
                 self._session = self._work.during("planning", lambda: _core.SdrSession(planner, belief))
@@ -492,7 +499,6 @@ class SDRImpl(_OnlinePlanner, Engine):
     ):
         Engine.__init__(self)
         self.error_on_failed_checks = error_on_failed_checks
-        ActionSelectorMixin.__init__(self, problem)
         self._start(problem, OnlineParameters.of(parameters), _components)
 
 
@@ -555,7 +561,6 @@ class SDRMetaEngineImpl(_OverAnyEngine, _OnlinePlanner):
         own, others = OnlineParameters.split(parameters)
         MetaEngine.__init__(self, **others)
         self.error_on_failed_checks = error_on_failed_checks
-        ActionSelectorMixin.__init__(self, problem)
         self._start(problem, own, self._components_for(problem.environment))
 
     def destroy(self) -> None:

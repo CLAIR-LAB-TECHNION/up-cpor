@@ -416,6 +416,13 @@ TEST_CASE("the work between two looks at the deadline is at most linear in the s
     problem.goal = problem.formulas.conjunction(all);
     problem.add_action("a", Formula(true), effects);
   });
+  check("many disjunctions of the goal with the same long part", [](Problem& problem, int size) {
+    std::vector<Formula> literals, all;
+    for (int i = 0; i < size; ++i) literals.push_back(Literal(i, true));
+    const Formula part = problem.formulas.conjunction(literals);
+    for (int i = 0; i < size; ++i) all.push_back(problem.formulas.disjunction({Literal(size + i, true), part}));
+    problem.goal = problem.formulas.conjunction(all);
+  });
   check("many actions with the same long condition", [](Problem& problem, int size) {
     std::vector<Formula> all;
     for (int i = 1; i <= size; ++i) all.push_back(Literal(i, true));

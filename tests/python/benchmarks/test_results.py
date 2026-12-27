@@ -394,6 +394,14 @@ def test_a_stored_run_is_read_completely(tmp_path: Path) -> None:
     }
 
 
+def test_message_of_an_internal_error_counts_as_one(tmp_path: Path) -> None:
+    (tmp_path / "manifest.toml").write_text(MANIFEST)
+    for problem_name, messages in (("small", ["grounding ended after 0.1 s: KeyError"]), ("steep", [])):
+        store(tmp_path, 0, None, problem=problem_name, status="INTERNAL_ERROR", plan=None, log_messages=messages)
+    scorer = Scorer(Results.load([tmp_path], load_manifest(tmp_path)), ACCEPTANCE["configurations"])
+    assert scorer.failure_evidence({})[1] == "ended in a signal: none; error without a message: steep"
+
+
 def lines(text: str) -> list[str]:
     """The lines of a report without its layout."""
     return [" ".join(line.split()) for line in text.splitlines()]
