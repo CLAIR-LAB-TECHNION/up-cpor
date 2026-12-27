@@ -53,6 +53,8 @@ class CPORImpl(Engine, OneshotPlannerMixin):
             os.abort()
         if self.fail == "memory":
             bytearray(2**40)
+        if self.fail == "time" and timeout:
+            return PlanGenerationResult(Status.TIMEOUT, None, self.name)
         if output_stream:
             output_stream.write("löst")
         metrics = {"seed": str(self.random_seed), "timeout": str(timeout), "checked": str(not self.skip_checks)}
@@ -243,7 +245,8 @@ def test_plans_of_two_platforms(
     line = load_manifest(folder)["line"]
     no_input = replace(line, name="no input", parses=False)
     no_plan = replace(line, name="no plan", expected=("MEMOUT",))
-    monkeypatch.setattr(plan_hashes, "load_manifest", lambda: {p.name: p for p in (line, no_input, no_plan)})
+    late = replace(line, name="late", source=(*line.source, "--param", "fail=time"))
+    monkeypatch.setattr(plan_hashes, "load_manifest", lambda: {p.name: p for p in (line, no_input, no_plan, late)})
     monkeypatch.setenv("PYTHONPATH", str(folder / "planner"))
     here, there = folder / "here.json", folder / "there.json"
 
@@ -252,15 +255,25 @@ def test_plans_of_two_platforms(
         plan_hashes.main()
 
     main("write", str(here))
-    assert json.loads(here.read_text()) == {"line": digest([{"action": "reach", "parameters": [], "edges": []}])}
-    main("compare", str(here), str(here))
-    assert "1 problems, not compared because of the time limit: none" in capsys.readouterr().out
-    there.write_text(json.dumps({"line": "TIMEOUT"}))
-    main("compare", str(here), str(there))
-    assert "time limit: line" in capsys.readouterr().out
-    there.write_text(json.dumps({"line": "another plan"}))
-    with pytest.raises(SystemExit, match="different plans: line"):
+    plan = digest([{"action": "reach", "parameters": [], "edges": []}])
+    assert json.loads(here.read_text()) == {"line": plan, "late": "TIMEOUT"}
+    there.write_text(json.dumps({"line": plan, "late": plan}))
+    main("compare", str(there), str(there))
+    assert "2 problems, not compared because of the time limit: none" in capsys.readouterr().out
+    for files in ((here, there), (there, here)):
+        main("compare", *map(str, files))
+        assert "time limit: late" in capsys.readouterr().out
+    there.write_text(json.dumps({"line": "another plan", "late": plan}))
+    with pytest.raises(SystemExit, match="different or missing plans: line"):
         main("compare", str(here), str(there))
+
+
+def test_every_difference_between_two_files_of_hashes_is_found() -> None:
+    both = {"same": "a", "late twice": "TIMEOUT"}
+    here = both | {"other plan": "a", "no plan": "a", "late": "a", "only here": "a", "late, only here": "TIMEOUT"}
+    there = {"late": "TIMEOUT", "no plan": "UNSOLVABLE_INCOMPLETELY", "other plan": "b"} | both
+    different = ["late, only here", "no plan", "only here", "other plan"]
+    assert plan_hashes.compare(here, there) == plan_hashes.compare(there, here) == different
 
 
 def test_hashes_of_a_planner_that_fails(folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

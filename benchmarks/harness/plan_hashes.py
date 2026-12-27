@@ -45,8 +45,13 @@ def _outcome(problem: Problem) -> str:
 
 
 def compare(first: dict[str, str], second: dict[str, str]) -> list[str]:
-    """The problems with different outcomes. One that reached the time limit on either platform cannot be compared."""
-    return [name for name in first if "TIMEOUT" not in (first[name], second[name]) and first[name] != second[name]]
+    """The problems with different outcomes, and those that are in only one of the files.
+
+    A problem that reached the time limit on either platform cannot be compared.
+    """
+    common = first.keys() & second.keys()
+    different = {n for n in common if "TIMEOUT" not in (first[n], second[n]) and first[n] != second[n]}
+    return sorted(different | (first.keys() ^ second.keys()))
 
 
 def main() -> None:
@@ -65,7 +70,7 @@ def main() -> None:
         print(f"{len(first)} problems, not compared because of the time limit: {', '.join(sorted(timeouts)) or 'none'}")
         different = compare(first, second)
         if different:
-            sys.exit(f"different plans: {', '.join(different)}")
+            sys.exit(f"different or missing plans: {', '.join(different)}")
 
 
 if __name__ == "__main__":

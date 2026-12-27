@@ -61,6 +61,11 @@ build = ["cp311-*", "cp312-*", "cp313-*", "cp314-*"]
 skip = ["*-musllinux_*"]
 archs = ["native"]
 macos.environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+test-command = [  # with nothing installed but the wheel and what it depends on
+    "cd {project}/benchmarks/problems/blocks2",
+    "up-cpor-run domain.pddl problem.pddl",
+    "up-cpor-run domain.pddl problem.pddl --online",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python", "tests/end_to_end"]

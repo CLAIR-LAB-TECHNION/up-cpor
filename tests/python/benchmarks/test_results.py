@@ -452,7 +452,7 @@ def test_command_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     [
         ("results --check .", ""),
         ("score .", "not scored, because runs are missing"),
-        ("plan_hashes compare one.json two.json", "different plans: small"),
+        ("plan_hashes compare one.json two.json", "different or missing plans: small"),
     ],
 )
 def test_exit_status_of_a_command_that_finds_something_wrong(tmp_path: Path, command: str, message: str) -> None:

@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -50,7 +51,7 @@ def child_was_killed(directory: Path) -> bool:
 
 
 def test_command_that_ends(tmp_path: Path) -> None:
-    execution = run(tmp_path, "sh", "-c", "echo out; echo err >&2; exit 3")
+    execution = run(tmp_path, "sh", "-c", "cat; echo out; echo err >&2; exit 3")  # `cat` gets no input
     assert (execution.returncode, execution.exceeded) == (3, None)
     assert sorted((tmp_path / "log").read_text().split()) == ["err", "out"]
 
@@ -95,9 +96,10 @@ def test_time_limit_kills_all_processes(tmp_path: Path) -> None:
     assert child_was_killed(tmp_path)
 
 
-@pytest.mark.parametrize("script", ['"$@"; true', '(setsid "$@" &); sleep 60'], ids=["child", "parent has ended"])
+@pytest.mark.parametrize("script", ['"$@" & "$@"; true', '(setsid "$@" &); "$@"'], ids=["children", "parent has ended"])
 def test_memory_limit_counts_all_processes(tmp_path: Path, script: str) -> None:
-    code = "import time; block = b'x' * 200 * 2**20; time.sleep(60)"
+    """Either of the two processes alone stays below the limit."""
+    code = "import time; block = b'x' * 100 * 2**20; time.sleep(60)"
     execution = run(tmp_path, "sh", "-c", script, "sh", sys.executable, "-c", code, memory_gb=0.15)
     assert execution.exceeded == "MEMOUT"
     assert execution.peak_rss_mb > 150
@@ -105,6 +107,24 @@ def test_memory_limit_counts_all_processes(tmp_path: Path, script: str) -> None:
 
 def test_peak_memory_of_a_command_that_ends_before_it_is_sampled(tmp_path: Path) -> None:
     assert 100 < run(tmp_path, sys.executable, "-IS", "-c", "b'x' * 100 * 2**20").peak_rss_mb < 150
+
+
+def test_peak_memory_is_that_of_the_largest_sample() -> None:
+    code = """
+import os, sys
+from pathlib import Path
+from harness import process
+read, write = os.pipe()
+sys.stdin = os.fdopen(read)
+def sizes():
+    yield 2**40
+    os.close(write)  # there is no third sample
+    yield 0
+samples = sizes()
+process.resident_bytes = lambda pids: next(samples)
+assert process._supervise(["sleep", "60"], Path(os.devnull), 60, 2**11).peak_rss_mb == 2**20
+"""
+    subprocess.run([sys.executable, "-c", code], env=os.environ | {"PYTHONPATH": str(BENCHMARKS)}, check=True)
 
 
 def test_stop_kills_all_processes(tmp_path: Path) -> None:
@@ -153,3 +173,18 @@ def test_process_that_has_just_ended_is_ignored() -> None:
     ended.wait()
     assert descendants(ended.pid) == []
     assert resident_bytes([ended.pid, os.getpid()]) == pytest.approx(resident_bytes([os.getpid()]), rel=0.1)
+
+
+def test_reserved_address_space_is_not_resident() -> None:
+    before = resident_bytes([os.getpid()])
+    reserved = bytes(2**30)  # nothing is written to it
+    assert resident_bytes([os.getpid()]) == pytest.approx(before, rel=0.1)
+    del reserved
+
+
+def test_child_of_another_thread_is_a_descendant() -> None:
+    with ThreadPoolExecutor(1) as pool:
+        child = pool.submit(subprocess.Popen, ["sleep", "60"]).result()
+        assert child.pid in descendants(os.getpid())
+        child.kill()
+        child.wait()
