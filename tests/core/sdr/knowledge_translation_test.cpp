@@ -240,11 +240,13 @@ TEST_CASE("a difference between the worlds spreads through conditional effects, 
 }
 
 TEST_CASE("the task leaves out operators and effects that are never used and effects on facts that nothing reads") {
-  Problem problem({"p", "q", "never", "unread", "done"});
-  const Literal p(0, true), q(1, true), never(2, true), unread(3, true), done(4, true);
-  problem.add_action("impossible", problem.formulas.conjunction({p, never}), {{Formula(true), done}});
-  problem.add_action("finish", p, {{Formula(true), done}, {Formula(true), q}, {never, ~p}});
+  Problem problem({"p", "q", "never", "unread", "done", "dream"});
+  const Literal p(0, true), q(1, true), never(2, true), unread(3, true), done(4, true), dream(5, true);
+  FormulaPool& pool = problem.formulas;
+  problem.add_action("impossible", pool.conjunction({p, never}), {{Formula(true), done}, {q, dream}});
+  problem.add_action("finish", p, {{Formula(true), done}, {Formula(true), q}, {pool.conjunction({q, never}), ~p}});
   problem.add_action("useless", p, {{Formula(true), p}, {q, unread}});
+  problem.add_action("impossible too", dream, {{Formula(true), done}});
   problem.goal = done;
   const KnowledgeTranslation translation = translate(problem, {state_of(problem, {0})});
   const ClassicalTask& task = translation.task();

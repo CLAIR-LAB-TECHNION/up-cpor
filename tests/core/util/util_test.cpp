@@ -6,6 +6,7 @@
 #include <climits>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "util/metrics.hpp"
 #include "util/narrow.hpp"
 #include "util/rng.hpp"
+#include "util/run.hpp"
 #include "util/trace.hpp"
 
 using namespace cpor;
@@ -38,6 +40,9 @@ TEST_CASE("bit sets") {
   CHECK(b.is_subset_of(a));
   b.set(3, true);
   CHECK_FALSE(a.is_subset_of(b));
+  a.set(3, false);
+  CHECK_FALSE(a.is_subset_of(b));  // b has more of the small numbers, but not 70
+  a.set(3, true);
   b.set(70, true);
   CHECK(a == b);
   a.set(3, false);
@@ -58,6 +63,7 @@ TEST_CASE("the generator gives the reference numbers of SplitMix64") {
   CHECK(rng.next() == 6457827717110365317u);
   CHECK(rng.next() == 3203168211198807973u);
   CHECK(rng.next() == 9817491932198370423u);
+  CHECK(Run(UINT64_MAX).rng.next() == Rng(UINT64_MAX).next());
 }
 
 TEST_CASE("bounded numbers and shuffling") {
@@ -105,14 +111,21 @@ TEST_CASE("a deadline interrupts once it has passed") {
   CHECK(elapsed <= std::chrono::duration<double>(Deadline::Clock::now() - before).count());
   CHECK(deadline.remaining() == 0.0);
   CHECK_THROWS_AS(deadline.check(), Interrupted);
+  deadline.start(std::nullopt);
+  deadline.check();
 }
 
 TEST_CASE("a deadline lets its owner stop the computation, but does not ask it at every check") {
-  int polls = 0;
-  Deadline deadline([&] { throw ++polls; }, std::chrono::hours(1));
-  CHECK_THROWS_AS(deadline.check(), int);
-  deadline.check();
-  CHECK(polls == 1);
+  for (const std::optional<double> limit : {std::optional<double>(), std::optional(1000.0)}) {
+    int polls = 0;
+    Deadline deadline([&] { throw ++polls; }, std::chrono::hours(1));
+    deadline.start(limit);
+    CHECK_THROWS_AS(deadline.check(), int);
+    deadline.check();
+    CHECK(polls == 1);
+    deadline.start(0.0);
+    CHECK_THROWS_AS(deadline.check(), Interrupted);
+  }
 }
 
 TEST_CASE("a trace shows the events up to its level") {
@@ -123,11 +136,23 @@ TEST_CASE("a trace shows the events up to its level") {
   trace.emit(TraceLevel::Branches, "branch", {});
   CHECK(names == std::vector<std::string>{"plan", "branch"});
   CHECK_FALSE(Trace().shows(TraceLevel::Plans));
+  CHECK_FALSE(Trace(TraceLevel::Queries, nullptr).shows(TraceLevel::Plans));
 }
 
 TEST_CASE("a timer adds its time and counts its uses") {
+  using Clock = std::chrono::steady_clock;
+  const auto seconds_since = [](Clock::time_point start) {
+    return std::chrono::duration<double>(Clock::now() - start).count();
+  };
   Metrics metrics;
-  for (int i = 0; i < 2; ++i) const ScopedTimer timer(metrics, "sat");
+  const Clock::time_point before = Clock::now();
+  for (int i = 0; i < 2; ++i) {
+    const ScopedTimer timer(metrics, "sat");
+    const Clock::time_point start = Clock::now();
+    while (seconds_since(start) < 0.001) {
+    }
+  }
   CHECK(metrics.counts.at("sat") == 2);
-  CHECK(metrics.seconds.at("sat") >= 0);
+  CHECK(metrics.seconds.at("sat") >= 0.002);
+  CHECK(metrics.seconds.at("sat") <= seconds_since(before));
 }

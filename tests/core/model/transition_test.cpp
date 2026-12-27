@@ -97,6 +97,11 @@ TEST_CASE("known literals through an action") {
   CHECK_FALSE(after({~q}).contains(~q));
   CHECK(after({~q, ~d}).contains(~q));
   CHECK(after({d, ~c}).contains(d));  // not written
+
+  pr.add_action("b", Formula(true), {{c, ~p}});
+  LiteralSet known(kFacts);
+  for (Literal l : {p, ~c}) known.insert(l);
+  CHECK(progress(pr.formulas, pr.actions[1], known) == known);  // nothing is deleted
 }
 
 TEST_CASE("regression through single effects") {
@@ -149,6 +154,7 @@ TEST_CASE("a fact is hidden unless its initial value is known") {
   Problem pr = problem();
   pr.initial.known.insert(p);
   pr.initial.known.insert(~q);
+  pr.initial.oneofs = {{p, c}};
   CHECK_FALSE(pr.is_hidden(0));
   CHECK_FALSE(pr.is_hidden(1));
   CHECK(pr.is_hidden(2));

@@ -36,10 +36,11 @@ std::shared_ptr<Problem> doors() {
   return pr;
 }
 
-/// One can look whether something is open, but the action that reaches the goal does not depend on it.
+/// One can look whether something is open, but the action that reaches the goal does not depend on it. "Other" is
+/// hidden and "ready" is false, and nothing depends on them.
 std::shared_ptr<Problem> idle_look() {
-  auto pr = std::make_shared<Problem>(std::vector<std::string>{"open", "through"});
-  pr->initial.known.insert(Literal(1, false));
+  auto pr = std::make_shared<Problem>(std::vector<std::string>{"open", "through", "other", "ready"});
+  for (int fact : {1, 3}) pr->initial.known.insert(Literal(fact, false));
   pr->goal = Literal(1, true);
   pr->add_sensing_action("look", always, 0);
   pr->add_action("jump", always, {{always, Literal(1, true)}});
@@ -62,6 +63,15 @@ bool check(const std::shared_ptr<Problem>& problem, const BeliefSpace& space, co
   return true;
 }
 
+/// A seed with which the plans of an initial situation are made for a world that satisfies `l`.
+std::uint64_t seed_for(Literal l, const std::shared_ptr<Problem>& problem) {
+  const Setup setup(problem);
+  for (std::uint64_t seed = 0;; ++seed) {
+    Rng rng(seed);
+    if (RandomSampler(*problem).sample(*setup.belief, 1, rng).front().initial.satisfies(l)) return seed;
+  }
+}
+
 PlanGraph solve(const Setup& setup, bool reuse = true) {
   CporPlanner planner(setup.planner, setup.belief, reuse);
   planner.solve();
@@ -78,6 +88,13 @@ TEST_CASE("a problem whose goal holds initially has an empty plan") {
   CHECK(graph.root == PlanGraph::kGoal);
   CHECK(graph.nodes.empty());
   CHECK(setup.run->metrics.counts.count("classical_planner") == 0);
+}
+
+TEST_CASE("a problem without an initial state is refused") {
+  const auto pr = doors();
+  pr->initial.oneofs.emplace_back();
+  const Setup setup(pr);
+  CHECK_THROWS_AS(solve(setup), UnsupportedProblem);
 }
 
 TEST_CASE("a plan restores what an observation has used up before the next one") {
@@ -112,6 +129,39 @@ TEST_CASE("a sensing action whose outcome is known is left out") {
   const PlanGraph graph = solve(setup, false);
   CHECK(first_flaw(*pr, graph) == "");
   CHECK(graph.nodes.size() == 3);  // "look" once, and "jump" after each of its outcomes
+
+  // It is open in every world, which the belief of the planner finds out only when it is asked.
+  const Literal open(0, true), other(2, true);
+  pr->initial.constraints = {pr->formulas.disjunction({open, other}), pr->formulas.disjunction({open, ~other})};
+  const Setup asked(pr, 0, 2,
+                    std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{Outcome::Plan, {0, 1}, ""}}));
+  CporPlanner planner(asked.planner, belief_of(asked, false));
+  planner.solve();
+  CHECK(planner.graph().nodes.size() == 1);
+}
+
+TEST_CASE("a plan that fails is followed by one for the same sample and a witness") {
+  // The first plan has a sensing action that may not be applicable.
+  const Literal other(2, true);
+  const auto pr = idle_look();
+  pr->actions[0].precondition = other;
+  pr->add_action("make other", always, {{always, other}});
+  using Outcome = ClassicalResult::Outcome;
+  const Setup setup(pr, seed_for(other, pr), 1,
+                    std::make_shared<ScriptedPlanner>(
+                        std::vector<ClassicalResult>{{Outcome::Plan, {0, 1}, ""}, {Outcome::Plan, {2, 0, 1}, ""}}));
+  const PlanGraph graph = solve(setup);
+  CHECK(first_flaw(*pr, graph) == "");
+  CHECK(graph.nodes.size() == 3);
+  CHECK(setup.run->metrics.counts.at("sampling") == 1);
+
+  // The goal holds in the sample, but not in every world.
+  pr->goal = other;
+  const Setup ends(pr, seed_for(other, pr), 1,
+                   std::make_shared<ScriptedPlanner>(
+                       std::vector<ClassicalResult>{{Outcome::Plan, {}, ""}, {Outcome::Plan, {2}, ""}}));
+  CHECK(first_flaw(*pr, solve(ends)) == "");
+  CHECK(ends.run->metrics.counts.at("sampling") == 1);
 }
 
 TEST_CASE("the rest of a plan is left out where the goal is known") {
@@ -122,6 +172,13 @@ TEST_CASE("the rest of a plan is left out where the goal is known") {
   const PlanGraph graph = solve(setup);
   CHECK(first_flaw(*pr, graph) == "");
   CHECK(graph.nodes.size() == 1);  // no "look" after "jump"
+
+  // The goal is also reached where it is open. Then the "jump" that was planned for the other outcome is not used.
+  const Literal open(0, true);
+  pr->goal = pr->formulas.disjunction({pr->goal, open});
+  const Setup either(pr, seed_for(~open, pr), 1,
+                     std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{Outcome::Plan, {0, 1}, ""}}));
+  CHECK(solve(either).nodes.at(0).next == std::array<int, 2>{1, PlanGraph::kGoal});
 }
 
 TEST_CASE("a sensing action branches, and the plan goes on where it was made for the outcome") {
@@ -142,6 +199,11 @@ TEST_CASE("a failure and a stop leave the part of the graph that was built") {
   CHECK_THROWS_AS(planner.solve(), PlanningFailure);
   REQUIRE(planner.graph().nodes.size() > 0);
   CHECK_FALSE(planner.requirements(0));  // its plan is not finished
+  int finished = 0;
+  for (std::size_t node = 0; node < planner.graph().nodes.size(); ++node) {
+    finished += planner.requirements(static_cast<int>(node)) != nullptr;
+  }
+  CHECK(finished > 0);
 
   using Outcome = ClassicalResult::Outcome;
   const Setup scripted(idle_look(), 0, 2,
@@ -153,58 +215,123 @@ TEST_CASE("a failure and a stop leave the part of the graph that was built") {
   REQUIRE(graph.nodes.size() == 2);
   CHECK(graph.root == 0);
   CHECK(std::minmax({graph.nodes[0].next[0], graph.nodes[0].next[1]}) == std::minmax({PlanGraph::kOpen, 1}));
+
+  const Setup at_once(idle_look(), 0, 2,
+                      std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{Outcome::CutOff, {}, "broken"}}));
+  CHECK_THROWS_WITH_AS(solve(at_once), "at the start: broken", PlanningFailure);
 }
 
-TEST_CASE("a solve after one that failed starts anew") {
+TEST_CASE("every solve starts anew") {
+  // The first solve fails after "look", where "jump" may not be applicable. The other outcome is still open then.
+  const Literal other(2, true);
+  const auto pr = idle_look();
+  pr->actions[1].precondition = other;
+  pr->add_action("make other", always, {{always, other}});
   using Outcome = ClassicalResult::Outcome;
-  const Setup setup(idle_look(), 0, 2,
+  const ClassicalResult direct{Outcome::Plan, {2, 1}, ""};
+  const Setup setup(pr, seed_for(other, pr), 1,
                     std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{
-                        {Outcome::Plan, {0, 1}, ""}, {Outcome::CutOff, {}, ""}, {Outcome::Plan, {1}, ""}}));
-  CporPlanner planner(setup.planner, setup.belief, false);
+                        {Outcome::Plan, {0, 1}, ""}, {Outcome::CutOff, {}, ""}, direct, direct}));
+  CporPlanner planner(setup.planner, setup.belief);
   CHECK_THROWS_AS(planner.solve(), PlanningFailure);
-  planner.solve();
-  CHECK(first_flaw(*setup.problem, planner.graph()) == "");
-  CHECK(planner.graph().nodes.size() == 1);
+  for (int solve = 0; solve < 2; ++solve) {
+    planner.solve();
+    REQUIRE(planner.graph().nodes.size() == 2);
+    CHECK(first_flaw(*pr, planner.graph()) == "");
+  }
 }
 
 TEST_CASE("a part whose goal follows from an observation can be reused") {
   // One of d and e holds, and the goal is e or f. The plan tries d; if it is false, e holds and nothing is left to do.
-  auto pr = std::make_shared<Problem>(std::vector<std::string>{"d", "e", "f"});
-  const Literal d(0, true), e(1, true), f(2, true);
-  pr->initial.known.insert(~f);
-  pr->initial.oneofs = {{d, e}};
-  pr->goal = pr->formulas.disjunction({e, f});
-  pr->add_sensing_action("try", always, d.fact());
-  pr->add_action("make f", d, {{always, f}});
-  for (bool exact : {false, true}) {
+  // The same with "not d" in place of d.
+  const Literal e(1, true), f(2, true);
+  for (Literal d : {Literal(0, true), Literal(0, false)}) {
+    auto pr = std::make_shared<Problem>(std::vector<std::string>{"d", "e", "f"});
+    pr->initial.known.insert(~f);
+    pr->initial.oneofs = {{d, e}};
+    pr->goal = pr->formulas.disjunction({e, f});
+    pr->add_sensing_action("try", always, d.fact());
+    pr->add_action("make f", d, {{always, f}});
+    for (bool exact : {false, true}) {
+      const Setup setup(pr);
+      CporPlanner planner(setup.planner, belief_of(setup, exact));
+      planner.solve();
+      CHECK(first_flaw(*pr, planner.graph()) == "");
+      REQUIRE(planner.graph().nodes.size() == 2);
+      REQUIRE(planner.requirements(planner.graph().root));
+      CHECK(planner.requirements(planner.graph().root)->observations->at(e) == std::vector<std::vector<Literal>>{{~d}});
+    }
+  }
+}
+
+TEST_CASE("a finished part is also used in the middle of a plan") {
+  // One gets ready in different ways after the two outcomes of "look", and then "jump" is the same. Where one of the
+  // ways is impossible, it is not among the operators, so 2 stands for either.
+  const Literal open(0, true), ready(3, true);
+  const auto pr = idle_look();
+  pr->actions[1].precondition = ready;
+  pr->add_action("get ready", open, {{always, ready}});
+  pr->add_action("break in", ~open, {{always, ready}});
+  using Outcome = ClassicalResult::Outcome;
+  const Setup setup(pr, seed_for(open, pr), 1,
+                    std::make_shared<ScriptedPlanner>(
+                        std::vector<ClassicalResult>{{Outcome::Plan, {0, 2, 1}, ""}, {Outcome::Plan, {2, 1}, ""}}));
+  CporPlanner planner(setup.planner, setup.belief);
+  planner.solve();
+  CHECK(first_flaw(*pr, planner.graph()) == "");
+  CHECK(planner.graph().nodes.size() == 4);
+  for (int node = 0; node < 4; ++node) CHECK(planner.requirements(node));  // so all of them are finished
+}
+
+TEST_CASE("a part needs what was known before its action") {
+  // The action uses up c. That c holds is recorded from the beginning or only when the precondition is tested.
+  const Literal c(0, true), p(1, true), x(2, true);
+  for (bool recorded : {true, false}) {
+    auto pr = std::make_shared<Problem>(std::vector<std::string>{"c", "p", "x"});
+    pr->initial.known.insert(~p);
+    if (recorded) {
+      pr->initial.known.insert(c);
+    } else {
+      pr->initial.constraints = {pr->formulas.disjunction({c, x}), pr->formulas.disjunction({c, ~x})};
+    }
+    pr->goal = p;
+    pr->add_action("use", c, {{c, p}, {always, ~c}});
     const Setup setup(pr);
-    CporPlanner planner(setup.planner, belief_of(setup, exact));
+    CporPlanner planner(setup.planner, belief_of(setup, false));
     planner.solve();
-    CHECK(first_flaw(*pr, planner.graph()) == "");
-    REQUIRE(planner.graph().nodes.size() == 2);
-    REQUIRE(planner.requirements(planner.graph().root));
-    CHECK(planner.requirements(planner.graph().root)->observations->at(e) == std::vector<std::vector<Literal>>{{~d}});
+    REQUIRE(planner.requirements(0));
+    CHECK(planner.requirements(0)->known.literals() == std::vector<Literal>{c});
   }
 }
 
 TEST_CASE("branches and reused parts are reported, and the reused ones are counted") {
   using Outcome = ClassicalResult::Outcome;
-  const Setup setup(idle_look(), 0, 2,
-                    std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{Outcome::Plan, {0, 1}, ""}}));
+  const Literal ready(3, true);
+  const auto pr = idle_look();
+  pr->actions[1].precondition = ready;
+  pr->add_action("get ready", always, {{always, ready}});
+  pr->add_sensing_action("look elsewhere", always, 2);
+  const Setup setup(pr, 0, 2,
+                    std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{{Outcome::Plan, {0, 2, 3, 1}, ""}}));
   std::vector<TraceEvent> events;
   setup.run->trace = Trace(TraceLevel::Branches, [&](const TraceEvent& event) {
     if (event.level == TraceLevel::Branches) events.push_back(event);
   });
   const PlanGraph graph = solve(setup);
-  REQUIRE(graph.nodes.size() == 2);
-  CHECK(graph.nodes[0].next == std::array<int, 2>{1, 1});  // "jump" after both outcomes of "look"
-  CHECK(setup.run->metrics.counts.at("reuse") == 1);
+  REQUIRE(graph.nodes.size() == 4);
+  CHECK(graph.nodes[0].next == std::array<int, 2>{1, 1});  // the same after both outcomes
+  CHECK(graph.nodes[2].next == std::array<int, 2>{3, 3});
+  CHECK(setup.run->metrics.counts.at("reuse") == 2);
+  CHECK(setup.run->metrics.counts.at("reuse_test") == 6);  // at every place where the goal was not reached
   using Values = std::vector<std::pair<std::string, TraceEvent::Value>>;
-  REQUIRE(events.size() == 2);
-  CHECK(events[0].name == "branch");
-  CHECK((events[0].values == Values{{"node", std::int64_t{0}}, {"action", std::string("look")}}));
-  CHECK(events[1].name == "reuse");
-  CHECK((events[1].values == Values{{"node", std::int64_t{1}}, {"after", std::int64_t{0}}}));
+  std::vector<std::pair<std::string, Values>> reported;
+  for (const TraceEvent& event : events) reported.emplace_back(event.name, event.values);
+  using std::int64_t;
+  CHECK((reported == std::vector<std::pair<std::string, Values>>{
+                         {"branch", {{"node", int64_t{0}}, {"action", std::string("look")}}},
+                         {"branch", {{"node", int64_t{2}}, {"action", std::string("look elsewhere")}}},
+                         {"reuse", {{"node", int64_t{3}}, {"after", int64_t{2}}}},
+                         {"reuse", {{"node", int64_t{1}}, {"after", int64_t{0}}}}}));
 }
 
 TEST_CASE("the deadline stops the construction") {

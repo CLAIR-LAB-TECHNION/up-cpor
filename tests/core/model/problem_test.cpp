@@ -18,6 +18,8 @@ TEST_CASE("a formula is written with the names of the facts") {
   const Formula both = formulas.conjunction({p, q});
   CHECK(written(formulas.disjunction({both, formulas.conjunction({~both, r})})) ==
         "(#2=(p and q(a)) or (r and not #2))");
+  CHECK(written(formulas.conjunction({formulas.disjunction({both, r}), formulas.disjunction({both, ~r})})) ==
+        "((not r or #3=(p and q(a))) and (r or #3))");
 }
 
 TEST_CASE("an action does not write a fact if the conditions of all effects on it are contradictions") {

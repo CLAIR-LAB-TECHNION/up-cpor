@@ -71,7 +71,7 @@ TEST_CASE("clauses are linear in a formula that would explode if it was distribu
 }
 
 TEST_CASE("a conjunction that is a part of many others is required once") {
-  constexpr int kFacts = 40, kDepth = 15;
+  constexpr int kFacts = 40, kDepth = 50;
   FormulaPool pool(kFacts);
   std::vector<Formula> literals[2];
   for (int p = 0; p < kFacts; ++p) literals[p % 2].emplace_back(Literal(p, true));
@@ -111,6 +111,20 @@ TEST_CASE("a repeated literal of an exactly-one counts every time") {
     cnf.require_exactly_one(literals);
     CHECK(allows(cnf, state_of(2, 0b10)));
     CHECK_FALSE(allows(cnf, state_of(2, 0b01)));
+  }
+}
+
+TEST_CASE("opposite literals of an exactly-one exclude the others") {
+  for (int facts : {2, 8}) {  // one for each encoding
+    std::vector<Literal> literals;
+    for (int p = facts - 1; p >= 0; --p) literals.emplace_back(p, true);
+    literals.emplace_back(0, false);
+    Cnf cnf{facts, {}};
+    cnf.require_exactly_one(literals);
+    CHECK(allows(cnf, state_of(facts, 0b00)));
+    CHECK(allows(cnf, state_of(facts, 0b01)));
+    CHECK_FALSE(allows(cnf, state_of(facts, 0b10)));
+    CHECK_FALSE(allows(cnf, state_of(facts, 0b11)));
   }
 }
 

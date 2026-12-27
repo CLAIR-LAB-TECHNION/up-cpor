@@ -152,6 +152,8 @@ TEST_CASE("an observation of an effect speaks about its condition") {
   CHECK_FALSE(c_was_true->entails(~c));
 
   CHECK(root->observe(c)->apply(if_c)->known().contains(f));
+  CHECK(root->apply(if_c)->observe(c)->known().contains(f));
+  CHECK(root->apply(copy_d_to_c)->observe(d)->known().contains(c));
 }
 
 TEST_CASE("an action that adds and deletes a fact") {
@@ -165,6 +167,19 @@ TEST_CASE("an action that adds and deletes a fact") {
   CHECK(after->entails(~p, {~c}));
   CHECK(after->observe(p)->known().contains(c));
   CHECK(after->observe(~p)->known().contains(~c));
+}
+
+TEST_CASE("an observed literal is known, also if it held already without being recorded") {
+  // q becomes true where a and b hold, and where a holds and b does not. So it does once a is observed.
+  auto problem = std::make_shared<Problem>(std::vector<std::string>{"a", "b", "both", "only a", "q"});
+  const Literal a(0, true), b(1, true), both(2, true), only_a(3, true), q(4, true);
+  for (Literal l : {~both, ~only_a, ~q}) problem->initial.known.insert(l);
+  problem->add_action("look", Formula(true),
+                      {{conjunction(*problem, {a, b}), both}, {conjunction(*problem, {a, ~b}), only_a}});
+  problem->add_action("conclude", Formula(true), {{both, q}, {only_a, q}});
+  const Belief::Ptr belief = regression_belief(problem)->apply(0)->observe(a)->apply(1);
+  REQUIRE_FALSE(belief->known().contains(q));  // or there is nothing to test here
+  CHECK(belief->observe(q)->known().contains(q));
 }
 
 TEST_CASE("contradictory assumptions and observations") {
@@ -217,6 +232,7 @@ TEST_CASE("queries are counted, timed and traced") {
   std::vector<Query> queries;
   const auto run =
       std::make_shared<Run>(0, Trace(TraceLevel::Queries, [&](const TraceEvent& event) {
+                              CHECK(event.level == TraceLevel::Queries);
                               const auto& values = event.values;
                               queries.emplace_back(event.name, std::get<std::string>(values[0].second),
                                                    std::get<Names>(values[1].second), std::get<bool>(values[2].second));
@@ -232,12 +248,17 @@ TEST_CASE("queries are counted, timed and traced") {
   belief->world({rooms.at3, ~rooms.ok});
   belief->witness(rooms.at1);
   observed->witness(rooms.at1);
+  CHECK(run->metrics.counts.at("belief") == 7);
+  const Belief::Ptr nothing = belief->observe(rooms.ok);
+  nothing->consistent();
+  nothing->world({});
   CHECK(queries == std::vector<Query>{{"entails", "at-1", {"at-2"}, false},
                                       {"consistent", "true", {}, true},
                                       {"world", "true", {"at-3", "not ok"}, true},
                                       {"witness", "at-1", {}, true},
-                                      {"witness", "at-1", {}, false}});
-  CHECK(run->metrics.counts.at("belief") == 7);
+                                      {"witness", "at-1", {}, false},
+                                      {"consistent", "true", {}, false},
+                                      {"world", "true", {}, false}});
 }
 
 TEST_CASE("no call begins after the deadline, not even one that needs no search") {
@@ -255,7 +276,7 @@ TEST_CASE("no call begins after the deadline, not even one that needs no search"
 }
 
 TEST_CASE("what is known needs no search") {
-  const Rooms rooms;
+  Rooms rooms;
   const auto run = std::make_shared<Run>();
   const Belief::Ptr checked = regression_belief(rooms.problem, run)->apply(Rooms::kCheck);
   CHECK(checked->entails(rooms.ok));
@@ -263,6 +284,9 @@ TEST_CASE("what is known needs no search") {
   CHECK(checked->observe(rooms.ok)->known() == checked->known());
   CHECK(run->metrics.counts.count("sat") == 0);
   CHECK(run->metrics.counts.at("sat_load") == 1);  // by the first belief
+
+  rooms.problem->initial.constraints.emplace_back(rooms.at3);
+  CHECK(regression_belief(rooms.problem)->known().contains(~rooms.at1));
 }
 
 namespace {
@@ -396,6 +420,30 @@ TEST_CASE("a query that runs out of memory can be repeated") {
     });
   }
   CHECK(failures > 10000);
+}
+
+TEST_CASE("an action that ran out of memory leaves nothing behind for the next one") {
+  // The first action makes p depend on a and b, the second one on c and d.
+  auto problem = std::make_shared<Problem>(std::vector<std::string>{"a", "b", "c", "d", "p"});
+  const Literal a(0, true), b(1, true), c(2, true), d(3, true), p(4, true);
+  problem->add_action("a and b", Formula(true), {{conjunction(*problem, {a, b}), p}});
+  problem->add_action("c and d", Formula(true), {{conjunction(*problem, {c, d}), p}});
+  int failures = 0;
+  for (bool failed = true; failed;) {  // the first allocation fails, then the second, and so on
+    const Belief::Ptr belief = regression_belief(problem);
+    allocations_left = failures + 1;
+    try {
+      belief->apply(0);
+      failed = false;
+    } catch (const std::bad_alloc&) {
+      ++failures;
+    }
+    allocations_left = 0;
+    const Belief::Ptr next = belief->apply(1);
+    CHECK(next->entails(p, {c, d}));
+    CHECK_FALSE(next->entails(p, {a, b}));
+  }
+  CHECK(failures > 5);
 }
 
 namespace {

@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 
 #include <algorithm>
 #include <atomic>
@@ -144,6 +145,18 @@ TEST_CASE("the number of a process that has ended is not used any more, because 
   CHECK(solve({1, {0}, {0}, {}}).outcome == Outcome::Plan);
   CHECK(ended != 0);
   CHECK(late_uses == 0);
+}
+
+TEST_CASE("an answer is also read if the helper has ended in the meantime") {
+  int looks = 0;
+  const auto look = [&] {  // the task is sent after the first look
+    siginfo_t info;
+    if (++looks == 2) ::waitid(P_ALL, 0, &info, WEXITED | WNOWAIT);
+  };
+  Deadline deadline(look, Deadline::Clock::duration::zero());
+  const ClassicalTask task{1, {}, {0}, {{{}, {{{}, {0}, {}}}}}};
+  CHECK(FfProcessPlanner(UP_CPOR_FF_HELPER).solve(task, deadline).plan == std::vector<int>{0});
+  CHECK(looks >= 2);
 }
 #endif
 

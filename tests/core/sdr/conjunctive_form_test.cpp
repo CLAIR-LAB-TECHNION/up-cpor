@@ -56,6 +56,15 @@ State apply(const ConjunctiveForm::Operator& op, const State& state) {
   return next;
 }
 
+/// Whether every literal of a condition can hold, and says something new, after the literals before it.
+bool is_simplified(const std::vector<Literal>& condition, LiteralSet holds) {
+  return std::all_of(condition.begin(), condition.end(), [&](Literal l) {
+    const bool is_open = !holds.contains(l) && !holds.contains(~l);
+    holds.insert(l);
+    return is_open;
+  });
+}
+
 /// An action that adds a fact in 12 of every 19 places and deletes it in the others, like a sensor.
 Problem sensor(int places) {
   Problem problem(std::vector<std::string>(static_cast<std::size_t>(places) + 2, "f"));
@@ -157,6 +166,11 @@ TEST_CASE("the terms of a condition may take up to `growth` times its size") {
   const Formula nested = pool.conjunction({t, pool.disjunction({p, q, inner})});
   CHECK(helpers_for(nested, 2) == 0);
   CHECK(helpers_for(nested, 1) == 2);  // one for each level
+  // The branches count although they all end in a contradiction.
+  const Formula never = pool.conjunction(
+      {pool.disjunction({p, q}), pool.disjunction({p, ~q}), pool.disjunction({~p, q}), pool.disjunction({~p, ~q})});
+  CHECK(helpers_for(never, 1) == 0);
+  CHECK(helpers_for(never, 0) == 1);
 }
 
 TEST_CASE("the conditions of the effects are simplified under the precondition, and each occurs once") {
@@ -242,6 +256,14 @@ TEST_CASE("disjunctions are kept up to date as long as that takes up to `growth`
   // Each of the two actions has size 5 and writes both literals of the only disjunction, but counts once for it.
   CHECK(helpers_for(1, Literal(0, true), 2, true, 1) == 0);   // 2 * 4 + 2 * 2 of 10 + 3
   CHECK(helpers_for(9, Literal(0, true), 0, false, 0) == 0);  // no action changes them, so that takes nothing
+
+  // Only the second disjunction would take something, and the ones before and after it are kept all the same.
+  Problem problem(std::vector<std::string>(6, "f"));
+  for (int i : {0, 2, 4}) {
+    const Formula either = problem.formulas.disjunction({Literal(i, true), Literal(i + 1, true)});
+    problem.add_action("needs either", either, {{Formula(true), Literal(2, true)}});
+  }
+  CHECK(helpers_of(form_of(problem, 0)) == 1);
 }
 
 TEST_CASE("many disjunctions that share a fact are kept up to date only as far as the problem stays small") {
@@ -324,6 +346,17 @@ TEST_CASE("a formula that several disjunctions come down to is required once") {
   CHECK(size_of(form_of(problem)) < 100);
 }
 
+TEST_CASE("what a precondition implies step by step is required as literals") {
+  Problem problem({"p", "q", "r", "s"});
+  const Literal p(0, true), q(1, true), r(2, true), s(3, true);
+  FormulaPool& pool = problem.formulas;
+  problem.add_action(
+      "a", pool.conjunction({p, pool.disjunction({~p, q}), pool.disjunction({~q, r}), pool.disjunction({~r, s})}), {});
+  const ConjunctiveForm form = form_of(problem);
+  CHECK(form.variables() == 4 + 1);
+  CHECK(form.operators().front().precondition.size() == 4 + 1);
+}
+
 TEST_CASE("contradictory preconditions and goals") {
   Problem problem({"p", "q"});
   const Literal p(0, true), q(1, true);
@@ -340,7 +373,7 @@ TEST_CASE("contradictory preconditions and goals") {
   }
 }
 
-TEST_CASE("random problems: the operators do what the actions do in every state") {
+TEST_CASE("random problems: the operators do what the actions do in every state, and their conditions are simplified") {
   constexpr int kFacts = 8;
   Rng rng(1);
   int helpers = 0, defined = 0, evaluated_goals = 0;
@@ -358,6 +391,13 @@ TEST_CASE("random problems: the operators do what the actions do in every state"
     const ConjunctiveForm form = form_of(problem, round % 2 == 0 ? ConjunctiveForm::kGrowth : 0);
     helpers += helpers_of(form);
     evaluated_goals += !form.operators().empty() && !form.operators().back().action ? 1 : 0;
+    for (const ConjunctiveForm::Operator& op : form.operators()) {
+      if (!op.action) continue;
+      LiteralSet required(form.variables());
+      REQUIRE(is_simplified(op.precondition, required));
+      for (Literal l : op.precondition) required.insert(l);
+      for (const ConjunctiveForm::Effect& effect : op.effects) REQUIRE(is_simplified(effect.condition, required));
+    }
     for (unsigned bits = 0; bits < (1u << kFacts); ++bits) {
       State state(kFacts);
       for (int f = 0; f < kFacts; ++f) state.assign({f, ((bits >> f) & 1) != 0});

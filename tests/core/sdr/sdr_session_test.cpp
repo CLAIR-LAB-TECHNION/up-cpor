@@ -86,25 +86,38 @@ TEST_CASE("an action is given until its outcome is reported") {
   CHECK(session.next_action() == std::nullopt);
 }
 
-TEST_CASE("a sensing action whose outcome is known is skipped") {
-  // Exactly one of p and q holds, and "use q" needs both signs settled.
+TEST_CASE("a sensing action whose outcome is known is skipped, even where it would not be applicable") {
+  // Exactly one of p and q holds, so q is known after looking at p, whatever that shows.
   const auto pr = empty_problem();
-  pr->initial.known.insert(r);
   pr->initial.oneofs = {{p, q}};
   pr->add_sensing_action("look p", always, 0);
-  pr->add_sensing_action("look q", always, 1);
-  pr->add_action("use p", p, {{always, done}});
-  pr->add_action("use q", q, {{always, done}});
-  // The classical planner asks for both observations.
+  pr->add_sensing_action("look q", r, 1);
+  pr->add_action("wait", always, {});
+  pr->add_action("finish", always, {{always, done}});
+  pr->add_action("allow to look", always, {{always, r}});  // without it, no operator might stand for "look q"
+  using Outcome = ClassicalResult::Outcome;
+  for (bool value : {false, true}) {
+    const auto script = std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{
+        {Outcome::Plan, {0, 1, 2, 1, 3}, ""}, {Outcome::Plan, {1, 2, 1, 3}, ""}});  // the second one after a surprise
+    Setup setup(pr, 0, 1, script);
+    SdrSession session(setup.planner, setup.belief);
+    State initial(4);
+    initial.assign(value ? p : q);
+    CHECK(execute(*pr, session, initial).actions == std::vector<int>{0, 2, 3});
+  }
+}
+
+TEST_CASE("a plan that has nothing left but sensing actions with a known outcome has failed") {
+  const auto pr = empty_problem();
+  pr->add_sensing_action("look", always, 3);
+  pr->add_action("finish", always, {{always, done}});
   using Outcome = ClassicalResult::Outcome;
   const auto script = std::make_shared<ScriptedPlanner>(
-      std::vector<ClassicalResult>{{Outcome::Plan, {0, 1, 2}, ""}, {Outcome::Plan, {1, 3}, ""}});
-  Setup setup(pr, 0, 1, script);
+      std::vector<ClassicalResult>{{Outcome::Plan, {0}, ""}, {Outcome::Plan, {1}, ""}});
+  Setup setup(pr, 1, 1, script);  // with this seed, p is true in s', so the witness is another world
   SdrSession session(setup.planner, setup.belief);
-  REQUIRE(session.next_action() == 0);
-  // Whatever p is, q is known now, so the plan goes on (or a new one starts) without looking at q.
-  session.update(session.situation().sample.front().current[0]);
-  CHECK(session.next_action() != 1);
+  CHECK(session.next_action() == 1);
+  CHECK(setup.run->metrics.counts.at("goal_witness") == 1);
 }
 
 TEST_CASE("an observation settles what was true before it was overwritten") {
@@ -149,8 +162,12 @@ TEST_CASE("a goal that is only assumed to hold needs no action until a witness s
   pr->add_action("finish", always, {{always, Literal(0, true)}});
   pr->goal = Literal(0, true);
   Setup setup(pr, 0, 1);  // with this seed, the goal holds in s', so the first plan is empty
+  std::vector<std::string> events;
+  setup.run->trace = Trace(TraceLevel::Plans, [&](const TraceEvent& event) { events.push_back(event.name); });
   SdrSession session(setup.planner, setup.belief);
   CHECK(session.next_action() == 0);
+  CHECK(events == std::vector<std::string>{"plan", "goal_witness", "plan"});
+  CHECK(setup.run->metrics.counts.at("sampling") == 1);
   CHECK(setup.run->metrics.counts.at("goal_witness") == 1);
   CHECK(setup.run->metrics.counts.at("classical_planner") == 2);
   session.update(std::nullopt);
@@ -188,14 +205,16 @@ TEST_CASE("copies of a session share its plan") {
 TEST_CASE("a session reports what it does and why it plans again") {
   const auto pr = empty_problem();
   pr->initial.known.insert(~r);
+  pr->add_action("dream", Formula(false), {});  // no operator stands for it
+  pr->add_sensing_action("check", always, 1);
   pr->add_sensing_action("look", always, 0);
   pr->add_action("finish", p, {{always, done}});
   pr->add_action("fix", ~p, {{always, p}});
-  // The first plan fails where p is false. The second one looks, and sees what it does not expect.
+  // The first plan fails where p is false. The second one checks and looks, and sees at last what it does not expect.
   using Outcome = ClassicalResult::Outcome;
-  const auto script = std::make_shared<ScriptedPlanner>(
-      std::vector<ClassicalResult>{{Outcome::Plan, {1}, ""}, {Outcome::Plan, {0, 1}, ""}, {Outcome::Plan, {2, 1}, ""}});
-  Setup setup(pr, 1, 1, script);  // with this seed, p is true in s'
+  const auto script = std::make_shared<ScriptedPlanner>(std::vector<ClassicalResult>{
+      {Outcome::Plan, {2}, ""}, {Outcome::Plan, {0, 1, 2}, ""}, {Outcome::Plan, {3, 2}, ""}});
+  Setup setup(pr, 12, 1, script);  // with this seed, p is true in s', and q is false
   std::vector<std::string> reports, on_plans;
   setup.run->trace = Trace(TraceLevel::Branches, [&](const TraceEvent& event) {
     std::string report = event.name;
@@ -212,14 +231,19 @@ TEST_CASE("a session reports what it does and why it plans again") {
   });
   SdrSession session(setup.planner, setup.belief);
   session.next_action();
+  session.next_action();  // the same one
   session.update(false);
   session.next_action();
-  // A plan comes with the numbers of worlds and of witnesses among them.
-  CHECK(reports == std::vector<std::string>{"plan 1 0 finish", "precondition_witness finish 1", "plan 2 1 look finish",
-                                            "action look", "observation not p no", "plan 2 1 fix finish",
+  session.update(false);
+  session.next_action();
+  // A plan comes with the numbers of worlds and of witnesses among them. In the end, s' is the witness.
+  CHECK(reports == std::vector<std::string>{"plan 1 0 finish", "precondition_witness finish 1",
+                                            "plan 2 1 check look finish", "action check", "observation not q yes",
+                                            "action look", "observation not p no", "plan 1 1 fix finish",
                                             "action fix"});
-  CHECK(on_plans == std::vector<std::string>{"plan 1 0 finish", "precondition_witness finish 1", "plan 2 1 look finish",
-                                             "observation not p no", "plan 2 1 fix finish"});
+  CHECK(on_plans == std::vector<std::string>{"plan 1 0 finish", "precondition_witness finish 1",
+                                             "plan 2 1 check look finish", "observation not p no",
+                                             "plan 1 1 fix finish"});
 }
 
 TEST_CASE("a call that throws leaves the session as it was") {
@@ -229,10 +253,6 @@ TEST_CASE("a call that throws leaves the session as it was") {
   pr->add_action("finish", p, {{always, done}});
   Setup setup(pr, 1, 1);  // with this seed, p is true in s'
   SdrSession session(setup.planner, setup.belief);
-  setup.run->deadline.start(0.0);
-  CHECK_THROWS_AS(session.next_action(), Interrupted);
-  setup.run->deadline.start(std::nullopt);
-
   const auto now = [&] {
     const Situation& situation = session.situation();
     return std::tuple(session.given(), situation.belief, situation.sample, situation.witnesses);
@@ -252,6 +272,9 @@ TEST_CASE("a call that throws leaves the session as it was") {
     }
   };
   for (int action : {0, 1, 2}) {
+    setup.run->deadline.start(0.0);
+    CHECK_THROWS_AS(session.next_action(), Interrupted);
+    setup.run->deadline.start(std::nullopt);
     repeat([&] { session.next_action(); });
     CHECK(session.given() == action);
     repeat([&] { session.update(action == 0 ? std::optional<bool>(false) : std::nullopt); });
@@ -280,7 +303,7 @@ TEST_CASE("random problems: every action is safe, and the goal is reached where 
     const BeliefSpace space = explore_beliefs(*pr);
     const Setup worlds(pr);
     for (const World& world : worlds.belief->worlds()) {
-      const Setup setup(pr, round, 1 + round % 3);
+      const Setup setup(pr, round, 1 + round % 7);
       SdrSession session(setup.planner, belief_of(setup, round % 8 < 2));
       try {
         const Execution execution = execute(*pr, session, world.initial);

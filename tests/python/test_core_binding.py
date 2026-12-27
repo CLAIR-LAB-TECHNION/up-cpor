@@ -11,7 +11,8 @@ import pytest
 from up_cpor import _core
 from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Formula, Literal, LiteralSet, Problem, State
 
-P, Q = Literal(0, True), Literal(1, True)
+Outcome = ClassicalResult.Outcome
+P, Q, R = (Literal(fact, True) for fact in range(3))
 AND2, OR2 = _core.conjunction_token(2), _core.disjunction_token(2)
 TRUE = [_core.conjunction_token(0)]
 
@@ -23,12 +24,15 @@ def test_a_build_for_development_has_the_test_components():
 
 
 def problem() -> Problem:
-    result = Problem(["p", "q"])
+    result = Problem(["p", "q", "r"])
     result.set_known(P)
+    result.set_known(~R)
     result.add_constraint([P.code, Q.code, OR2])
+    result.add_constraint([Q.code])
     result.add_oneof([Q, ~P])
+    result.add_oneof([R, P])
     result.add_action("a", [P.code], [(TRUE, Q), ([Q.code], ~P)])
-    result.add_sensing_action("look", TRUE, 1)
+    result.add_sensing_action("look", [(~R).code], 1)
     result.set_goal([P.code, Q.code, _core.NOT, AND2])
     return result
 
@@ -37,22 +41,42 @@ def test_problem_round_trip():
     pr = problem()
     act, look = pr.actions
     assert (act.name, act.observed, look.observed) == ("a", None, 1)
+    assert [pr.postfix(action.precondition) for action in (act, look)] == [[P.code], [(~R).code]]
     assert [(w.fact, pr.postfix(w.add_condition), pr.postfix(w.delete_condition)) for w in act.writes] == [
         (0, [_core.disjunction_token(0)], [Q.code]),
         (1, TRUE, [_core.disjunction_token(0)]),
     ]
     assert pr.postfix(pr.goal) == [P.code, (~Q).code, AND2]
-    assert [pr.postfix(f) for f in pr.constraints] == [[P.code, Q.code, OR2]]
-    assert pr.oneofs == [[Q, ~P]]
-    assert repr(pr.oneofs) == "[[Literal(1, True), Literal(0, False)]]"
-    assert (pr.is_hidden(0), pr.is_hidden(1)) == (False, True)
-    assert pr.progress(0, State([True, True])) == State([False, True])
-    assert pr.holds(pr.goal, State([True, False]))
+    assert [pr.postfix(f) for f in pr.constraints] == [[P.code, Q.code, OR2], [Q.code]]
+    assert pr.oneofs == [[Q, ~P], [R, P]]
+    assert repr(pr.oneofs[0]) == "[Literal(1, True), Literal(0, False)]"
+    assert pr.known.literals() == [P, ~R]
+    assert [pr.is_hidden(fact) for fact in range(3)] == [False, True, False]
+    assert pr.progress(0, State([True, True, False])) == State([False, True, False])
+    assert pr.holds(pr.goal, State([True, False, False]))
+
+
+def test_task_and_result_round_trip():
+    effect = ClassicalTask.Effect(condition=[0], add=[1], delete=[2])
+    operator = ClassicalTask.Operator(precondition=[3], effects=[effect, effect])
+    task = ClassicalTask(facts=5, initial=[4], goal=[1, 2], operators=[operator])
+    assert (task.facts, task.initial, task.goal) == (5, [4], [1, 2])
+    assert [op.precondition for op in task.operators] == [[3]]
+    assert [(e.condition, e.add, e.delete) for e in task.operators[0].effects] == [([0], [1], [2])] * 2
+    result = ClassicalResult(Outcome.CUT_OFF)
+    assert (result.outcome, result.plan, result.reason) == (Outcome.CUT_OFF, [], "")
+
+
+def test_worlds_are_equal_if_both_states_are():
+    first, second = State([True]), State([False])
+    assert _core.World(first, second) == _core.World(first, second)
+    assert _core.World(first, second) != _core.World(second, second)
+    assert _core.World(first, second) != _core.World(first, first)
 
 
 def larger_problem() -> Problem:
-    result = Problem(["p", "q", "r"])
-    result.set_goal([P.code, Q.code, AND2, Literal(2, True).code, OR2])
+    result = Problem(["p", "q", "r", "s"])
+    result.set_goal([P.code, Q.code, AND2, Literal(3, True).code, OR2])
     return result
 
 
@@ -71,20 +95,24 @@ def plan_of_no_node() -> _core.CporPlanner:
 @pytest.mark.parametrize(
     "call",
     [
-        lambda pr: pr.set_known(Literal(2, True)),
-        lambda pr: pr.add_oneof([Literal(2, True)]),
-        lambda pr: pr.add_sensing_action("s", TRUE, 2),
+        lambda pr: pr.set_known(Literal(3, True)),
+        lambda pr: pr.add_oneof([P, Literal(3, True), Q]),
+        lambda pr: pr.add_sensing_action("s", TRUE, 3),
         lambda pr: pr.add_sensing_action("s", TRUE, -1),
-        lambda pr: pr.add_action("a", TRUE, [(TRUE, Literal(2, True))]),
-        lambda pr: pr.is_hidden(2),
+        lambda pr: pr.add_action("a", TRUE, [(TRUE, P), (TRUE, Literal(3, True)), (TRUE, Q)]),
+        lambda pr: pr.is_hidden(3),
         lambda pr: State([True])[1],
+        lambda pr: State([True])[-1],
         lambda pr: LiteralSet(1, [Literal(1, True)]),
         lambda pr: Literal(1, True) in LiteralSet(1, []),
-        lambda pr: pr.progress(2, State([True, True])),
+        lambda pr: pr.action(2),
+        lambda pr: pr.action(-1),
+        lambda pr: pr.progress(2, State([True, True, True])),
+        lambda pr: pr.progress(-1, State([True, True, True])),
         lambda pr: pr.progress(0, State([])),
         lambda pr: pr.holds(pr.goal, State([True])),
         lambda pr: Problem([]).text(larger_problem().goal),
-        lambda pr: belief().world([Literal(2, True)]),
+        lambda pr: belief().world([Literal(3, True)]),
         lambda pr: belief().world([], [State([True])]),
         lambda pr: plan_of_no_node().requirements(-1),
     ],
@@ -121,15 +149,26 @@ def test_a_literal_has_a_number(fact):
         Literal(fact, True)
 
 
-def test_malformed_formulas_are_rejected():
-    with pytest.raises(ValueError, match="operand"):
-        problem().set_goal([AND2])
+@pytest.mark.parametrize("formula", [[], [AND2], [P.code, Q.code]])
+@pytest.mark.parametrize(
+    "use",
+    [
+        lambda pr, f: pr.set_goal(f),
+        lambda pr, f: pr.add_constraint(f),
+        lambda pr, f: pr.add_action("a", f, []),
+        lambda pr, f: pr.add_action("a", TRUE, [(TRUE, P), (f, Q)]),
+        lambda pr, f: pr.add_sensing_action("a", f, 0),
+    ],
+)
+def test_malformed_formulas_are_rejected(use, formula):
+    with pytest.raises(ValueError, match=r"operand|formula"):
+        use(problem(), formula)
 
 
 class OnePlan(ClassicalPlanner):
     def solve(self, task, deadline):
         deadline.check()
-        return ClassicalResult(ClassicalResult.Outcome.PLAN, plan=[len(task.operators)])
+        return ClassicalResult(Outcome.PLAN, plan=[len(task.operators)])
 
 
 class Anything(_core.Belief):
@@ -159,13 +198,17 @@ def test_a_planner_may_keep_what_it_gets():
     class Keeping(ClassicalPlanner):
         def solve(self, task, deadline):
             self.task, self.deadline = task, deadline
-            return ClassicalResult(ClassicalResult.Outcome.CUT_OFF)
+            return ClassicalResult(outcomes.pop(0))
 
     pr, planner, run = problem(), Keeping(), _core.Run()
     online = _core.OnlinePlanner(pr, planner, _core.RandomSampler(pr), 1, run)
     session = _core.SdrSession(online, _core.RegressionBelief(pr, run))
-    with pytest.raises(_core.PlanningFailure):
-        session.next_action()
+    assert session.given is None
+    outcomes = [Outcome.CUT_OFF, Outcome.EXHAUSTED]
+    for outcome in outcomes.copy():
+        with pytest.raises(_core.PlanningFailure) as failure:
+            session.next_action()
+        assert failure.value.outcome == outcome
     run.deadline.start(0.0)
     planner.deadline.check()  # its own, so it can outlive the run
     assert planner.task.goal
@@ -176,7 +219,14 @@ def test_a_run_reports_its_deadline():
     run.deadline.start(0.0)
     with pytest.raises(_core.Interrupted):
         run.deadline.check()
+    run.deadline.start(1000.0)
+    assert 0 <= run.deadline.elapsed() < 500 < run.deadline.remaining() <= 1000
     assert run.counts == {} and run.seconds == {}
+
+
+def test_exceptions_can_be_caught_as_those_of_python():
+    assert issubclass(_core.Interrupted, RuntimeError)
+    assert issubclass(_core.UnsupportedProblem, ValueError)
 
 
 def test_a_run_has_one_use_at_a_time():
@@ -203,6 +253,7 @@ def test_python_gets_copies_of_members():
 
 def test_translation_to_a_classical_task():
     pr = Problem(["p", "goal"])
+    pr.add_action("impossible", [P.code, (~P).code, AND2], [])  # has no operator
     pr.add_sensing_action("look", TRUE, 0)
     pr.add_action("a", [P.code], [(TRUE, Q)])
     pr.set_goal([Q.code])
@@ -215,11 +266,45 @@ def test_translation_to_a_classical_task():
     assert (task.initial, look.precondition) == ([], [])
     assert act.precondition == [look.effects[0].add[0]]
     assert task.goal == act.effects[0].add
-    assert translation.actions_of([0, 1]) == [0, 1]
+    assert translation.actions_of([0, 1]) == [1, 2]
     with pytest.raises(IndexError):
         translation.actions_of([2])
     with pytest.raises(ValueError, match="world"):
         _core.KnowledgeTranslation(form, [], deadline)
+
+
+@pytest.mark.skipif(not hasattr(_core, "testing"), reason="the core was built without the test components")
+def test_other_threads_can_run_during_every_long_call():
+    run = _core.testing.open_run()
+    run.deadline.start(60)
+
+    def is_open(call, *arguments):
+        looks = run.counts.get("looks", 0)
+        result = call(*arguments)  # fails if other threads have to wait when it looks at the time limit
+        assert run.counts["looks"] > looks
+        return result
+
+    pr = Problem(["p", "done"])
+    pr.set_known(~Q)
+    pr.add_sensing_action("look", TRUE, 0)
+    pr.add_action("fix", [(~P).code], [(TRUE, P)])
+    pr.add_action("finish", [P.code], [(TRUE, Q)])
+    pr.set_goal([Q.code])
+    belief, sampler, classical = _core.RegressionBelief(pr, run), _core.RandomSampler(pr), _core.testing.BfsPlanner(100)
+    is_open(belief.consistent)
+    is_open(belief.entails, Formula(P))
+    is_open(belief.world, [P])
+    is_open(belief.witness, Formula(P))
+    is_open(is_open(belief.observe, P).apply, 2)
+    worlds = is_open(sampler.sample, belief, 2, run)
+    form = is_open(_core.ConjunctiveForm, pr, run.deadline)
+    translation = is_open(_core.KnowledgeTranslation, form, worlds, run.deadline)
+    is_open(classical.solve, translation.task, run.deadline)
+    online = is_open(_core.OnlinePlanner, pr, classical, sampler, 2, run)
+    session = is_open(_core.SdrSession, online, _core.RegressionBelief(pr, run))
+    is_open(session.next_action)
+    is_open(session.update, False)
+    is_open(is_open(_core.CporPlanner, online, _core.RegressionBelief(pr, run)).solve)
 
 
 def test_other_threads_run_while_a_planner_is_made():

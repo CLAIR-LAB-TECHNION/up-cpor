@@ -259,7 +259,7 @@ TEST_CASE("a hard question gets a new solver with all that is known, and the old
   const std::int64_t searches = run->metrics.counts["sat"];
   CHECK(belief->possible(pool, hard));  // the state that was found answers it
   CHECK(run->metrics.counts["sat"] == searches);
-  CHECK_FALSE(belief->possible(pool, Formula(~group.back())));
+  CHECK(loads(*belief, Formula(~group.back()), false) == 0);
   CHECK(loads(*belief, pool.conjunction({b, ~c, d}), true) == 0);
   const InitialBelief child(belief, pool, Formula(c));
   CHECK(loads(child, pool.conjunction({a, b}), false) == 2);
@@ -340,10 +340,11 @@ TEST_CASE("the preferred state of a formula") {
   };
   CHECK(state(Formula(true), {}, {}) == state_of({b}));
   CHECK(state(Formula(true), {}, {state_of({b})}) == state_of({a, d}));
+  CHECK(state(Formula(true), {}, {state_of({b, e})}) == state_of({b}));  // e is false in every state
   CHECK(state(Formula(c), {}, {}) == state_of({a, c}));
   CHECK(state(Formula(true), {d, b}, {}) == state_of({a, d}));
   CHECK_FALSE(state(Formula(~b), {}, {state_of({a, c}), state_of({a, d})}).has_value());
-  CHECK(run->metrics.counts.at("sat") == 5);
+  CHECK(run->metrics.counts.at("sat") == 6);
 }
 
 TEST_CASE("exactly-one constraints that overlap") {
@@ -381,10 +382,11 @@ TEST_CASE("a long chain of additions needs no recursion") {
 }
 
 TEST_CASE("contradictory conditions leave no state") {
-  Problem constraint = problem(), known = problem();
+  Problem constraint = problem(), known = problem(), oneof = problem();
   constraint.initial.constraints.push_back(constraint.formulas.conjunction({b, c}));
   known.initial.known.insert(e);  // it is known to be false as well
-  for (const Problem& pr : {constraint, known}) {
+  oneof.initial.oneofs.emplace_back();
+  for (const Problem& pr : {constraint, known, oneof}) {
     const InitialBelief belief(pr, std::make_shared<Run>());
     CHECK_FALSE(belief.possible(pr.formulas, Formula(true)));
     CHECK_FALSE(belief.preferred_state(pr.formulas, Formula(true), {}, {}).has_value());

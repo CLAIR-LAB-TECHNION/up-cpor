@@ -3,8 +3,13 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <set>
+#include <vector>
 
 #include "oracles/explicit_belief.hpp"
 #include "util/run.hpp"
@@ -19,6 +24,20 @@ std::shared_ptr<Problem> hidden_facts(int n) {
   problem->initial.known.insert({n, true});
   return problem;
 }
+
+/// Records what is preferred. In the present state of its worlds all facts are false, whatever they were initially.
+struct RecordingBelief : ExplicitBelief {
+  explicit RecordingBelief(const std::shared_ptr<Problem>& problem)
+      : ExplicitBelief(problem, 100, std::make_shared<Run>()) {}
+  std::optional<World> world(const std::vector<Literal>& preferred,
+                             const std::vector<State>& excluding) const override {
+    preferences.push_back(preferred);
+    std::optional<World> world = ExplicitBelief::world(preferred, excluding);
+    if (world) world->current = State(world->initial.facts());
+    return world;
+  }
+  mutable std::vector<std::vector<Literal>> preferences;
+};
 
 std::set<State> initial_states(const std::vector<World>& worlds) {
   std::set<State> states;
@@ -67,10 +86,58 @@ TEST_CASE("a sample late in an execution knows the initial and the present state
   CHECK(sample.front() == World{initial, current});
 }
 
-TEST_CASE("a diverse sample differs from its first world wherever it can") {
+TEST_CASE_TEMPLATE("every hidden fact has a random preference, in a random order", AnySampler, RandomSampler,
+                   DiverseSampler) {
   const auto problem = hidden_facts(6);
-  const ExplicitBelief belief(problem, 100, std::make_shared<Run>());
-  Rng rng(0);
-  const std::vector<World> sample = DiverseSampler(*problem).sample(belief, 2, rng);
-  for (int fact = 0; fact < 6; ++fact) CHECK(sample[0].initial[fact] != sample[1].initial[fact]);
+  std::set<int> first;
+  std::set<bool> values;
+  for (std::uint64_t seed = 0; seed < 10; ++seed) {
+    const RecordingBelief belief(problem);
+    Rng rng(seed);
+    AnySampler(*problem).sample(belief, 1, rng);
+    std::vector<Literal> preferences = belief.preferences.front();
+    first.insert(preferences.front().fact());
+    values.insert(preferences.front().value());
+    std::sort(preferences.begin(), preferences.end());
+    REQUIRE(preferences.size() == 6);
+    for (int fact = 0; fact < 6; ++fact) CHECK(preferences[fact].fact() == fact);
+  }
+  CHECK(first.size() > 1);
+  CHECK(values.size() == 2);
+}
+
+TEST_CASE("a diverse sample prefers the opposite of what its worlds agree on, and then random values") {
+  // Of the facts 0 to 3 one is true, and of the facts 4 to 7 one is false, so several worlds can agree on any value.
+  const auto problem = hidden_facts(8);
+  for (bool value : {true, false}) {
+    std::vector<Literal>& literals = problem->initial.oneofs.emplace_back();
+    for (int i = 0; i < 4; ++i) literals.emplace_back(value ? i : 4 + i, value);
+  }
+  std::set<int> first;
+  std::set<bool> random_values;
+  for (std::uint64_t seed = 0; seed < 10; ++seed) {
+    const RecordingBelief belief(problem);
+    Rng rng(seed);
+    const std::vector<World> sample = DiverseSampler(*problem).sample(belief, 4, rng);
+    for (std::size_t chosen = 1; chosen < 4; ++chosen) {
+      const auto differ_on = [&](int fact) {
+        const auto differs = [&](const World& world) { return world.initial[fact] != sample[0].initial[fact]; };
+        return std::any_of(sample.begin(), sample.begin() + chosen, differs);
+      };
+      const std::vector<Literal>& preferences = belief.preferences.at(chosen);
+      CHECK(
+          std::is_partitioned(preferences.begin(), preferences.end(), [&](Literal l) { return !differ_on(l.fact()); }));
+      for (Literal l : preferences) {
+        if (differ_on(l.fact())) {
+          random_values.insert(l.value());
+        } else {
+          CHECK(l.value() != sample[0].initial[l.fact()]);
+        }
+      }
+      CHECK(preferences.size() == 8);
+      first.insert(preferences.front().fact());
+    }
+  }
+  CHECK(first.size() > 4);
+  CHECK(random_values.size() == 2);
 }

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """FfProcessPlanner and its helper program: every way in which a call can end. FF's answers are checked in C++."""
 
+import ctypes
 import fcntl
 import json
 import os
@@ -12,8 +13,9 @@ import struct
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -32,12 +34,15 @@ LIMITS_DESCRIPTORS = pytest.mark.skipif(SANITIZED, reason="the sanitizers open p
 
 
 def task(facts: int, initial: list[int], goal: list[int], operators) -> ClassicalTask:
-    """Operators are given as the facts that they need, add and delete."""
+    """Operators are given as the facts that they need, add and delete, and a condition of the effect if it has one."""
     return ClassicalTask(
         facts,
         initial,
         goal,
-        [ClassicalTask.Operator(pre, [ClassicalTask.Effect([], add, delete)]) for pre, add, delete in operators],
+        [
+            ClassicalTask.Operator(pre, [ClassicalTask.Effect(*condition or [[]], add, delete)])
+            for pre, add, delete, *condition in operators
+        ],
     )
 
 
@@ -115,15 +120,28 @@ def test_a_helper_that_cannot_be_started(tmp_path):
     assert "No such file" in result.reason
 
 
-def test_the_helper_gets_the_whole_task(tmp_path, script):
-    sent = message(ONE_STEP)
-    assert solve(ONE_STEP, script(f"head -c {len(sent)} <&0 >'{tmp_path}/task'; {ANSWER}")).plan == [1]
+def test_the_helper_gets_the_whole_task_with_every_fact_of_a_list_once(tmp_path, script):
+    effects = [ClassicalTask.Effect(*lists) for lists in (([1, 1], [2, 0, 2], [1]), ([], [], [2]), ([2], [1], [0, 2]))]
+    operators = [ClassicalTask.Operator([0, 2], effects[:2]), ClassicalTask.Operator([], effects[2:])]
+    numbers = [3, 2, 0, 1, 1, 2, 2]  # the facts, two that hold, one that has to, two operators
+    numbers += [2, 0, 2, 2, 1, 1, 2, 2, 0, 1, 1, 0, 0, 1, 2]  # two preconditions, two effects
+    numbers += [0, 1, 1, 2, 1, 1, 2, 0, 2]
+    sent = struct.pack(f"=qq{len(numbers)}i", len(numbers), 3, *numbers)
+    helper = script(f"head -c {len(sent)} <&0 >'{tmp_path}/task'; {ANSWER}")
+    run = _core.Run()
+    run.deadline.start(20)
+    assert FfProcessPlanner(str(helper)).solve(ClassicalTask(3, [0, 1, 0], [2, 2], operators), run.deadline).plan == [1]
     assert (tmp_path / "task").read_bytes() == sent
 
 
 def test_an_answer_that_comes_in_pieces(script):
     first, others = r"printf '\0' >&0", r"printf '\0\0\0\1\0\0\0\1\0\0\0' >&0"
     assert solve(ONE_STEP, script(f"{first}; sleep 0.1; {others}")).plan == [1]
+
+
+def test_the_helper_does_not_see_the_environment(script, monkeypatch):
+    monkeypatch.setenv("SETTING", "1")
+    assert solve(ONE_STEP, script(f'[ "$SETTING" ] || {ANSWER}')).plan == [1]
 
 
 def test_output_of_the_helper_reaches_nobody(script, capfd):
@@ -137,6 +155,10 @@ def test_output_of_the_helper_reaches_nobody(script, capfd):
     [
         ((2, [2], [1], []), "the task has no fact 2"),
         ((2, [0], [-1], []), "the task has no fact -1"),
+        ((2, [0], [1], [([0, 3], [1], [0])]), "the task has no fact 3"),
+        ((2, [0], [1], [([], [], []), ([0], [-2], [0])]), "the task has no fact -2"),
+        ((2, [0], [1], [([0], [1], [2])]), "the task has no fact 2"),
+        ((2, [0], [1], [([0], [1], [0], [9])]), "the task has no fact 9"),
         ((-64, [], [], []), "the task has a negative number of facts"),
     ],
 )
@@ -157,7 +179,10 @@ def test_the_deadline_ends_a_search(leaves_no_child):
 
 
 def test_the_deadline_ends_a_helper_that_only_closes_the_connection(leaves_no_child, script):
-    assert solve(ONE_STEP, script("exec 0<&-; exec sleep 5"), seconds=0.2).outcome == Outcome.INTERRUPTED
+    start = time.monotonic()
+    helper = script("trap '' TERM; exec 0<&-; exec sleep 20")
+    assert solve(ONE_STEP, helper, seconds=0.2).outcome == Outcome.INTERRUPTED
+    assert time.monotonic() - start < 15
 
 
 def test_the_deadline_ends_a_helper_that_does_not_read_the_task(leaves_no_child, script):
@@ -166,6 +191,16 @@ def test_the_deadline_ends_a_helper_that_does_not_read_the_task(leaves_no_child,
     result = solve((len(facts), facts, [], []), script("exec sleep 5"), seconds=0.2)
     assert result.outcome == Outcome.INTERRUPTED
     assert time.monotonic() - start < 4
+
+
+def test_a_helper_that_ends_before_it_has_read_the_task(script):
+    facts = list(range(1 << 18))  # too many for the connection
+    previous = signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # Python ignores it, but its user may want it back
+    try:
+        result = solve((len(facts), facts, [], []), script("exit 12"))
+    finally:
+        signal.signal(signal.SIGPIPE, previous)
+    assert "status 12" in result.reason
 
 
 def test_signals_all_the_time_do_not_disturb_a_search(leaves_no_child):
@@ -191,7 +226,7 @@ def test_an_exception_of_a_signal_handler_ends_a_search(leaves_no_child):
     signal.setitimer(signal.ITIMER_REAL, 0.1)
     try:
         with pytest.raises(Stop):
-            solve(endless())
+            solve(endless(), seconds=20)
     finally:
         signal.signal(signal.SIGALRM, previous)
 
@@ -322,13 +357,19 @@ def message(problem, padding: int = 0) -> bytes:
     return struct.pack(f"=qq{len(numbers)}i", len(numbers), len(operators), *numbers)
 
 
-def start_helper(connection: socket.socket) -> subprocess.Popen:
-    """The helper inherits a signal mask and dispositions that must not matter."""
+@contextmanager
+def start_helper(connection: socket.socket) -> Iterator[subprocess.Popen]:
+    """The helper inherits a signal mask and dispositions that must not matter. If it does not end, it is killed."""
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])
     try:
-        return subprocess.Popen([HELPER], stdin=connection.fileno(), restore_signals=False)
+        helper = subprocess.Popen([HELPER], stdin=connection.fileno(), restore_signals=False)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    with helper:
+        try:
+            yield helper
+        finally:
+            helper.kill()
 
 
 @pytest.mark.parametrize(
@@ -377,19 +418,39 @@ def test_the_number_of_effects_has_a_limit():
         assert helper.wait(10) == 0
 
 
+@pytest.fixture
+def adopts_orphans():
+    """Where that is possible, a helper whose caller dies becomes a child of this process instead of process 1."""
+    if sys.platform != "linux":
+        yield
+        return
+    prctl, set_child_subreaper = ctypes.CDLL(None).prctl, 36
+    prctl(set_child_subreaper, 1)
+    yield
+    prctl(set_child_subreaper, 0)
+
+
 @pytest.mark.parametrize("missing", [0, 4], ids=["during the search", "before the end of the task"])
-def test_the_helper_does_not_outlive_its_caller(missing):
+def test_the_helper_does_not_outlive_its_caller(missing, adopts_orphans):
     """Also not if some other process, here this one, still has the caller's end of the connection."""
     ours, theirs = socket.socketpair()
-    call = "import subprocess, sys; subprocess.run([sys.argv[1]])"
-    with ours, theirs, subprocess.Popen([sys.executable, "-c", call, HELPER], stdin=theirs.fileno()) as caller:
+    call = "import subprocess, sys; run = subprocess.Popen(sys.argv[1]); print(run.pid, flush=True); run.wait()"
+    command = [sys.executable, "-c", call, str(HELPER)]
+    with ours, theirs, subprocess.Popen(command, stdin=theirs.fileno(), stdout=subprocess.PIPE) as caller:
+        assert caller.stdout
+        helper = int(caller.stdout.readline())
         theirs.close()
         task_message = message(endless(), padding=1 << 18)  # does not fit in the connection
         ours.sendall(task_message[: len(task_message) - missing])  # returns when the helper has started
         assert select.select([ours], [], [], 0.5) == ([], [], [])
         caller.kill()
         ours.settimeout(10)
-        assert ours.recv(1) == b""
+        try:
+            assert ours.recv(1) == b""
+        finally:
+            with suppress(OSError):  # it is not a child of this process everywhere
+                os.kill(helper, signal.SIGKILL)
+                os.waitpid(helper, 0)
 
 
 def test_a_helper_that_is_slow_to_read_the_task():

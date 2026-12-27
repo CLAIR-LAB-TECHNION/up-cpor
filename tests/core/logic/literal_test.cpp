@@ -40,4 +40,10 @@ TEST_CASE("a set of literals gives values to some facts") {
   CHECK(less != known);
   CHECK(less.is_subset_of(known));
   CHECK_FALSE(known.is_subset_of(less));
+
+  known.insert(~a);  // a contradiction
+  CHECK(known.contains(a));
+  CHECK(known.value(5).has_value());
+  known.erase(a);
+  CHECK(known.value(5) == false);
 }

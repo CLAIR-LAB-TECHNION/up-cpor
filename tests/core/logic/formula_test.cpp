@@ -85,6 +85,7 @@ TEST_CASE("the literals that prove a formula") {
   CHECK(proof(p) == Literals{p});
   CHECK(proof(pool.conjunction({p, ~q})) == Literals{p, ~q});
   CHECK(proof(pool.disjunction({s, r})) == Literals{r});
+  CHECK(proof(pool.disjunction({r, p, ~q})) == Literals{p});  // the first one is enough
   CHECK(proof(pool.disjunction({q, pool.conjunction({p, pool.disjunction({q, r})})})) == Literals{p, r});
   CHECK(proof(pool.disjunction({pool.conjunction({p, s}), pool.conjunction({r, ~q})})) == Literals{~q, r});
   for (Formula f : {Formula(false), Formula(q), Formula(s), pool.conjunction({p, s}), pool.disjunction({q, t})}) {
@@ -195,6 +196,7 @@ TEST_CASE("postfix notation") {
   };
   expect_error({}, "the tokens are not one formula");
   expect_error({P, Q}, "the tokens are not one formula");
+  for (int token : {AND(2), FormulaPool::kNot}) expect_error({token}, "an operator of a formula lacks an operand");
   expect_error({P, AND(2)}, "an operator of a formula lacks an operand");
   expect_error({6}, "a formula names a fact that does not exist");
 }
@@ -266,6 +268,7 @@ TEST_CASE("a formula with many parts can be one part of others") {
   CHECK(pool.kind(one) == Kind::Conjunction);
   CHECK(pool.kind(~one) == Kind::Disjunction);
   CHECK(pool.parts(one) == literals);
+  CHECK(pool.conjuncts(one) == literals);
   CHECK(pool.as_one_part(~all) == ~one);
   CHECK(pool.as_one_part(one) == one);
 

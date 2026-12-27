@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 
 #include "oracles/bfs_planner.hpp"
 #include "oracles/checked_belief.hpp"
@@ -23,6 +24,20 @@ void bind_testing(py::module_& core) {
       .def(py::init<std::uint64_t>(), py::arg("seed"))
       .def("coin", &Rng::coin)
       .def("below", &Rng::below, py::arg("bound"));
+
+  m.def(
+      "open_run",
+      [] {
+        auto run = std::make_shared<Run>();
+        const auto look = [run = run.get()] {
+          if (PyGILState_Check() != 0) throw std::logic_error("other threads of Python have to wait");
+          ++run->metrics.counts["looks"];
+        };
+        run->deadline = Deadline(look, Deadline::Clock::duration::zero());
+        return run;
+      },
+      "A run for calls that let other threads of Python run: one that does not fails when it looks at the time limit. "
+      "The looks are counted.");
 
   py::class_<RandomProblemOptions>(m, "RandomProblemOptions")
       .def(py::init<>())

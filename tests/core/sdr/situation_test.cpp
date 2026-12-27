@@ -15,18 +15,18 @@ namespace {
 
 const Literal p(0, true), q(1, true), done(2, true);
 
-/// p and q are hidden; "a" makes q true where p holds and then deletes p.
+/// p and q are hidden; "a" makes done true where q holds, q where p holds, and deletes p.
 std::shared_ptr<Problem> problem() {
   auto pr = std::make_shared<Problem>(std::vector<std::string>{"p", "q", "done"});
   pr->initial.known.insert(~done);
-  pr->add_action("a", Formula(true), {{p, q}, {Formula(true), ~p}});
+  pr->add_action("a", Formula(true), {{q, done}, {p, q}, {Formula(true), ~p}});
   pr->add_sensing_action("look", Formula(true), 1);
   return pr;
 }
 
 Situation situation_in(const std::shared_ptr<Problem>& pr) {
   const auto run = std::make_shared<Run>();
-  return {std::make_shared<ExplicitBelief>(pr, 10, run), {}, {}};
+  return {std::make_shared<ExplicitBelief>(pr, 16, run), {}, {}};
 }
 
 World world(const Situation& situation, Literal first, Literal second) {
@@ -46,26 +46,34 @@ TEST_CASE("the worlds to plan for are the sample and the witnesses, each once") 
 TEST_CASE("a witness is a new possible world in which the formula fails") {
   Situation s = situation_in(problem());
   CHECK(s.add_witness(p));
-  REQUIRE(s.witnesses.size() == 1);
-  CHECK_FALSE(s.witnesses[0].current[0]);
+  CHECK(s.add_witness(~p));
   CHECK_FALSE(s.add_witness(~done));
-  CHECK(s.witnesses.size() == 1);
+  REQUIRE(s.witnesses.size() == 2);
+  CHECK_FALSE(s.witnesses[0].current[0]);
+  CHECK(s.witnesses[1].current[0]);
   CHECK_THROWS_AS(s.add_witness(p), std::logic_error);  // the same world again
   s.sample.swap(s.witnesses);
   CHECK_THROWS_AS(s.add_witness(p), std::logic_error);
 }
 
-TEST_CASE("an action takes sample and witnesses along") {
+TEST_CASE("every action takes all worlds of the sample and all witnesses along") {
   const auto pr = problem();
   Situation s = situation_in(pr);
-  s.sample = {world(s, p, ~q)};
-  s.witnesses = {world(s, ~p, ~q)};
-  const Situation next = s.after(*pr, 0);
-  CHECK(next.sample[0].initial == s.sample[0].initial);
-  CHECK(next.sample[0].current[1]);
-  CHECK_FALSE(next.sample[0].current[0]);
-  CHECK_FALSE(next.witnesses[0].current[1]);
+  s.sample = {world(s, p, ~q), world(s, ~p, ~q)};
+  s.witnesses = {world(s, ~p, q), world(s, p, q)};
+  const Situation next = s.after(*pr, 0), last = next.after(*pr, 0);
+  const auto with = [](const World& before, const std::vector<Literal>& now) {
+    State current(3);
+    for (Literal l : now) current.assign(l);
+    return World{before.initial, current};
+  };
+  CHECK(next.sample == std::vector<World>{with(s.sample[0], {q}), with(s.sample[1], {})});
+  CHECK(last.sample == std::vector<World>{with(s.sample[0], {q, done}), with(s.sample[1], {})});
+  CHECK(next.witnesses == std::vector<World>{with(s.witnesses[0], {q, done}), with(s.witnesses[1], {q, done})});
+  CHECK(last.witnesses == next.witnesses);
   CHECK(next.knows(*pr, ~p));
+  CHECK(next.knows_value(*pr, 0));
+  CHECK(next.after(~p).sample == next.sample);  // whatever p was initially
 }
 
 TEST_CASE("an observation keeps the worlds that agree, and the sample only if s' does") {
@@ -79,6 +87,16 @@ TEST_CASE("an observation keeps the worlds that agree, and the sample only if s'
   CHECK(as_predicted.witnesses == std::vector<World>{with});
   CHECK(surprise.sample.empty());
   CHECK(surprise.witnesses == std::vector<World>{without});
+}
+
+TEST_CASE("a formula that holds in all worlds but one is not known, even if these are all at hand") {
+  auto pr = std::make_shared<Problem>(std::vector<std::string>{"a", "b", "c", "d"});
+  const Formula any =
+      pr->formulas.disjunction({Literal(0, true), Literal(1, true), Literal(2, true), Literal(3, true)});
+  Situation s = situation_in(pr);
+  s.sample = ExplicitBelief(pr, 16, std::make_shared<Run>()).worlds();
+  s.sample.erase(s.sample.begin());  // in the first one, no fact is true
+  CHECK_FALSE(s.knows(*pr, any));
 }
 
 TEST_CASE("knowing a formula, a value, and a formula under assumptions") {

@@ -174,6 +174,21 @@ TEST_CASE("a search with a limit gives the right answer or none") {
   CHECK(none > 50);
 }
 
+TEST_CASE("the value to try first is only a start") {
+  Deadline deadline;
+  Solver solver(2, {}, deadline);
+  solver.try_first(a);
+  CHECK(solver.solve());
+  CHECK(solver.value(0));
+  CHECK(solver.solve(~a));
+  CHECK(solver.solve());
+  CHECK_FALSE(solver.value(0));  // as the last search left it
+  CHECK(solver.solve_preferring({b}));
+  solver.try_first(a);
+  CHECK(solver.solve());
+  CHECK_FALSE(solver.value(0));
+}
+
 TEST_CASE("unit propagation fixes values") {
   Deadline deadline;
   const Solver solver(4, {{~a, b}, {~b, ~c}, {a}}, deadline);
