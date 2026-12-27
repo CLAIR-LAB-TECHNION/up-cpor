@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The beliefs of a tiny problem according to unified-planning. Nothing here comes from the package that is tested."""
+"""The beliefs of a small problem according to unified-planning. Nothing here comes from the package that is tested."""
 
 from collections import defaultdict
 from collections.abc import Iterator
@@ -20,11 +20,13 @@ class BeliefSpace:
 
     def __init__(self, problem: ContingentProblem, max_beliefs: int):
         """
-        :param problem: It must declare every hidden fluent as unknown, whatever else it says about it.
+        :param problem: Every hidden fluent must be a member of an initial constraint, negated or not. To occur within a
+            longer formula is not enough.
         :param max_beliefs: How many beliefs are visited. If there are more, the space is not complete.
         """
         self.problem = problem
         self._simulator = UPSequentialSimulator(problem, error_on_failed_checks=False)
+        self._evaluator = StateEvaluator(problem)
         self._instances = [
             action(*objects)
             for action in problem.actions
@@ -44,6 +46,9 @@ class BeliefSpace:
 
     def is_goal(self, state: UPState) -> bool:
         return self._simulator.is_goal(state)
+
+    def has_solution(self) -> bool:
+        return self.initial in self._solvable(self._successors)
 
     def has_dead_ends(self) -> bool:
         return self._solvable(self._successors) != self._successors.keys()
@@ -65,8 +70,9 @@ class BeliefSpace:
         return solvable
 
     def _initial_states(self) -> Iterator[UPState]:
-        evaluator, manager = StateEvaluator(self.problem), self.problem.environment.expression_manager
-        hidden = [literal for literal in self.problem.hidden_fluents if literal.is_fluent_exp()]
+        evaluator, manager = self._evaluator, self.problem.environment.expression_manager
+        members = {member.arg(0) if member.is_not() else member for member in self.problem.hidden_fluents}
+        hidden = [member for member in members if member.is_fluent_exp()]
         for values in product([manager.FALSE(), manager.TRUE()], repeat=len(hidden)):
             initial: Any = self._simulator.get_initial_state()
             state = initial.make_child(dict(zip(hidden, values, strict=True)))
@@ -93,12 +99,11 @@ class BeliefSpace:
 
     def _outcome(self, state: Any, instance: ActionInstance) -> Any:
         action = instance.action
-        if not isinstance(action, SensingAction):
-            return self._simulator.apply_unsafe(state, instance), {}
-        [literal] = action.observed_fluents
+        observed = action.observed_fluents if isinstance(action, SensingAction) else []
         parameters: Any = dict(zip(action.parameters, instance.actual_parameters, strict=True))
-        fluent = (literal.arg(0) if literal.is_not() else literal).substitute(parameters)
-        return state, {fluent: state.get_value(fluent)}
+        formulas = [(f.arg(0) if f.is_not() else f).substitute(parameters) for f in observed]
+        observation = {formula: self._evaluator.evaluate(formula, state) for formula in formulas}
+        return self._simulator.apply_unsafe(state, instance), observation
 
 
 class Execution(ExecutionEnvironment):
