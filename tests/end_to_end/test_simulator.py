@@ -8,6 +8,7 @@ import pytest
 from unified_planning.engines import UPSequentialSimulator
 from unified_planning.exceptions import UPUsageError
 from unified_planning.model.contingent import SensingAction
+from unified_planning.model.fluent import get_all_fluent_exp
 from unified_planning.model.walkers import StateEvaluator
 from unified_planning.plans import ActionInstance
 
@@ -70,14 +71,15 @@ def test_a_goal_that_holds_initially():
 @pytest.mark.parametrize("seed", range(20))
 def test_random_actions_do_what_they_do_in_unified_planning(seed):
     """The initial state satisfies the constraints, and both agree on what is applicable, on every value and on the
-    goal."""
+    goal. What the simulator does not list never changes."""
     rng = random.Random(seed)
     problem = solvable_problem(seed)
     simulator = SDRSimulator(problem, seed)
     for fluent, value in simulator.state.items():
         problem.set_initial_value(fluent, value)
     reference = UPSequentialSimulator(problem, error_on_failed_checks=False)
-    state = reference.get_initial_state()
+    initial = state = reference.get_initial_state()
+    others = [f for fluent in problem.fluents for f in get_all_fluent_exp(problem, fluent) if f not in simulator.state]
     evaluator = StateEvaluator(problem)
 
     def number_holding(formulas):
@@ -98,6 +100,7 @@ def test_random_actions_do_what_they_do_in_unified_planning(seed):
                 observation[fluent] = state.get_value(fluent)
             assert simulator.apply(instance) == observation
             assert all(state.get_value(fluent).is_true() == value for fluent, value in simulator.state.items())
+            assert all(state.get_value(fluent) == initial.get_value(fluent) for fluent in others)
         else:
             with pytest.raises(UPUsageError, match="not an applicable action"):
                 simulator.apply(instance)

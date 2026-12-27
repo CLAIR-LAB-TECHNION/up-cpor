@@ -63,10 +63,10 @@ def test_an_inapplicable_action_is_refused_and_changes_nothing():
     problem = search()
     simulator = SDRSimulator(problem)
     before = simulator.state
-    take, enter = problem.action("take"), problem.action("enter")
+    take, enter, ls = problem.action("take"), problem.action("enter"), problem.action("ls")
     assert isinstance(enter, InstantaneousAction)
     enter.add_precondition(Not(FOUND()))
-    for action in (take, enter):
+    for action in (take, enter, ls):
         with pytest.raises(UPUsageError, match="not an applicable action"):
             simulator.apply(ActionInstance(action, [A]))
     assert simulator.state == before

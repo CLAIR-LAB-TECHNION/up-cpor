@@ -96,7 +96,9 @@ def small(problem: ProblemT, p_default: bool = False) -> ProblemT:
 
 
 def assert_same_semantics(problem: Problem) -> None:
-    """In every state, the goal has the same value and the same actions are applicable and have the same successors."""
+    """In every state, the goal has the same value and the same actions are applicable and have the same successors.
+
+    An atom that is not a fact always has its initial value."""
     result = ground(problem)
     core = result.core
     numbers = {(a.action, a.actual_parameters): number for number, a in enumerate(result.actions)}
@@ -116,8 +118,11 @@ def assert_same_semantics(problem: Problem) -> None:
                 assert (number is not None and core.holds(core.actions[number].precondition, state)) == applicable
                 if applicable:
                     successor = simulator.apply_unsafe(original, instance)
-                    expected = State([successor.get_value(fluent).is_true() for fluent in result.fluents])
-                    assert core.progress(number, state) == expected
+                    after = core.progress(number, state)
+                    for fluent, value in initial_values.items():
+                        fact = result.facts.get(fluent)
+                        expected = value.is_true() if fact is None else after[fact]
+                        assert successor.get_value(fluent).is_true() == expected
 
 
 CONDITIONS = {
@@ -139,6 +144,7 @@ CONDITIONS = {
     "forall over a static atom": lambda x: Or(R(), Forall(And(LINK(x, Y), P(Y)), Y)),
     "not over quantifiers": lambda x: Not(Forall(Exists(And(LINK(Y, Z), Iff(P(Z), Q(Y))), Z), Y)),
     "two variables": lambda x: Exists(And(P(Y), Q(Z), LINK(Y, Z), LINK(x, Z)), Y, Z),
+    "two different objects": lambda x: Exists(And(P(Y), Q(Z), Not(Equals(Y, Z))), Y, Z),
     "shadowed variable": lambda x: Exists(And(P(Y), Exists(And(Q(Y), LINK(A, Y)), Y)), Y),
     "type without objects": lambda x: Or(Exists(SEEN(G), G), And(P(x), Forall(SEEN(G), G))),
 }
@@ -146,11 +152,13 @@ CONDITIONS = {
 
 @pytest.mark.parametrize("condition", CONDITIONS.values(), ids=CONDITIONS)
 def test_conditions(condition):
+    """Each is the precondition of one action, and its opposite that of another one."""
     problem = small(Problem())
-    action = InstantaneousAction("act", x=THING)
-    action.add_precondition(condition(action.x))
-    action.add_effect(R, True)
-    problem.add_action(action)
+    for name, formula in (("act", condition), ("opposite", lambda x: Not(condition(x)))):
+        action = InstantaneousAction(name, x=THING)
+        action.add_precondition(formula(action.x))
+        action.add_effect(R, True)
+        problem.add_action(action)
     problem.add_goal(Not(R()))
     problem.add_goal(condition(B))
     assert_same_semantics(problem)
@@ -161,12 +169,14 @@ EFFECTS = {
     "unconditional and conditional": lambda x: [(P(x), True), (Q(x), True, R())],
     "add and delete": lambda x: [(P(x), False), (P(A), True)],
     "add and delete under conditions": lambda x: [(R(), True, P(x)), (R(), False, Q(x))],
+    "either of two conditions": lambda x: [(R(), True, P(x)), (R(), True, Q(x))],
     "shared condition": lambda x: [(P(x), True, And(R(), Q(x))), (Q(x), True, And(R(), P(x)))],
-    "value": lambda x: [(P(x), P(B)), (P(B), P(x))],
+    "value": lambda x: [(P(x), Or(P(B), Q(B))), (P(B), P(x))],
     "value under a condition": lambda x: [(R(), Iff(P(x), MARK(x)), Not(Q(x)))],
     "static condition": lambda x: [(P(x), True, MARK(x)), (Q(x), True, Not(MARK(x)))],
     "forall": lambda x: [(P(Y), False, Not(Equals(x, Y)), [Y])],
     "forall over a static atom": lambda x: [(Q(Y), P(Y), And(LINK(x, Y), Not(R())), [Y])],
+    "forall with a static value": lambda x: [(P(Y), MARK(Y), Q(x), [Y])],
     "forall over two variables": lambda x: [(P(Y), True, And(LINK(Y, Z), Q(Z)), [Y, Z])],
     "quantified conditions": lambda x: [(R(), True, Exists(And(P(Y), Q(Y)), Y)), (P(x), False, Forall(Q(Y), Y))],
     "forall over a type without objects": lambda x: [(R(), True, Not(SEEN(G)), [G]), (P(x), True)],
@@ -569,9 +579,11 @@ def test_atoms_that_only_impossible_actions_would_write_are_static():
     arrive = InstantaneousAction("arrive")
     arrive.add_effect(Q(Y), True, P(Y), [Y])
     problem.add_actions([meet, move, look, arrive])
-    problem.add_goal(P(problem.object("o1")))
+    o1 = problem.object("o1")
+    problem.set_initial_value(Q(o1), True)
+    problem.add_goal(Or(P(o1), Not(Q(o1))))
     core = ground(problem).core
-    # No action writes p(o0), so that nothing can move from o0 to o1, so that no action writes p(o1), and so on.
+    # No action writes p(o0), so that nothing can move from o0 to o1, so that none writes p(o1) and q(o1), and so on.
     assert core.fact_names == ["p(o3)", "q(o3)"]
     assert [action.name for action in core.actions] == ["meet(o3, o3)", "move(o3, o3)", "look(o3)", "arrive"]
     assert core.postfix(core.goal) == [_core.disjunction_token(0)]
@@ -582,8 +594,13 @@ def test_a_static_atom_may_repeat_a_parameter():
     problem.add_objects([A, B])
     loop = InstantaneousAction("loop", x=THING)
     loop.add_precondition(LINK(loop.x, loop.x))
-    problem.add_action(loop)
-    assert [str(action) for action in ground(problem).actions] == ["loop(o1)"]
+    between = problem.add_fluent("between", x=THING, y=THING, z=THING)
+    for x in (A, B):
+        problem.set_initial_value(between(x, A, B), True)
+    leave = InstantaneousAction("leave", x=THING, y=THING)
+    leave.add_precondition(between(leave.x, leave.x, leave.y))
+    problem.add_actions([loop, leave])
+    assert [str(action) for action in ground(problem).actions] == ["loop(o1)", "leave(a, b)"]
 
 
 def many_initial_values(problem: Problem) -> None:

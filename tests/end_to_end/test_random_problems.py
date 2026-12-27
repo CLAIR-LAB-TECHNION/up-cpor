@@ -35,7 +35,7 @@ def through_pddl(problem: ContingentProblem) -> ContingentProblem:
 
 
 def test_a_problem_without_dead_ends_is_solved(seed):
-    """Every second one with the default parameters, and the others with random ones. Every fourth one comes from
+    """Every third one with the default parameters, and the others with random ones. Every fourth one comes from
     PDDL."""
     problem = solvable_problem(seed)
     if seed % 4 == 0:
@@ -43,7 +43,7 @@ def test_a_problem_without_dead_ends_is_solved(seed):
     rng = random.Random(seed)
 
     def parameters(values: dict[str, list[Any]]) -> dict[str, Any]:
-        return {name: rng.choice(choices) for name, choices in values.items()} if seed % 2 else {}
+        return {name: rng.choice(choices) for name, choices in values.items()} if seed % 3 else {}
 
     result: Any = CPORImpl(**parameters(OFFLINE)).solve(problem)
     assert result.plan is not None, result.log_messages

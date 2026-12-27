@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Random problems with so many hidden facts that their belief space cannot be explored."""
+"""Random problems: tiny ones of any kind, and others that are too large to explore but have a solution."""
 
 import random
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from unified_planning.model import FNode
@@ -33,6 +33,70 @@ ATTIC = UserType("attic", PLACE)  # there is none
 OBJECT = UserType("object")  # that of everything in PDDL without types
 
 CONNECTIVES: list[Callable[..., FNode]] = [And, Or, Implies, Iff]
+
+
+def tiny_problem(rng: random.Random) -> ContingentProblem:
+    """A problem with three hidden facts, whose conditions are any formulas. It may have dead ends or no solution.
+
+    An agent has to deal with three rooms. There is an action for the case that a condition holds and one for the case
+    that it does not. Other actions can change everything, also in a way that does harm.
+    """
+    problem = ContingentProblem("tiny")
+    rooms = [Object(f"room{number}", ROOM) for number in range(3)]
+    problem.add_objects(rooms)
+    fixed, hidden, done = (Fluent(name, x=ROOM) for name in ("fixed", "hidden", "done"))
+    lit = Fluent("lit")
+    for fluent in (fixed, hidden, done, lit):
+        problem.add_fluent(fluent, default_initial_value=False)
+    for fact in (*map(fixed, rooms), done(rng.choice(rooms)), lit()):
+        problem.set_initial_value(fact, rng.random() < 0.7)
+    x, y = InstantaneousAction("", x=ROOM).parameter("x"), Variable("y", ROOM)
+
+    def formula(terms: list[Any], fluents: Sequence[Fluent] = (fixed, fixed, hidden, done), size: int = 0) -> FNode:
+        """A formula of `size` parts, by default of up to five, whose atoms are made from the fluents and terms."""
+        size = size or rng.randint(1, 5)
+        if size == 1:
+            atom = rng.choice(fluents)(rng.choice(terms))
+            return rng.choice([atom, atom, atom, Equals(rng.choice(terms), rng.choice(terms))])
+        kind = rng.randrange(3)
+        if kind == 0:
+            return Not(formula(terms, fluents, size - 1))
+        if kind == 1:
+            variable = Variable(f"v{size}", ROOM)
+            return rng.choice([Exists, Forall])(formula([*terms, variable], fluents, size - 1), variable)
+        left = rng.randrange(1, size)
+        return rng.choice(CONNECTIVES)(formula(terms, fluents, left), formula(terms, fluents, size - left))
+
+    def add_action(name: str, precondition: FNode, facts: list[FNode]) -> InstantaneousAction:
+        """Adds an action that changes some of the facts, those about y for every room."""
+        action = InstantaneousAction(name, x=ROOM)
+        action.add_precondition(precondition)
+        for fact in facts:
+            variables = [y] if any(term.is_variable_exp() for term in fact.args) else []
+            value, condition = (formula([x, *variables, *rooms]) for _ in range(2))
+            action.add_effect(fact, rng.choice([TRUE(), FALSE(), value]), rng.choice([TRUE(), condition]), variables)
+        problem.add_action(action)
+        return action
+
+    for room in rooms:
+        problem.add_unknown_initial_constraint(hidden(room))
+        problem.add_goal(rng.choice([done(room), done(room), Or(done(room), formula(rooms))]))
+    if rng.random() < 0.5:
+        problem.add_oneof_initial_constraint([rng.choice([hidden(room), Not(hidden(room))]) for room in rooms])
+    if rng.random() < 0.5:
+        problem.add_or_initial_constraint([formula(rooms, [hidden]), formula(rooms, [hidden])])
+    for number in range(rng.randint(1, 2)):
+        look = SensingAction(f"look{number}", x=ROOM)
+        look.add_observed_fluent(rng.choice([hidden(x), Not(hidden(x)), done(x)]))
+        look.add_precondition(rng.choice([TRUE(), formula([x, *rooms])]))
+        problem.add_action(look)
+    condition = formula([x, *rooms], [hidden])
+    for name, case in (("do", condition), ("do_otherwise", Not(condition))):
+        add_action(name, case, rng.choice([[], [], [hidden(x)], [lit()]])).add_effect(done(x), True)
+    for number in range(rng.randint(1, 2)):
+        facts = rng.sample([done(x), hidden(x), lit(), rng.choice([done(y), hidden(y)])], rng.randint(1, 2))
+        add_action(f"act{number}", rng.choice([TRUE(), formula([x, *rooms])]), facts)
+    return problem
 
 
 def solvable_problem(seed: int) -> ContingentProblem:

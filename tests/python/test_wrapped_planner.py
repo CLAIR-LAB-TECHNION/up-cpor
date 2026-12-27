@@ -226,6 +226,16 @@ def test_the_engine_gets_the_time_that_is_left():
     assert (last.outcome, last.reason) == (Outcome.INTERRUPTED, "the time limit was reached")
 
 
+@pytest.mark.parametrize("seconds", [0.25, 0.0])
+def test_hardly_any_time_is_not_unlimited_time(seconds):
+    """There can be none left although the deadline had not passed a moment before."""
+    answer = Mock(return_value=result(Status.TIMEOUT))
+    planner = WrappedPlanner(engine_class(CLASSICAL, answer)(), get_environment())
+    planner.solve(ONE_STEP, Mock(remaining=Mock(return_value=seconds)))
+    [(_, timeout)] = [call.args for call in answer.call_args_list]
+    assert timeout == seconds
+
+
 @pytest.mark.parametrize("error", [None, OSError("the directory is not empty")])
 def test_an_engine_that_ends_at_the_deadline(error):
     run = Run()
@@ -326,32 +336,45 @@ def successor(action, state):
 
 
 def random_operators(random, count):
-    """Over four facts. Many of them delete a fact under one condition and add it under another."""
+    """Over four facts. Many of them delete a fact under one condition and add it under one or two others."""
 
     def some(most):
         return random.sample(range(4), random.randint(0, most))
 
-    return [operator(some(1), *[(some(2), some(2), some(2)) for _ in range(2)]) for _ in range(count)]
+    return [
+        operator(some(2), *[(some(2), some(2), some(2)) for _ in range(random.randint(1, 4))]) for _ in range(count)
+    ]
 
 
-def test_an_action_has_the_effects_of_its_operator():
-    operators = [op for op in random_operators(Random(0), 200) if any(e.add or e.delete for e in op.effects)]
+@pytest.mark.parametrize("lacking", [set(), {"CONDITIONAL_EFFECTS"}], ids=["one action", "an action for each case"])
+def test_an_action_has_the_effects_of_its_operator(lacking):
+    """In every state in which an operator is applicable, one of its actions is, unless it would change nothing."""
+    operators = random_operators(Random(0), 200)
     problems = []
 
     def answer(problem, _):
         problems.append(problem)
         return result(Status.UNSOLVABLE_PROVEN)
 
-    solve(answer, ClassicalTask(4, [], [0], operators))
+    solve(answer, ClassicalTask(4, [], [0], operators), CLASSICAL - lacking)
     [problem] = problems
     atoms = list(problem.initial_values)
-    for op, action in zip(operators, problem.actions, strict=True):
-        assert set(action.preconditions) == {atoms[fact] for fact in op.precondition}
+    for number, op in enumerate(operators):
+        actions = [action for action in problem.actions if action.name.split("_")[0] == f"o{number}"]
         for values in product([False, True], repeat=4):
             state = frozenset(compress(atoms, values))
-            if holds(action.environment.expression_manager.And(action.preconditions), state):
-                after = testing.progress(op, State(values))
-                assert successor(action, state) == set(compress(atoms, [after[fact] for fact in range(4)]))
+            after = testing.progress(op, State(values))
+            successors = [
+                successor(action, state)
+                for action in actions
+                if all(holds(condition, state) for condition in action.preconditions)
+            ]
+            if not all(values[fact] for fact in op.precondition):
+                assert not successors
+            elif successors:
+                assert successors == [set(compress(atoms, [after[fact] for fact in range(4)]))]
+            else:
+                assert after == State(values)
 
 
 def search(problem, _):
