@@ -67,6 +67,44 @@ TEST_CASE("negation pushes to the literals") {
   CHECK(pool.conjuncts(pool.disjunction({p, ~q})) == std::vector<Formula>{pool.disjunction({p, ~q})});
 }
 
+TEST_CASE("the literals that prove a formula") {
+  FormulaPool pool(5);
+  const Literal p(0, true), q(1, true), r(2, true), s(3, true), t(4, true);
+  LiteralSet known(5);
+  for (Literal l : {p, ~q, r}) known.insert(l);
+  const auto proof = [&](Formula f) -> std::optional<std::vector<Literal>> {
+    LiteralSet result(5);
+    if (pool.prove(f, known, result)) return result.literals();
+    CHECK(result.literals().empty());
+    return std::nullopt;
+  };
+  using Literals = std::vector<Literal>;
+  CHECK(proof(Formula(true)) == Literals{});
+  CHECK(proof(p) == Literals{p});
+  CHECK(proof(pool.conjunction({p, ~q})) == Literals{p, ~q});
+  CHECK(proof(pool.disjunction({s, r})) == Literals{r});
+  CHECK(proof(pool.disjunction({q, pool.conjunction({p, pool.disjunction({q, r})})})) == Literals{p, r});
+  CHECK(proof(pool.disjunction({pool.conjunction({p, s}), pool.conjunction({r, ~q})})) == Literals{~q, r});
+  for (Formula f : {Formula(false), Formula(q), Formula(s), pool.conjunction({p, s}), pool.disjunction({q, t})}) {
+    CHECK(proof(f) == std::nullopt);
+  }
+  CHECK(proof(pool.disjunction({s, ~s})) == Literals{});  // the pool makes it the constant true
+}
+
+TEST_CASE("a proof takes time in proportion to the formula") {
+  // Every disjunction has the rest of the formula as its second part.
+  constexpr int kDepth = 20000;
+  FormulaPool pool(2);
+  const Literal no(0, true), yes(1, true);
+  Formula f = yes;
+  for (int i = 0; i < kDepth; ++i) f = pool.disjunction({no, pool.conjunction({yes, f})});
+  LiteralSet known(2), proof(2);
+  known.insert(~no);
+  known.insert(yes);
+  CHECK(pool.prove(f, known, proof));
+  CHECK(proof.literals() == std::vector<Literal>{yes});
+}
+
 TEST_CASE("three-valued evaluation") {
   FormulaPool pool(3);
   const LiteralSet known = set_of({p, ~q});  // r is unknown

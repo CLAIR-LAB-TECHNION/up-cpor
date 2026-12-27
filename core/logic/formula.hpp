@@ -87,6 +87,10 @@ class FormulaPool {
   /// The value of `f` where value(p) is the value of fact p, if it has one; three-valued.
   std::optional<bool> evaluate(Formula f, const std::function<std::optional<bool>(int)>& value) const;
 
+  /// Adds literals of `known` that make `f` true to `proof`: all that a conjunction needs, and those of the first true
+  /// part of a disjunction. False, and nothing added, if `known` does not make `f` true.
+  bool prove(Formula f, const LiteralSet& known, LiteralSet& proof) const;
+
   /// The literals whose conjunction `f` is, or nothing if it is not one. Constant true has no literals.
   std::optional<std::vector<Literal>> as_literals(Formula f) const;
   /// The facts that occur in `f`, in ascending order.
@@ -126,6 +130,12 @@ class FormulaPool {
   /// Calls visit(node) once for every node below and including that of `f`, parts first, except where skip(node).
   template <class Skip, class Visit>
   void post_order(Formula f, Skip&& skip, Visit&& visit) const;
+  using Values = std::unordered_map<std::uint32_t, std::optional<bool>>;  // of the nodes that are no atoms
+  /// The value of `f`, which is a literal or whose node is in `values`.
+  std::optional<bool> value_of(Formula f, const std::function<std::optional<bool>(int)>& value,
+                               const Values& values) const;
+  /// The values of all nodes below and including that of `f`.
+  Values values_below(Formula f, const std::function<std::optional<bool>(int)>& value) const;
   std::size_t hash_parts(const Formula* first, const Formula* last) const;
   /// The node with exactly these parts, which is added if there is none.
   Formula node_of(const std::vector<Formula>& parts);

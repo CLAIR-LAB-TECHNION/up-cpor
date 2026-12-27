@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 
+#include "belief/regression_belief.hpp"
 #include "core/planning.hpp"
 #include "oracles/belief_space.hpp"
 #include "oracles/random_problems.hpp"
@@ -42,8 +43,9 @@ std::shared_ptr<Problem> idle_look() {
 }
 
 /// Plans offline and checks the result against the exact belief space. False if there is no plan.
-bool check(const std::shared_ptr<Problem>& problem, const BeliefSpace& space, const Setup& setup, bool reuse) {
-  CporPlanner planner(setup.planner, setup.belief, reuse);
+bool check(const std::shared_ptr<Problem>& problem, const BeliefSpace& space, const Setup& setup,
+           const Belief::Ptr& belief, bool reuse) {
+  CporPlanner planner(setup.planner, belief, reuse);
   try {
     planner.solve();
   } catch (const PlanningFailure& failure) {
@@ -54,6 +56,12 @@ bool check(const std::shared_ptr<Problem>& problem, const BeliefSpace& space, co
   REQUIRE(first_flaw(*problem, planner.graph()) == "");
   REQUIRE(space.solvable);
   return true;
+}
+
+/// The exact belief, in which every known literal is recorded, or the one of the planner, in which some are missing.
+Belief::Ptr belief_of(const Setup& setup, bool exact) {
+  if (exact) return setup.belief;
+  return std::make_shared<RegressionBelief>(setup.problem, setup.run);
 }
 
 PlanGraph solve(const Setup& setup, bool reuse = true) {
@@ -149,6 +157,26 @@ TEST_CASE("a solve after one that failed starts anew") {
   CHECK(planner.graph().nodes.size() == 1);
 }
 
+TEST_CASE("a part whose goal follows from an observation can be reused") {
+  // One of d and e holds, and the goal is e or f. The plan tries d; if it is false, e holds and nothing is left to do.
+  auto pr = std::make_shared<Problem>(std::vector<std::string>{"d", "e", "f"});
+  const Literal d(0, true), e(1, true), f(2, true);
+  pr->initial.known.insert(~f);
+  pr->initial.oneofs = {{d, e}};
+  pr->goal = pr->formulas.disjunction({e, f});
+  pr->add_sensing_action("try", always, d.fact());
+  pr->add_action("make f", d, {{always, f}});
+  for (bool exact : {false, true}) {
+    const Setup setup(pr);
+    CporPlanner planner(setup.planner, belief_of(setup, exact));
+    planner.solve();
+    CHECK(first_flaw(*pr, planner.graph()) == "");
+    REQUIRE(planner.graph().nodes.size() == 2);
+    REQUIRE(planner.requirements(planner.graph().root));
+    CHECK(planner.requirements(planner.graph().root)->observations->at(e) == std::vector<std::vector<Literal>>{{~d}});
+  }
+}
+
 TEST_CASE("the deadline stops the construction") {
   const Setup setup(doors());
   setup.run->deadline.start(0.0);
@@ -166,7 +194,8 @@ TEST_CASE("random problems: the plan is valid, and there is one where there are 
     options.hidden = 2 + round % 3;
     const auto pr = random_problem(options, rng);
     const BeliefSpace space = explore_beliefs(*pr);
-    if (check(pr, space, Setup(pr, round, 1 + round % 3), true)) {
+    const Setup setup(pr, round, 1 + round % 3);
+    if (check(pr, space, setup, belief_of(setup, round % 4 < 2), true)) {
       ++solved;
       conformant += options.sensing_actions == 0;
     }
@@ -183,7 +212,7 @@ TEST_CASE("random corridors: plans that branch and reuse their parts are valid")
     const BeliefSpace space = explore_beliefs(*pr);
     for (bool reuse : {false, true}) {
       const Setup setup(pr, round, 1 + round % 3);
-      solved += check(pr, space, setup, reuse);
+      solved += check(pr, space, setup, belief_of(setup, round % 4 < 2), reuse);
       reused += setup.run->metrics.counts.count("reuse") > 0;
     }
   }

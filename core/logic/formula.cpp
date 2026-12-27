@@ -2,6 +2,7 @@
 #include "logic/formula.hpp"
 
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 
 namespace cpor {
@@ -127,29 +128,54 @@ Formula FormulaPool::simplify(Formula f, const LiteralSet& known, Memo& memo) {
       memo);
 }
 
-std::optional<bool> FormulaPool::evaluate(Formula f, const std::function<std::optional<bool>(int)>& value) const {
-  std::unordered_map<std::uint32_t, std::optional<bool>> values;
-  const auto value_of = [&](Formula part) -> std::optional<bool> {
-    std::optional<bool> v = true;
-    if (part.node() >= atoms_) {
-      v = values.at(part.node());
-    } else if (part.node() > 0) {
-      v = value(static_cast<int>(part.node()) - 1);
-    }
-    return v && part.negated() ? !*v : v;
-  };
+std::optional<bool> FormulaPool::value_of(Formula f, const std::function<std::optional<bool>(int)>& value,
+                                          const Values& values) const {
+  std::optional<bool> v = true;
+  if (f.node() >= atoms_) {
+    v = values.at(f.node());
+  } else if (f.node() > 0) {
+    v = value(static_cast<int>(f.node()) - 1);
+  }
+  return v && f.negated() ? !*v : v;
+}
+
+FormulaPool::Values FormulaPool::values_below(Formula f, const std::function<std::optional<bool>(int)>& value) const {
+  Values values;
   post_order(
       f, [&](std::uint32_t node) { return node < atoms_ || values.count(node) > 0; },
       [&](std::uint32_t node) {
         std::optional<bool> all = true;
         for_each_part(Formula::from_code(2 * node), [&](Formula part) {
           if (all == false) return;
-          const std::optional<bool> v = value_of(part);
+          const std::optional<bool> v = value_of(part, value, values);
           if (v != true) all = v;
         });
         values.emplace(node, all);
       });
-  return value_of(f);
+  return values;
+}
+
+std::optional<bool> FormulaPool::evaluate(Formula f, const std::function<std::optional<bool>(int)>& value) const {
+  return value_of(f, value, values_below(f, value));
+}
+
+bool FormulaPool::prove(Formula f, const LiteralSet& known, LiteralSet& proof) const {
+  const auto value = [&](int fact) { return known.value(fact); };
+  const Values values = values_below(f, value);
+  const auto is_true = [&](Formula g) { return value_of(g, value, values) == true; };
+  if (!is_true(f)) return false;
+  std::set<Formula> used{f};
+  for (std::vector<Formula> open{f}; !open.empty();) {
+    const Formula g = open.back();
+    open.pop_back();
+    if (kind(g) == Kind::Literal) proof.insert(literal(g));
+    std::vector<Formula> needed = parts(g);
+    if (kind(g) == Kind::Disjunction) needed = {*std::find_if(needed.begin(), needed.end(), is_true)};
+    for (Formula part : needed) {
+      if (used.insert(part).second) open.push_back(part);
+    }
+  }
+  return true;
 }
 
 std::optional<std::vector<Literal>> FormulaPool::as_literals(Formula f) const {

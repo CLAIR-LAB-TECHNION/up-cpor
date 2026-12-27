@@ -36,7 +36,7 @@ of a classical task. A problem that needs more numbers ends without a plan, and 
 ## The proof
 
 **The classical search never fails.** Every action that the planner executes has a precondition that holds in the whole
-belief, and both outcomes of every sensing action it executes are possible. So every belief it plans in is reachable,
+belief, and both outcomes of every sensing action it plans are possible. So every belief it plans in is reachable,
 and has a contingent plan π. Let *W* be the worlds of the translation, which are all possible, and follow π with the
 observations that *s′* produces. This gives an action sequence that is applicable in every world of *W* as long as the
 world agrees with the observations, and at whose end the goal holds in those that still do. By 2 it is a plan of the
@@ -48,15 +48,15 @@ the plan was made for. Since *w* is still possible, it agrees with all observati
 these are the observations that *s′* produces. A sensing action that was skipped because its outcome was known shows the
 same in *w* and in *s′*. So *w* was never refuted, and by 2 the condition holds in it, which is a contradiction.
 
-**Failures come to an end.** Call an observation informative if its outcome was not known; only such ones are made. By 4,
-the witnesses at a point of a branch contain all those that were added since the last observation, and each of these is
-new. There are no more of them than initial states of the belief. So between two observations there are finitely many
+**Failures come to an end.** Call an observation informative if its outcome was not known; only such ones are planned.
+By 4, the witnesses at a point of a branch contain all those that were added since the last observation, and each of
+these is new. There are no more of them than initial states of the belief. So between two observations there are finitely many
 failures, and between two failures finitely many actions, because a plan is finite.
 
-**Every branch ends.** Both outcomes of an observation exclude at least one initial state that was possible before. There
-are finitely many initial states, so a branch has finitely many observations. With the last step, it has finitely many
-nodes, and it can only end where the goal is known or where a finished part of the graph takes over. As every node has at
-most two successors, the whole graph is finite.
+**Every branch ends.** Both outcomes of such an observation exclude at least one initial state that was possible before.
+There are finitely many initial states, so a branch has finitely many observations. With the last step, it has finitely
+many nodes, and it can only end where the goal is known or where a finished part of the graph takes over, which is
+finite as well. As every node has at most two successors, the whole graph is finite.
 
 **The plan is valid.** Every action was checked against the whole belief, every branch ends where the goal holds in the
 whole belief, and both outcomes of every observation are covered. By 5 this stays true where parts are shared.
@@ -65,15 +65,19 @@ whole belief, and both outcomes of every observation are covered. By 5 this stay
 
 ## Why reuse is sound
 
-Let a finished plan τ have the requirements *K*, *H* and *O* of CPOR §5.4 to §5.6, and let *b* be a belief in which
-every literal of *K* is known and in which the observations *o* prove *l*, for every *l* and every *o* ∈ *O(l)*. Then τ
-is valid in *b*. By induction over τ:
+Let a finished plan τ have the requirements *K*, *H* and *O* that `ClosedNodes` computes, after CPOR §5.4 to §5.6. Let
+*b* be a belief in which every literal of *K* is known and in which the observations *o* prove *l*, for every *l* and
+every *o* ∈ *O(l)*. Then τ is valid in *b*. It does not matter whether the facts in *H* are known in *b*, but *H*
+contains every fact that occurs in *O*. The proof is by induction over τ:
 
 * **The goal** follows from *K*.
-* **An action *a* followed by τ′.** Its precondition follows from *K*. So does what *a* does to the facts that τ′ depends
-  on: it makes or leaves true every literal that τ′ requires, and leaves alone every fact in *H(τ′)*, which contains
-  those in *O(τ′)*. So what the observations prove before *a* they prove after it.
-* **A sensing action with observed literal *q* followed by τ′.** Its precondition follows from *K*. A literal that τ′
-  requires is *q* itself, or it is in *K*, or {*q*} or one of its subsets is in *O* for it and *q* proves it. It is not
-  ¬*q*, because every literal of *K(τ′)* was known where τ′ was made. If *o′* is in *O(τ′)* for *l*, then a subset of
-  *o′* ∪ {*q*} is in *O* for *l*, so *q* and *o′* prove *l*, because more observations prove no less.
+* **An action *a* followed by τ′.** Its precondition follows from *K*. So does what *a* does to the facts that τ′
+  depends on: it makes or leaves true every literal of *K(τ′)*, and leaves alone every fact in *H(τ′)*, so also every
+  fact in *O(τ′)*. So all literals of *K(τ′)* are known after *a*. And what observations prove before *a* about facts in
+  *O(τ′)*, they prove after it, because these facts are the same.
+* **A sensing action with observed literal *q* followed by τ′.** Its precondition follows from *K*. If *q* is possible
+  in *b*, consider a literal *l* of *K(τ′)*. It is *q* itself, or it is in *K*, or {*q*} or a subset of it is in *O(l)*
+  and *q* proves it. It is not ¬*q*, because τ would have no requirements then. If *o′* is in *O(τ′)* for *l*, then a
+  subset of *o′* ∪ {*q*} is in *O* for *l*, so *q* and *o′* prove *l*, because more observations prove no less.
+
+A finished plan can contain parts that were reused before. The proof does not ask how τ was made, so it covers them.

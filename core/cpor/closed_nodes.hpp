@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <map>
 #include <memory>
 #include <optional>
@@ -16,26 +17,27 @@ namespace cpor {
 
 /// Finds a finished part of the plan graph that also solves another node (CPOR §5.4-5.6, Algs. 3 and 4).
 ///
-/// Deviation: CPOR uses it for simple problems, in which hidden facts never change and no effect depends on one, so
-/// that what an action does is known. Here it is asked for every action of the plan whether F(n) tells what it does to
-/// the facts that the rest of the plan depends on: that it makes the literals in K true and leaves the facts in H and O
-/// alone. The literals that tell so go into K, as do those that prove a precondition or a goal that is no conjunction
-/// of literals. So every fact in H and O has the same value where the plan is reused as when it is observed or reasoned
-/// about. If F(n) does not tell, the node is not reused, and neither are those above it.
+/// Deviation: CPOR does this only for simple problems, in which a hidden fact does not change before it is revealed and
+/// no effect depends on one. Here F(n) has to prove, for every action of the plan, that it makes or leaves true the
+/// literals in K that the rest of the plan has, and that it leaves alone the facts in H, which include those in O. The
+/// literals of F(n) that prove this go into K, as do those that prove a precondition or a goal with a disjunction. If
+/// there is no proof, neither this node nor those above it are reused.
 ///
-/// Deviation: this follows the paper's equations 7-11 and §5.5, not Alg. 4 as printed. The printed version replaces
-/// the O sets of the true child by those of the false child, so that it accepts plans that are not valid, and it
-/// leaves the observed literal in K.
+/// Deviation: Alg. 4 as printed keeps only the sets in O of one child, leaves the observed literal in K, and takes all
+/// literals that an observation teaches. Here the sets of both children count (§5.5), the observed literal leaves K
+/// (eq. 11), and so do the literals that the observation teaches, which are in H and O if the plan needs them. A plan
+/// that needs the opposite of what it observes is not reused.
+///
+/// Deviation: in equation 10, H has the observed fact only if K of a child has it. Here it always does, because an
+/// action before the observation must leave it alone.
 ///
 /// Deviation: §5.5 adds an observation to the sets in O if clauses of the initial formula connect it to the literal.
-/// Here a conditional effect connects facts as well, because observing one of them can then tell about another. And a
-/// set that both outcomes have stays without the observation, because it proves the literal either way. Without this,
-/// the number of sets can double with every observation. None of it matters for whether a plan that is reused is valid.
-///
-/// Deviation: in equation 10, H has the observed fact only if K of a child has it. Here it always does.
+/// Here an effect connects facts as well, if its condition can depend on something hidden. A set that both outcomes
+/// have stays without the observation, and a set that contains another one is dropped; neither changes an answer.
 class ClosedNodes {
  public:
-  /// O: for a literal that the plan reasons about, the sets of observations each of which must prove it.
+  /// O: for a literal that the plan reasons about, the sets of observations each of which must prove it, in ascending
+  /// order.
   using Proofs = std::map<Literal, std::vector<std::vector<Literal>>>;
 
   /// What a finished plan needs to be valid in another belief.
@@ -52,6 +54,10 @@ class ClosedNodes {
   /// when its action was chosen.
   void add(int parent, LiteralSet known);
 
+  /// The goal is reached after `node`, where a sensing action shows `value`, and `known` is F there. Closes nodes as
+  /// successor_closed() does.
+  void goal_reached(const PlanGraph& graph, int node, int value, const LiteralSet& known);
+
   /// A successor of `node` was finished: closes the node, and then its ancestors, as far as all successors are closed
   /// and their requirements are known.
   void successor_closed(const PlanGraph& graph, int node);
@@ -65,7 +71,8 @@ class ClosedNodes {
  private:
   struct Node {
     int parent;
-    LiteralSet known;  // F
+    LiteralSet known;                               // F
+    std::array<std::optional<LiteralSet>, 2> goal;  // K of the goals that follow (CPOR eq. 6)
     std::optional<Requirements> closed;
   };
 
@@ -73,7 +80,7 @@ class ClosedNodes {
   /// if there are none.
   bool require(Formula f, const LiteralSet& known, LiteralSet& needed) const;
   /// The requirements of the node or the goal that follows `node`, where a sensing action shows `value`.
-  std::optional<Requirements> of_successor(const Node& node, const Action& action, bool value, int successor) const;
+  std::optional<Requirements> of_successor(const Node& node, int value, int successor) const;
   std::optional<Requirements> after_action(const Node& node, const Action& action,
                                            const std::optional<Requirements>& next) const;
   std::optional<Requirements> after_sensing(const Node& node, const Action& action,

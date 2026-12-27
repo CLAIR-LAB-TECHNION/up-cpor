@@ -41,7 +41,7 @@ The runs shared one machine, 60 at a time, so times are noisy: a factor within a
 from no difference. Numbers of nodes and calls do not depend on the machine.
 
 The experiment was run before the last change of the [rule for
-reuse](#whether-a-part-can-be-reused-is-decided-at-every-node), which gives seven of the problems smaller plans and the
+reuse](#whether-a-part-can-be-reused-is-decided-at-every-action), which gives seven of the problems smaller plans and the
 others the same ones.
 
 ## The loops
@@ -149,64 +149,92 @@ authors' own C# code also tests every node.
 
 ### When a node is replaced, its parent is updated
 
-*CPOR Alg. 2*, l. 10-11, updates the node that was replaced. It is no longer in the graph, so its ancestors would never
-be finished and nothing above it could be reused.
+*CPOR Alg. 2*, l. 10-11, updates the node that was replaced. It is no longer in the graph. If it was the last open node
+below its parent, nobody would tell the parent, and nothing above it could be reused.
 
-### The requirements follow equations 7 to 11, not Alg. 4 as printed
+### How the test for reuse differs from the paper
 
-Alg. 4 as printed replaces the observation sets of the true child by those of the false child, and leaves the observed
-literal in *K*. The first accepts plans that are not valid. A small case: the constraints are `c ∧ q ∧ r → p` and `¬q ∧
-s → p`, and a node that was finished where *c* holds senses *q*, then *r* or *s*, and then needs *p*. The printed
-version reuses it where *c* is false, and there the plan fails after observing *q* and *r*. Equations 7 to 11 and §5.5
-reject it, and they reproduce the paper's Example 5.2.
+A finished part of the graph has requirements (Alg. 4), and it is reused where they are met (Alg. 3). *K* are the
+literals that must be known, *H* the facts that the part learns, and *O* the sets of observations that must prove
+something. *F(n)* are the literals that were recorded as known when the action of node *n* was chosen. Some that follow
+from the others can be missing. These are all the differences; the sections below give the reasons.
 
-### Whether a part can be reused is decided at every node
+| The paper | Here | Effect |
+| --- | --- | --- |
+| Only for simple problems: a hidden fact does not change before it is revealed, and no effect depends on one (§2.1, §5.4) | [At every action](#whether-a-part-can-be-reused-is-decided-at-every-action) of a finished part, *F(n)* must prove what the action does to the facts that the rest of the part needs | Reuse in more problems, smaller graphs |
+| Alg. 4, l. 20 and 23, assign the sets of one child and then those of the other. This replaces the first, and also the set that l. 16 or 18 has added for a literal that follows at once | All of them, as §5.5 describes them | [The printed version accepts wrong plans](#the-sets-of-both-children-count) |
+| Alg. 4, l. 13, keeps the observed literal in *K*, and eq. 11 the literals that follow from the observation | Neither is in *K*. What follows from the observation is in *H* and *O* (§5.5) | More matches |
+| Alg. 4, l. 11-12, take everything that the observation teaches (l. 12 says *p* where it must mean *l*) | Only what the rest of the part needs | More matches |
+| *H* has the observed fact if a child needs its value (eq. 10, which does not say what holds otherwise), or never (Alg. 4, l. 14) | [Always](#an-observed-fact-is-always-in-h) | Needed for valid plans, costs a few matches |
+| An observation is in the sets of a literal if clauses connect the two (§5.5) | If they are connected by parts of the initial condition, which can be more than clauses, or [by effects](#which-observations-count-for-a-literal) | More matches |
+| All sets of observations are kept | Only those that do not contain another one. A set that both children have stays without the observation | The same answers, fewer questions |
+| *K* of a goal has the goal literals in *F* (eq. 6) | All literals of the goal, which is known to hold. If the goal has disjunctions, literals of *F* that prove it | Needed where *F* misses a literal that is known |
+| — | A part that needs the opposite of what it observes has no requirements and is not reused | Needed for valid plans |
 
-CPOR defines reuse for simple problems: hidden facts never change, and no effect depends on one. Then it is always known
-what an action does. Here this is asked at every action of a finished plan instead. The facts that were known there must
-prove what the action does to everything that the rest of the plan depends on, and they become requirements of the part.
-Where they prove nothing, that part is not reused, and neither are the parts that contain it. `ClosedNodes` has the
-exact rule and [GUARANTEE.md](GUARANTEE.md) the proof.
+### The sets of both children count
 
-* **Why.** An earlier version decided once for the whole problem, and gave up if a single action had an effect with a
+A small case shows what goes wrong in Alg. 4 as printed. The constraints are `c ∧ q ∧ r → p` and `¬q ∧ s → p`. A part
+that was finished where *c* holds senses *q*, then *r* or *s*, and needs *p* if that is true and nothing otherwise. The
+sets for *p* are {*q*, *r*} and {¬*q*, *s*}, but the printed version keeps only the second one. So it reuses the part
+where *c* is false, and there it fails after observing *q* and *r*.
+
+### Whether a part can be reused is decided at every action
+
+In a simple problem it is always known what an action does to the facts that matter. Here this is asked at every action
+of a finished part instead. If the action changes a fact that the rest of the part needs to be true or false, *F(n)*
+must prove that it makes it so or leaves it so. Every fact in *H* must be left alone. The literals of *F(n)* that prove
+this become requirements, and so do those that prove a precondition with a disjunction. Where there is no proof, the
+part is not reused, and neither are the parts that contain it. [GUARANTEE.md](GUARANTEE.md#why-reuse-is-sound) shows
+that this is enough.
+
+* **Why.** An earlier version decided once for the whole problem. It gave up if a single action had an effect with a
   condition, or a condition with a disjunction, even if no plan used it. That was narrower than the paper, which allows
   conditions on facts that are never hidden. In a chain of independent choices, one such effect on an unused action made
   the plan grow from 33 to 6,141 nodes.
 * **Evidence.** Medians over five seeds, old rule against new rule: viplan-organizing-file-cabinet 290 and 46 nodes,
   viplan-putting-away-toys 62 and 24, keys 31 and 19, viplan-cleaning-out-drawers 9 and 6, localize5 102 and 97, lights
   15 and 14. viplan-sorting-books changes with two of the seeds. All other problems have the same plans as before. The
-  plans of 1.1 million random problems with such effects were all valid.
-* **A trap.** A literal may become a requirement only if it was known at the node, not merely if it would be sufficient.
-  A draft without this rule reused a part where an observation contradicts what the part needs, and gave a wrong plan on
-  one of 400,000 random problems.
+  plans of ten million random problems were all valid.
+* **A trap.** A finished part can observe *q* and then need ¬*q* if that outcome was impossible where the part was made.
+  An early draft forgot that requirement, because the observed fact leaves *K*, and gave a wrong plan on one of 400,000
+  random problems. Such a part is not reused.
 * **What is still not reused.** Parts above an action that changes a needed fact depending on something that is hidden
   at that point, such as most of localize5. The observations would have to be carried through the action. CPOR §5.6
   leaves this out as well.
+* **One proof is enough, but others are not looked for.** If a condition has a disjunction, the first part of it that is
+  known to be true counts. A node where only another part is true is not recognised.
 
 ### Which observations count for a literal
-
-*CPOR §5.5* adds an observation to the sets in *O* of a literal if clauses of the initial formula connect the two. Two
-rules are different here. Neither matters for whether a reused plan is valid.
 
 * **Effects connect facts too.** With a conditional effect, an observation can tell about a fact that no clause connects
   it to: a light that is on if one of several switches is. Without this rule the observation was left out, and a part
   did not even fit a node that knows exactly the same. With 8 switches the plan had 1,029 nodes, with the rule it has
-  33.
+  33. The condition of an effect does not count if all its facts have a value that is given for the initial state and
+  never becomes hidden, because one such fact could connect everything.
 * **A set that both outcomes of an observation have stays without it,** because it proves the literal either way.
   Otherwise the number of sets can double with every observation. On wumpus10 the largest number of sets falls from
   34,023 to 9,695 and the time from 35 to 28 s, with the same plan.
+* **The number of sets can still grow exponentially,** which CPOR §5.5 says as well. It takes a plan that senses
+  different facts after the two outcomes, again and again, and that needs a literal at the end that all of them could
+  tell about: 94 nodes can have 8,192 sets. On the benchmark problems, computing all requirements takes at most 1 s, on
+  wumpus10.
 
 ### An observed fact is always in *H*
 
-A part is only reused where the facts in *H* are not known. *CPOR eq. 10* puts the observed fact there only if the rest
-of the plan needs its value. In wumpus it does not: a stench only proves where the wumpus is.
+*H* has two uses, and only one of them matters for whether plans are valid.
 
-* **Why.** With it, reused parts hardly ever observe what is already known, and most candidates are rejected without a
-  question to the SAT solver. The guarantee does not rest on *H*: with each of the variants below all plans were valid.
-* **Evidence.** Of 85 problems, eq. 10 makes a difference on wumpus05 and wumpus10 only. On wumpus10 it gives 21 % fewer
-  nodes and takes 3.5 times as long.
-* **What *H* costs.** Without any condition on *H*, doors15 has 20 % fewer nodes, but wumpus10 was not finished after 25
-  minutes, nearly all of them spent on the reuse test.
+* **An action must leave the facts in *H* alone.** This is needed. Let *q* imply *p*, and ¬*q* imply *r*. A part moves,
+  senses *q*, and goes on with *p* or with *r*. Nothing after the observation needs *q* itself, and eq. 10 does not say
+  that it is in *H*. If the move also makes *q* true where a hidden *c* holds, the part must not be reused where *c* can
+  be true: *q* would then say nothing about *p*. The paper does not have this case, because no action of a simple
+  problem does that.
+* **A part is not reused where a fact in *H* is recorded as known** (Alg. 3, l. 6). This only saves time. With it,
+  reused parts hardly ever observe what is already known, and most candidates are rejected without a question to the SAT
+  solver. It costs a few matches: a part that observes a fact which does not matter is refused where that fact is known.
+
+In an experiment with effects without conditions, where all variants give valid plans, leaving the observed fact out
+unless a child needs its value made a difference on two of 85 problems: wumpus10 had 21 % fewer nodes and took 3.5 times
+as long. Without any test of *H*, doors15 had 20 % fewer nodes, but wumpus10 was not finished after 25 minutes.
 
 ### Tried and dropped
 

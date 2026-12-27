@@ -2,12 +2,10 @@
 #include "cpor/closed_nodes.hpp"
 
 #include <algorithm>
-#include <iterator>
+#include <map>
 #include <numeric>
 #include <set>
 #include <utility>
-
-#include "model/transition.hpp"
 
 namespace cpor {
 
@@ -27,76 +25,97 @@ void add_minimal(std::vector<Observations>& sets, Observations added) {
   sets.push_back(std::move(added));
 }
 
-/// Adds literals of `known` that prove `f` to `proof`: every part of a conjunction and one part of a disjunction. False
-/// if they do not prove it.
-bool prove(const FormulaPool& formulas, Formula f, const LiteralSet& known, LiteralSet& proof) {
-  const auto is_true = [&](Formula g) {
-    return formulas.evaluate(g, [&](int fact) { return known.value(fact); }) == true;
-  };
-  if (!is_true(f)) return false;
-  std::set<Formula> used{f};
-  for (std::vector<Formula> open{f}; !open.empty();) {
-    const Formula g = open.back();
-    open.pop_back();
-    if (formulas.kind(g) == FormulaPool::Kind::Literal) proof.insert(formulas.literal(g));
-    std::vector<Formula> parts = formulas.parts(g);
-    if (formulas.kind(g) == FormulaPool::Kind::Disjunction) {
-      parts = {*std::find_if(parts.begin(), parts.end(), is_true)};
+/// Gives facts the same number if what is learned about one can tell something about the other: if a clause of the
+/// initial formula has both, or if an effect on one depends on the other while that can be hidden.
+std::vector<int> connected_facts(const Problem& problem, Deadline& deadline) {
+  const FormulaPool& formulas = problem.formulas;
+  // The facts and, numbered after them, the compound parts of conditions, each with what depends on it.
+  std::vector<std::vector<int>> dependents(problem.facts());
+  std::map<Formula, int> number_of;
+  std::vector<Formula> compounds;
+  const auto depends = [&](int dependent, Formula on) {
+    int number = static_cast<int>(dependents.size());
+    if (formulas.kind(on) == FormulaPool::Kind::Literal) {
+      number = formulas.literal(on).fact();
+    } else if (const auto [entry, is_new] = number_of.try_emplace(std::min(on, ~on), number); is_new) {
+      dependents.emplace_back();
+      compounds.push_back(on);
+    } else {
+      number = entry->second;
     }
-    std::copy_if(parts.begin(), parts.end(), std::back_inserter(open),
-                 [&](Formula h) { return used.insert(h).second; });
-  }
-  return true;
-}
-
-/// Gives the facts of each group a common number.
-std::vector<int> components(int facts, const std::vector<std::vector<int>>& groups) {
-  std::vector<int> parent(facts);
-  std::iota(parent.begin(), parent.end(), 0);
-  const auto find = [&](int fact) {
-    while (parent[fact] != fact) fact = parent[fact] = parent[parent[fact]];
-    return fact;
+    dependents[number].push_back(dependent);
   };
-  for (const std::vector<int>& group : groups) {
-    for (int fact : group) parent[find(fact)] = find(group.front());
+  for (const Action& action : problem.actions) {
+    deadline.check();
+    for (const auto& [fact, add, del] : action.writes) {
+      for (Formula condition : {add, del}) depends(fact, condition);
+    }
   }
-  std::vector<int> result(facts);
-  for (int fact = 0; fact < facts; ++fact) result[fact] = find(fact);
+  for (std::size_t i = 0; i < compounds.size(); ++i) {
+    deadline.check();
+    for (Formula part : formulas.parts(compounds[i])) depends(problem.facts() + static_cast<int>(i), part);
+  }
+
+  std::vector<int> parent(dependents.size());
+  std::iota(parent.begin(), parent.end(), 0);
+  const auto find = [&](int element) {
+    while (parent[element] != element) element = parent[element] = parent[parent[element]];
+    return element;
+  };
+  const auto connect = [&](int element, int other) { parent[find(element)] = find(other); };
+  for (Formula constraint : problem.initial.constraints) {
+    for (Formula part : formulas.conjuncts(constraint)) {
+      const std::vector<int> facts = formulas.facts_of(part);
+      for (int fact : facts) connect(fact, facts.front());
+    }
+  }
+  for (const std::vector<Literal>& oneof : problem.initial.oneofs) {
+    for (Literal l : oneof) connect(l.fact(), oneof.front().fact());
+  }
+
+  std::vector<bool> can_be_hidden(dependents.size());
+  std::vector<int> open;
+  const auto hide = [&](int element) {
+    if (!can_be_hidden[element]) open.push_back(element);
+    can_be_hidden[element] = true;
+  };
+  for (int fact = 0; fact < problem.facts(); ++fact) {
+    if (problem.is_hidden(fact)) hide(fact);
+  }
+  while (!open.empty()) {
+    deadline.check();
+    const int element = open.back();
+    open.pop_back();
+    for (int dependent : dependents[element]) {
+      connect(dependent, element);
+      hide(dependent);
+    }
+  }
+  std::vector<int> result(problem.facts());
+  for (int fact = 0; fact < problem.facts(); ++fact) result[fact] = find(fact);
   return result;
 }
 
 }  // namespace
 
-ClosedNodes::ClosedNodes(const Problem& problem, Deadline& deadline) : problem_(problem), deadline_(deadline) {
-  const FormulaPool& formulas = problem.formulas;
-  std::vector<std::vector<int>> groups;
-  for (Formula constraint : problem.initial.constraints) {
-    for (Formula part : formulas.conjuncts(constraint)) groups.push_back(formulas.facts_of(part));
-  }
-  for (const std::vector<Literal>& oneof : problem.initial.oneofs) {
-    std::vector<int>& group = groups.emplace_back();
-    for (Literal l : oneof) group.push_back(l.fact());
-  }
-  for (const Action& action : problem.actions) {
-    for (const auto& [fact, add, del] : action.writes) {
-      for (Formula condition : {add, del}) {
-        groups.push_back(formulas.facts_of(condition));
-        groups.back().push_back(fact);
-      }
-    }
-  }
-  component_ = components(problem.facts(), groups);
-}
+ClosedNodes::ClosedNodes(const Problem& problem, Deadline& deadline)
+    : problem_(problem), deadline_(deadline), component_(connected_facts(problem, deadline)) {}
 
-void ClosedNodes::add(int parent, LiteralSet known) { nodes_.push_back({parent, std::move(known), std::nullopt}); }
+void ClosedNodes::add(int parent, LiteralSet known) { nodes_.push_back({parent, std::move(known), {}, std::nullopt}); }
+
+void ClosedNodes::goal_reached(const PlanGraph& graph, int node, int value, const LiteralSet& known) {
+  LiteralSet needed(problem_.facts());
+  if (require(problem_.goal, known, needed)) nodes_[node].goal[value] = std::move(needed);
+  successor_closed(graph, node);
+}
 
 void ClosedNodes::successor_closed(const PlanGraph& graph, int node) {
   for (int n = node; n >= 0; n = nodes_[n].parent) {
     deadline_.check();
     const Action& action = problem_.actions[graph.nodes[n].action];
-    const auto after = [&](bool value) { return of_successor(nodes_[n], action, value, graph.nodes[n].next[value]); };
-    nodes_[n].closed = action.observed ? after_sensing(nodes_[n], action, after(false), after(true))
-                                       : after_action(nodes_[n], action, after(false));
+    const auto after = [&](int value) { return of_successor(nodes_[n], value, graph.nodes[n].next[value]); };
+    nodes_[n].closed = action.observed ? after_sensing(nodes_[n], action, after(0), after(1))
+                                       : after_action(nodes_[n], action, after(0));
     if (!nodes_[n].closed) return;
     closed_.push_back(n);
   }
@@ -104,21 +123,16 @@ void ClosedNodes::successor_closed(const PlanGraph& graph, int node) {
 
 bool ClosedNodes::require(Formula f, const LiteralSet& known, LiteralSet& needed) const {
   const std::optional<std::vector<Literal>> literals = problem_.formulas.as_literals(f);
-  if (!literals) return prove(problem_.formulas, f, known, needed);
+  if (!literals) return problem_.formulas.prove(f, known, needed);
   for (Literal l : *literals) needed.insert(l);
   return true;
 }
 
-/// CPOR eq. 6 if the goal is reached. F of the goal is what F(n) and the action tell.
-std::optional<ClosedNodes::Requirements> ClosedNodes::of_successor(const Node& node, const Action& action, bool value,
-                                                                   int successor) const {
+std::optional<ClosedNodes::Requirements> ClosedNodes::of_successor(const Node& node, int value, int successor) const {
   if (successor == PlanGraph::kOpen) return std::nullopt;
   if (successor != PlanGraph::kGoal) return nodes_[successor].closed;
-  LiteralSet known = progress(problem_.formulas, action, node.known);
-  if (action.observed) known.insert({*action.observed, value});
-  Requirements goal{LiteralSet(problem_.facts()), {}, std::make_shared<Proofs>()};
-  if (!require(problem_.goal, known, goal.known)) return std::nullopt;
-  return goal;
+  if (!node.goal[value]) return std::nullopt;
+  return Requirements{*node.goal[value], {}, std::make_shared<Proofs>()};
 }
 
 /// CPOR eq. 7 and 9.
@@ -130,8 +144,14 @@ std::optional<ClosedNodes::Requirements> ClosedNodes::after_action(const Node& n
     result.known.erase({write.fact, true});
     result.known.erase({write.fact, false});
   }
-  const auto known = [&](Formula f) { return prove(problem_.formulas, f, node.known, result.known); };
+  std::map<Formula, bool> proved;  // many effects can have the same condition
+  const auto known = [&](Formula f) {
+    const auto [entry, is_new] = proved.try_emplace(f, false);
+    if (is_new) entry->second = problem_.formulas.prove(f, node.known, result.known);
+    return entry->second;
+  };
   for (const auto& [fact, add, del] : action.writes) {
+    deadline_.check();
     const Literal p(fact, true);
     const bool is_hidden = std::binary_search(next->hidden.begin(), next->hidden.end(), fact);
     if (next->known.contains(p) && !(known(add) || (known(~del) && known(p)))) return std::nullopt;
@@ -160,16 +180,21 @@ std::optional<ClosedNodes::Requirements> ClosedNodes::after_sensing(const Node& 
       const auto by_other = other.find(literal);
       for (Observations set : sets) {
         deadline_.check();
-        const bool either_way =
-            by_other != other.end() && std::count(by_other->second.begin(), by_other->second.end(), set);
-        if (relevant(literal) && !either_way) {
+        if (by_other != other.end() && std::binary_search(by_other->second.begin(), by_other->second.end(), set)) {
+          if (value) proofs[literal].push_back(std::move(set));  // proves the literal either way
+        } else if (relevant(literal)) {
           set.insert(std::upper_bound(set.begin(), set.end(), observed), observed);
+          proofs[literal].push_back(std::move(set));
+        } else if (by_other == other.end()) {
+          proofs[literal].push_back(std::move(set));  // no other set of the same child is a part of it
+        } else {
+          add_minimal(proofs[literal], std::move(set));
         }
-        add_minimal(proofs[literal], std::move(set));
       }
     }
     for (Literal l : next.known.literals()) {
-      if (l.fact() == observed.fact()) continue;
+      if (l == observed) continue;
+      if (l == ~observed) return std::nullopt;  // the plan fails there unless the outcome is impossible
       if (node.known.contains(l)) {
         result.known.insert(l);
       } else {  // it follows from the observation
@@ -178,6 +203,7 @@ std::optional<ClosedNodes::Requirements> ClosedNodes::after_sensing(const Node& 
       }
     }
   }
+  for (auto& [literal, sets] : proofs) std::sort(sets.begin(), sets.end());
   if (!require(action.precondition, node.known, result.known)) return std::nullopt;
   result.hidden.assign(hidden.begin(), hidden.end());
   result.observations = std::make_shared<Proofs>(std::move(proofs));
@@ -185,6 +211,7 @@ std::optional<ClosedNodes::Requirements> ClosedNodes::after_sensing(const Node& 
 }
 
 std::optional<int> ClosedNodes::find(const Situation& situation) const {
+  deadline_.check();
   const LiteralSet known = situation.belief->known();
   for (int node : closed_) {
     if (is_served_by(situation, known, *nodes_[node].closed)) return node;

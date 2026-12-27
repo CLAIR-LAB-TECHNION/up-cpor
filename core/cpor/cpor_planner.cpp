@@ -44,14 +44,16 @@ void CporPlanner::solve() {
 /// Whether nothing is left to plan at a node: the goal is known, or a finished part of the graph solves it.
 bool CporPlanner::close(const OpenNode& open) {
   const Problem& problem = planner_.problem();
+  const auto [node, value] = open.edge;
   if (open.situation.knows(problem, problem.goal)) {
     target(open.edge) = PlanGraph::kGoal;
-  } else {
-    const std::optional<int> closed = find_closed(open);
-    if (!closed) return false;
-    target(open.edge) = *closed;
+    if (closed_ && node != kRoot) closed_->goal_reached(graph_, node, value, open.situation.belief->known());
+    return true;
   }
-  if (closed_) closed_->successor_closed(graph_, open.edge.node);
+  const std::optional<int> closed = find_closed(open);
+  if (!closed) return false;
+  target(open.edge) = *closed;
+  closed_->successor_closed(graph_, node);
   return true;
 }
 

@@ -136,6 +136,10 @@ up-cpor-run domain.pddl problem.pddl --online --world-seed 3
   [docs/DECISIONS.md](docs/DECISIONS.md) the reasons why the planner is built the way it is.
 * **Threads.** Other threads go on while one plans. To plan at the same time, each needs an engine of its own and
   problems of an `Environment` of its own, for example from `PDDLReader(Environment())`.
+* **Different from the papers:** CPOR reuses finished parts of a plan only in problems in which hidden facts do not
+  change. Here this is decided at every action, so it works in more problems. This is the largest of several departures
+  from the published algorithms; [docs/DECISIONS.md](docs/DECISIONS.md#how-the-test-for-reuse-differs-from-the-paper)
+  gives the reasons.
 * **Left out of the papers:** non-deterministic actions with the detection of cycles (CPOR §5.7), and the variants of SDR
   that prefer to sense (SDR §5.4.1).
 
