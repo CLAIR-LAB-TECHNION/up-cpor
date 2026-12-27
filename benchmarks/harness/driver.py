@@ -7,8 +7,9 @@ The configurations that start with `cpor` run the up-cpor that is installed, not
 
 Every run has the folder `RESULTS/<configuration>/<problem>/seed<k>` with `run.json` (the result of `harness.run` and
 what the driver adds), `log.txt` and, if a plan was found, `verdict.json`. What exists is not done again, so an
-interrupted driver is resumed by starting it again. The same command can be started on several machines that share the
-result folder; each run is then done by one of them. The exit status is 0 only if all runs asked for are there.
+interrupted driver is resumed by starting it again, and another version of a planner or of a problem needs a new folder.
+The same command can be started on several machines that share the result folder; each run is then done by one of them.
+The exit status is 0 only if all runs asked for are there.
 """
 
 from __future__ import annotations
@@ -145,10 +146,11 @@ class Driver:
             "seed": job.seed,
             "also_expected": job.configuration.also_expected,
         }
+        (folder / "verdict.json").unlink(missing_ok=True)  # is on an earlier run, which was deleted
         first = _read(replace(job, seed=0).folder(self._results) / "run.json")
         if first is not None and first["set_by"] == "harness" and first["status"] in LIMITS:
             error = "not run, because seed 0 ended this way"
-            result = run | _killed(first["status"], error, first["declared_supported"])
+            result = run | _killed(first["status"], error, first)
             _write(folder / "run.json", result)
             return result
 
@@ -162,7 +164,7 @@ class Driver:
         result = _read(output) or {}
         if execution.exceeded or "status" not in result:
             error = f"no result; exit code {execution.returncode}"
-            result = _killed(execution.exceeded or "CRASH", error, result.get("declared_supported"))
+            result = _killed(execution.exceeded or "CRASH", error, result)
         result |= run | {
             "command": command,
             "wall_seconds": execution.seconds,
@@ -199,13 +201,14 @@ class Driver:
         )
 
 
-def _killed(status: str, error: str, declared_supported: bool | None) -> dict[str, Any]:
-    """The result of a run that wrote none, or that was killed."""
+def _killed(status: str, error: str, known: dict[str, Any]) -> dict[str, Any]:
+    """The result of a run that wrote none, or that was killed. `known` is what was written before solve()."""
     return {
         "status": status,
         "set_by": "harness",
         "error": error,
-        "declared_supported": declared_supported,
+        "planner": known.get("planner"),
+        "declared_supported": known.get("declared_supported"),
         "plan": None,
         "phases": {},
         "returncode": None,

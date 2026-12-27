@@ -20,19 +20,23 @@ from harness.driver import LIMITS
 from harness.manifest import BENCHMARKS, Problem, load_manifest
 from harness.plan_graph import digest
 
+RUNS = "*/*/seed*/run.json"
+"""The runs in a result folder."""
+
 
 @dataclass(frozen=True)
 class Run:
     """One stored run.
 
-    `error` is the message of the harness, or for an internal error those of the planner. `verdict` is that of the
-    validator, or None if there is none.
+    `planner` is its version, or None if that is unknown. `error` is the message of the harness, or for an internal
+    error those of the planner. `verdict` is that of the validator, or None if there is none.
     """
 
     configuration: str
     problem: Problem
     also_expected: Sequence[str]
     seed: int
+    planner: str | None
     status: str
     set_by: str
     error: str | None
@@ -96,14 +100,22 @@ class Results:
 
     @classmethod
     def load(cls, folders: Iterable[Path], manifest: dict[str, Problem]) -> Results:
-        """Read all runs below `folders`. A run of a problem that is not in the manifest is an error."""
-        runs: dict[tuple[str, str], list[Run]] = {}
+        """Read all runs below `folders`. Copies of a run count once.
+
+        It is an error if two runs of the same configuration, problem and seed differ, or if a problem is not in the
+        manifest.
+        """
+        found: dict[tuple[str, str, int], tuple[Run, Path]] = {}
         for folder in folders:
-            for path in folder.glob("*/*/seed*/run.json"):
+            for path in folder.glob(RUNS):
                 run = _load_run(path, manifest)
-                runs.setdefault((run.configuration, run.problem.name), []).append(run)
-        for group in runs.values():
-            group.sort(key=lambda run: run.seed)
+                known, first = found.setdefault((run.configuration, run.problem.name, run.seed), (run, path))
+                if run != known:
+                    name = f"{run.configuration} on {run.problem.name} with seed {run.seed}"
+                    raise ValueError(f"{first} and {path} differ, but both are the run of {name}")
+        runs: dict[tuple[str, str], list[Run]] = {}
+        for configuration, name, seed in sorted(found):
+            runs.setdefault((configuration, name), []).append(found[configuration, name, seed][0])
         return cls(manifest, runs)
 
     def of(self, configuration: str, suites: Iterable[str] | None = None) -> dict[str, list[Run]]:
@@ -118,6 +130,11 @@ class Results:
         """The problems that a configuration solved with every seed."""
         return {name for name, runs in self.of(configuration, suites).items() if all(run.solved for run in runs)}
 
+    def of_one_planner(self, configurations: Iterable[str]) -> bool:
+        """Whether no two runs of the configurations are known to be of different versions of the planner."""
+        runs = (run for configuration in configurations for runs in self.of(configuration).values() for run in runs)
+        return len({run.planner for run in runs} - {None}) <= 1
+
 
 def _load_run(path: Path, manifest: dict[str, Problem]) -> Run:
     data = json.loads(path.read_text())
@@ -129,6 +146,7 @@ def _load_run(path: Path, manifest: dict[str, Problem]) -> Run:
         problem=manifest[data["problem"]],
         also_expected=data.get("also_expected", ()),
         seed=data["seed"],
+        planner=data.get("planner"),
         status=data["status"],
         set_by=data["set_by"],
         error="\n".join(data["log_messages"]) if data["status"] == "INTERNAL_ERROR" else data["error"],
@@ -198,16 +216,23 @@ def main() -> None:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="exit with status 1 if there is no run or an unexpected one (the driver does so if one is missing)",
+        help="exit with status 1 if a run is unexpected or the version of the planner changes within a configuration "
+        "(the driver does so if a run is missing)",
     )
     arguments = parser.parse_args()
+    empty = [str(folder) for folder in arguments.results if not any(folder.glob(RUNS))]
+    if empty:
+        sys.exit(f"no runs in {', '.join(empty)}")
     results = Results.load(arguments.results, load_manifest(arguments.benchmarks))
     rows = summary(results)
     if arguments.json:
         print(json.dumps(rows, indent=1))
     else:
         _print_table(results, rows)
-    if arguments.check and not (rows and all(row["as_expected"] == row["runs"] for row in rows)):
+    mixed = [name for name in sorted({name for name, _ in results.runs}) if not results.of_one_planner([name])]
+    if mixed:
+        print(f"the version of the planner changes in the runs of {', '.join(mixed)}", file=sys.stderr)
+    if arguments.check and (mixed or any(row["as_expected"] != row["runs"] for row in rows)):
         sys.exit(1)
 
 

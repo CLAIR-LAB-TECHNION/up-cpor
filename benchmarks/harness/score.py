@@ -3,8 +3,9 @@
 
     cd benchmarks; python -m harness.score RESULTS...
 
-Nothing is scored unless every run that `configurations.toml` asks for is there. An item is listed with its points, or
-with "?" if a reviewer has to decide. The exit status is 1 if runs are missing or a rule is broken.
+Nothing is scored unless every run that `configurations.toml` asks for is there and each planner was the same version in
+all of its runs. An item is listed with its points, or with "?" if a reviewer has to decide. The exit status is 1 if
+nothing is scored or a rule is broken.
 """
 
 from __future__ import annotations
@@ -47,9 +48,7 @@ class Scorer:
 
     def _checked_runs(self) -> Iterator[Run]:
         """All runs of the scored planner with its support check."""
-        names = self.configurations
-        own = [names["scored"], names["repeated"], *names["timeouts"], names["address_space"], names["output_stream"]]
-        for name in own:
+        for name in _checked(self.configurations):
             for runs in self.results.of(name).values():
                 yield from runs
 
@@ -219,6 +218,11 @@ class Scorer:
         return points, f"without effect: {_names(name for name, has_effect in effects.items() if not has_effect)}"
 
 
+def _checked(names: dict[str, Any]) -> list[str]:
+    """The configurations of the scored planner with its support check."""
+    return [names["scored"], names["repeated"], *names["timeouts"], names["address_space"], names["output_stream"]]
+
+
 def _names(names: Iterable[str]) -> str:
     return ", ".join(sorted(names)) or "none"
 
@@ -285,6 +289,13 @@ def missing_runs(results: Results) -> Counter[str]:
     )
 
 
+def mixed_planners(results: Results, configurations: dict[str, Any]) -> list[str]:
+    """The planners with runs of different versions, by their main configuration."""
+    planners = [[configurations[role]] for role in ("baseline", "reference")]
+    planners.append([*_checked(configurations), configurations["unchecked"]])
+    return [names[0] for names in planners if not results.of_one_planner(names)]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Score result folders by the acceptance criteria.")
     parser.add_argument("results", type=Path, nargs="+")
@@ -297,6 +308,9 @@ def main() -> None:
         sys.exit(f"not scored, because runs are missing: {counts}")
     acceptance = tomllib.loads((BENCHMARKS / "acceptance.toml").read_text())
     configurations = acceptance["configurations"]
+    mixed = mixed_planners(results, configurations)
+    if mixed:
+        sys.exit(f"not scored, because the version of the planner changes in the runs of {', '.join(mixed)}")
     scorer = Scorer(results, configurations)
 
     points, open_points = 0.0, 0.0

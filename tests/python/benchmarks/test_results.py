@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -42,6 +43,7 @@ VALID = Run(
     problem=SOLVABLE,
     also_expected=(),
     seed=0,
+    planner=None,
     status="SOLVED_SATISFICING",
     set_by="planner",
     error=None,
@@ -460,6 +462,18 @@ def test_rules_compare_only_problems_that_both_solve() -> None:
     assert broken_rules(results, ACCEPTANCE["configurations"], LIMITS["rules"]) == []
 
 
+def test_runs_of_different_versions_of_a_planner_do_not_go_together() -> None:
+    def mixed(*runs: Run) -> list[str]:
+        return score.mixed_planners(collect(VALID, *runs), ACCEPTANCE["configurations"])
+
+    new, old = replace(VALID, planner="new"), replace(VALID, planner="old", seed=1)
+    assert mixed(new, *configured("baseline", old), *configured("reference", replace(old, planner="older"))) == []
+    assert mixed(new, replace(old, configuration="another")) == []
+    assert mixed(*configured("baseline", new, old), *configured("reference", new, old)) == ["baseline", "csharp"]
+    for name in load_configurations().keys() - {"baseline", "csharp"}:
+        assert mixed(new, replace(old, configuration=name)) == ["cpor"]
+
+
 def test_acceptance_data_is_complete() -> None:
     assert sum(item["points"] for item in ACCEPTANCE["item"]) == 100
     assert all(callable(getattr(Scorer, measure)) for measure in ITEMS)
@@ -532,6 +546,7 @@ def test_a_stored_run_is_read_completely(tmp_path: Path) -> None:
     (tmp_path / "manifest.toml").write_text(MANIFEST)
     manifest = load_manifest(tmp_path)
     extras: dict[str, Any] = {"also_expected": ["TIMEOUT"], "metrics": {"a": "1"}, "output_stream_bytes": 9}
+    extras["planner"] = "1f"
     store(tmp_path / "late", 10, "valid", declared_supported=True, **extras)
     store(tmp_path / "early", 2, None, status="TIMEOUT", plan=None, metrics=None, returncode=None)
     store(tmp_path / "early", 0, "valid", plan=[], configuration="other")
@@ -549,6 +564,42 @@ def test_a_stored_run_is_read_completely(tmp_path: Path) -> None:
     }
     with pytest.raises(KeyError, match="small"):
         Results.load([tmp_path / "late"], {})
+
+
+def test_copies_of_a_run_count_once(tmp_path: Path) -> None:
+    (tmp_path / "manifest.toml").write_text(MANIFEST)
+    results, retry = tmp_path / "results", tmp_path / "retry"
+    for seed, seconds in enumerate((0.7, 0.7, 0.7, 8.7, 8.7)):
+        store(results, seed, "valid", phases=PHASES | {"solve": seconds})
+    once = Results.load([results], load_manifest(tmp_path))
+    store(retry, 3, "valid", phases=PHASES | {"solve": 8.7})
+    shutil.copytree(results / "cpor", results / "a copy")
+    assert Results.load([results, retry, results], once.manifest) == once
+
+
+@pytest.mark.parametrize(
+    ("verdict", "changes"),
+    [
+        ("valid", {"phases": PHASES | {"solve": 0.8}}),
+        ("valid", {"plan": PLAN * 2}),
+        ("valid", {"peak_rss_mb": 100.5}),
+        ("invalid", {}),
+        (None, {}),
+        (None, {"status": "TIMEOUT", "set_by": "harness", "plan": None, "phases": {}}),
+    ],
+    ids=["time", "plan", "memory", "verdict", "not validated", "killed"],
+)
+def test_different_runs_with_the_same_seed_are_an_error(
+    tmp_path: Path, verdict: str | None, changes: dict[str, Any]
+) -> None:
+    (tmp_path / "manifest.toml").write_text(MANIFEST)
+    folders = [tmp_path / "first", tmp_path / "second"]
+    store(folders[0], 3, "valid")
+    store(folders[1], 3, verdict, **changes)
+    first, second = (f"{folder}/cpor/small/seed3/run.json" for folder in folders)
+    both = f"{first} and {second} differ, but both are the run of cpor on small with seed 3"
+    with pytest.raises(ValueError, match=both):
+        Results.load(folders, load_manifest(tmp_path))
 
 
 def test_messages_of_an_internal_error_count_as_one(tmp_path: Path) -> None:
@@ -606,20 +657,33 @@ def test_command_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: 
     rows = json.loads(capsys.readouterr().out)
     assert rows[0]["verdicts"] == {"valid": 1, "invalid": 2, "inconclusive": 1}
     assert [row["plan_nodes"] for row in rows] == [[1, 2], [1], [], [1]]
+    for option in ("--check", "--json"):
+        monkeypatch.setattr(sys, "argv", ["results", str(right), "typo", str(tmp_path / "mixed" / "cpor"), option])
+        with pytest.raises(SystemExit, match=f"^no runs in typo, {mixed}/cpor$"):
+            results_module.main()
     for options in ([mixed], [killed, "--json"]):
         monkeypatch.setattr(sys, "argv", ["results", str(right), *map(str, options), "--check", *command[-2:]])
         with pytest.raises(SystemExit, match=r"^1$"):
             results_module.main()
-    store(tmp_path / "limited", 0, None, status="TIMEOUT", plan=None, also_expected=["TIMEOUT"])
+    store(tmp_path / "limited", 1, None, status="TIMEOUT", plan=None, also_expected=["TIMEOUT"])
     expected = [str(right), str(tmp_path / "limited")]
     monkeypatch.setattr(sys, "argv", ["results", *expected, "--check", *command[-2:]])
     results_module.main()
+    assert not capsys.readouterr().err
+    for seed, planner in enumerate(("new", "old")):
+        store(tmp_path / "limited", seed + 2, "valid", planner=planner)
+        store(tmp_path / "limited", seed, "valid", planner=planner, configuration=planner)
+    with pytest.raises(SystemExit, match=r"^1$"):
+        results_module.main()
+    sys.argv.remove("--check")
+    results_module.main()
+    assert capsys.readouterr().err == "the version of the planner changes in the runs of cpor\n" * 2
 
 
 @pytest.mark.parametrize(
     ("command", "message"),
     [
-        ("results --check .", ""),
+        ("results .", "no runs in ."),
         ("score .", "not scored, because runs are missing"),
         ("plan_hashes compare one.json two.json", "different or missing plans: small"),
     ],
@@ -665,6 +729,12 @@ def test_only_complete_results_are_scored(
         "blocks2 is solvable and has no dead ends, but was not solved with every seed",
         "blocks2 needs 3.0 GB",
     ]
+    path = results / "cpor-stream" / "blocks2" / "seed0" / "run.json"
+    for file, planner in ((run / "run.json", "new"), (path, "old")):
+        file.write_text(json.dumps(json.loads(file.read_text()) | {"planner": planner}))
+    with pytest.raises(SystemExit, match=r"^not scored, because the version .* changes in the runs of cpor$"):
+        score.main()
+    assert not capsys.readouterr().out
     for missing in ("cpor/blocks2/seed3", "cpor/blocks2/seed1", "csharp/blocks2/seed2"):
         (results / missing / "run.json").unlink()
     monkeypatch.setattr(sys, "argv", ["score", str(results), str(results), "--benchmarks", str(tmp_path)])

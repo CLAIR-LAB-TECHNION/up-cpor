@@ -56,12 +56,12 @@ def stub(tmp_path: Path) -> str:
 import json, os, sys, time
 open({str(tmp_path / "calls")!r}, "a").write("x")
 def write(**result): open(sys.argv[sys.argv.index("--out") + 1], "w").write(json.dumps(result))
-write(declared_supported=False)
+write(declared_supported=False, planner="1f")
 if "sleep" in sys.argv: time.sleep(60)
 if "die" in sys.argv: os.abort()
 plan = [] if "plan" in sys.argv or "linger" in sys.argv else None
 write(status="TIMEOUT", set_by="planner", error=None, plan=plan, phases=dict(), declared_supported=True,
-      seen=sys.argv, path=os.environ["PYTHONPATH"], bound_to=list(os.sched_getaffinity(0)))
+      planner="1f", seen=sys.argv, path=os.environ["PYTHONPATH"], bound_to=list(os.sched_getaffinity(0)))
 if "linger" in sys.argv: time.sleep(60)
 """)
     script.chmod(0o755)
@@ -109,6 +109,7 @@ def test_run_killed_at_a_limit_is_not_tried_with_other_seeds(tmp_path: Path, stu
     first, second = (result_of(tmp_path, job) for job in jobs)
     for seed, result in enumerate([first, second]):
         assert (result["status"], result["set_by"], result["declared_supported"]) == ("TIMEOUT", "harness", False)
+        assert result["planner"] == "1f"
         assert (result["seed"], result["also_expected"]) == (seed, ["TIMEOUT"])
     assert first["peak_rss_mb"] > 1
     assert "not run" in second["error"]
@@ -121,8 +122,11 @@ def test_other_seeds_get_the_limit_of_the_first(tmp_path: Path) -> None:
     first.folder(tmp_path).mkdir(parents=True)
     killed = {"status": "MEMOUT", "set_by": "harness", "declared_supported": True, "plan": None}
     (first.folder(tmp_path) / "run.json").write_text(json.dumps(killed))
+    second.folder(tmp_path).mkdir(parents=True)
+    (second.folder(tmp_path) / "verdict.json").write_text('{"result": "valid"}')  # on a run that was deleted
     drive(tmp_path, second)
     assert result_of(tmp_path, second)["status"] == "MEMOUT"
+    assert "verdict.json" not in files(tmp_path, second)
 
 
 @pytest.mark.parametrize("arguments", [[], ["die"]], ids=["timeout of the planner", "crash"])
@@ -145,6 +149,14 @@ def test_run_that_writes_no_final_result_is_a_crash(tmp_path: Path, stub: str) -
     result = result_of(tmp_path, job)
     assert (result["status"], result["returncode"], result["error"]) == ("CRASH", -6, "no result; exit code -6")
     assert result["declared_supported"] is False
+
+
+def test_verdict_is_on_the_plan_of_the_last_run(tmp_path: Path, stub: str) -> None:
+    job = Job(Configuration("a", python=stub, arguments=["plan"]), problem("p"), 0)
+    job.folder(tmp_path).mkdir(parents=True)
+    (job.folder(tmp_path) / "verdict.json").write_text('{"result": "valid"}')
+    drive(tmp_path, job)
+    assert json.loads((job.folder(tmp_path) / "verdict.json").read_text())["result"] == "inconclusive"
 
 
 def test_result_of_an_interrupted_run_is_not_taken_for_that_of_the_next(tmp_path: Path) -> None:

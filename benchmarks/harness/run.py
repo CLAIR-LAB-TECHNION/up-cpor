@@ -6,6 +6,7 @@ What is known before solve() is written before it, for the case that the run is 
 * `status`, which only the final result has, and in `set_by` whether the "planner" returned it or the "harness" set it.
   The harness sets EXCEPTION here, and TIMEOUT, MEMOUT and CRASH in the driver;
 * `plan`: the nodes of a `PlanGraph`, or null;
+* `planner`: which version of the planner it was;
 * `phases`: seconds of wall time per phase;
 * `metrics`, `log_messages`: what the planner put into its result;
 * `declared_supported`: whether the engine claims to support the kind of the problem;
@@ -100,6 +101,7 @@ def _solve(arguments: argparse.Namespace, result: dict[str, Any]) -> None:
         get_environment().credits_stream = None
     with _timed(phases, "import_planner"):
         adapter.load()
+    result["planner"] = adapter.version()
     with _timed(phases, "parse"):
         problem = load_problem(arguments)
     with _timed(phases, "engine_setup"):

@@ -361,6 +361,19 @@ def test_an_effect_assigns_the_value_of_an_expression() -> None:
     assert validate(problem, chain("swap")).result == "valid"
 
 
+def test_an_effect_on_all_objects_assigns_each_its_own_value() -> None:
+    problem = rooms()
+    room = Variable("room", ROOM)
+    action = InstantaneousAction("change-all")
+    action.add_effect(OPEN(room), Not(OPEN(room)), forall=[room])
+    problem.add_action(action)
+    problem.clear_goals()
+    problem.add_goal(And(OPEN(R2), Not(OPEN(R1))))
+    assert validate(problem, chain("change-all")).witness == ("open r2",)
+    problem.add_or_initial_constraint([OPEN(R1)])
+    assert validate(problem, chain("change-all")).result == "valid"
+
+
 def test_quantifiers_and_equality_range_over_the_objects_of_a_type() -> None:
     problem = rooms()
     room, other = Variable("room", ROOM), Variable("other", ROOM)

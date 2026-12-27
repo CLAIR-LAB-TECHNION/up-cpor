@@ -18,7 +18,7 @@ from unified_planning.environment import get_environment
 from unified_planning.plans import ContingentPlan
 
 from harness import driver, plan_hashes, run
-from harness.adapters import ADAPTERS, CSharpAdapter
+from harness.adapters import ADAPTERS, CSharpAdapter, PackageAdapter
 from harness.manifest import BENCHMARKS, load_manifest
 from harness.plan_graph import digest
 
@@ -207,6 +207,7 @@ def test_seed_and_engine(results: dict[str, dict[str, Any]]) -> None:
 def test_failures(results: dict[str, dict[str, Any]]) -> None:
     assert (results["signal"]["status"], results["signal"]["returncode"]) == ("CRASH", -6)
     assert results["signal"]["declared_supported"] is False
+    assert results["signal"]["planner"] == results["memory"]["planner"] == results["plain"]["planner"]
     assert (results["memory"]["status"], results["memory"]["error"]) == ("EXCEPTION", "MemoryError: ")
     assert "in _solve" in results["memory"]["traceback"]
 
@@ -239,6 +240,19 @@ assert sys.modules["up_cpor.engine"].__file__.startswith(sys.argv[1])
     subprocess.run(command, cwd=folder / "elsewhere", env=os.environ | {"PYTHONPATH": str(BENCHMARKS)}, check=True)
 
 
+def test_version_of_the_planner_changes_with_its_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "up_cpor", SimpleNamespace(__path__=[str(tmp_path)]))
+    for folder in ("__pycache__", "native"):
+        (tmp_path / folder).mkdir()
+    versions = []
+    for file in ("engine.py", "native/core.so", "__pycache__/engine.pyc", "native/core.so"):
+        with (tmp_path / file).open("a") as stream:
+            stream.write("x")
+        versions.append(PackageAdapter(None, None).version())
+    assert versions[1] == versions[2]
+    assert len(set(versions)) == 3
+
+
 def test_memory_limit_is_for_what_is_added_in_the_context() -> None:
     fitting = []
     with pytest.raises(MemoryError), run._limited_memory(0.5):
@@ -267,6 +281,7 @@ def solved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., dic
         planner = SimpleNamespace(supports=lambda kind: True, solve=solve)
         adapter = SimpleNamespace(
             load=lambda: None,
+            version=lambda: "1f",
             planner=lambda given, support_check: parameters.update(given) or planner,
             status=lambda answer, supported: answer.status.name,
         )

@@ -6,8 +6,10 @@ Everything that must not count as loading the planner is imported inside the fun
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -31,6 +33,12 @@ class PackageAdapter:
         if self.package_dir:
             sys.path.insert(0, self.package_dir)
         importlib.import_module("up_cpor.engine")
+
+    def version(self) -> str:
+        """A hash of the files of the loaded package, because commits do not change its version number."""
+        [folder] = map(Path, sys.modules["up_cpor"].__path__)
+        files = (path for path in sorted(folder.rglob("*")) if path.is_file() and path.parent.name != "__pycache__")
+        return hashlib.sha256(b"".join(path.read_bytes() for path in files)).hexdigest()
 
     def planner(self, parameters: dict[str, Any], support_check: bool) -> Engine:
         from unified_planning.environment import get_environment

@@ -14,6 +14,7 @@ import pytest
 from unified_planning.model import FNode
 from unified_planning.model.contingent import ContingentProblem
 from unified_planning.model.walkers import ExpressionQuantifiersRemover
+from unified_planning.shortcuts import FALSE, And, Exists, Fluent, Forall, Not, Object, Or, UserType, Variable
 
 from end_to_end.belief_space import BeliefSpace
 from end_to_end.executions import load
@@ -56,7 +57,7 @@ def test_problems_with_few_initial_states_are_small() -> None:
 
 
 Table = Counter[frozenset[tuple[str, bool]]]
-"""How often each assignment to some of the atoms occurs."""
+"""How often each assignment to some formulas occurs."""
 
 
 def is_consistent(assignment: frozenset[tuple[str, bool]]) -> bool:
@@ -66,41 +67,75 @@ def is_consistent(assignment: frozenset[tuple[str, bool]]) -> bool:
 def number_of_initial_states(problem: ContingentProblem) -> int:
     """How many assignments to the hidden atoms satisfy the initial constraints.
 
-    At first there is a table for every constraint. Then one atom after the other is removed: the tables that have it
-    are joined, and the rows that differ only in this atom are added up.
+    At first there is a table for every constraint, on its members, and one for every member, which has its value for
+    each assignment to its atoms. Then one formula after the other is removed: the tables that have it are joined, and
+    the rows that differ only in this formula are added up.
     """
     remover = ExpressionQuantifiersRemover(problem.environment)
 
-    def table(members: list[FNode], choices: Iterable[Iterable[bool]]) -> Table:
-        """The assignments with which the members have the values of one of `choices`."""
-        members = [remover.remove_quantifiers(member, problem) for member in members]
-        literals = [(str(m.arg(0)), False) if m.is_not() else (str(m), True) for m in members]
-        rows = {
-            frozenset((atom, sign == holds) for (atom, sign), holds in zip(literals, choice, strict=True))
-            for choice in choices
-        }
-        return Table(filter(is_consistent, rows))
+    def expanded(constraints: list[list[FNode]]) -> list[list[FNode]]:
+        return [[remover.remove_quantifiers(member, problem) for member in members] for members in constraints]
 
-    def atoms(table: Table) -> set[str]:
-        return {atom for atom, _ in next(iter(table), ())}
+    def table(formulas: list[FNode], choices: Iterable[Iterable[bool]]) -> Table:
+        return Table({frozenset(zip(map(str, formulas), choice, strict=True)) for choice in choices})
 
-    tables = [Table([frozenset({("true", True), ("false", False)})])]
-    for members in problem.or_constraints:
-        tables.append(table(members, filter(any, product([True, False], repeat=len(members)))))
-    for members in problem.oneof_constraints:
+    def values(member: FNode) -> Table:
+        atoms: list[Any] = [*problem.environment.free_vars_extractor.get(member)]
+        choices = []
+        for choice in product([True, False], repeat=len(atoms)):
+            value = member.substitute(dict(zip(atoms, choice, strict=True))).simplify()
+            choices.append((*choice, value.bool_constant_value()))
+        return table([*atoms, member], choices)
+
+    def formulas(table: Table) -> set[str]:
+        return {formula for formula, _ in next(iter(table), ())}
+
+    some, one = expanded(problem.or_constraints), expanded(problem.oneof_constraints)
+    tables = [table(members, filter(any, product([True, False], repeat=len(members)))) for members in some]
+    for members in one:
         positions = range(len(members))
         tables.append(table(members, [[i == j for j in positions] for i in positions]))
-    while scopes := [*filter(None, map(atoms, tables))]:
-        # The atom that occurs with the fewest others keeps the tables small.
-        atom = min(set().union(*scopes), key=lambda a: len(set().union(*(scope for scope in scopes if a in scope))))
+    tables += map(values, {member for members in some + one for member in members})
+    while scopes := [*filter(None, map(formulas, tables))]:
+        # The formula that occurs with the fewest others keeps the tables small.
+        first = min(set().union(*scopes), key=lambda f: len(set().union(*(scope for scope in scopes if f in scope))))
         joined = Table([frozenset()])
-        for other in [table for table in tables if atom in atoms(table)]:
+        for other in [table for table in tables if first in formulas(table)]:
             joined = Table({a | b: joined[a] * other[b] for a in joined for b in other if is_consistent(a | b)})
-        tables = [table for table in tables if atom not in atoms(table)]
+        tables = [table for table in tables if first not in formulas(table)]
         tables.append(Table())
         for row, number in joined.items():
-            tables[-1][row - {(atom, True), (atom, False)}] += number
+            tables[-1][row - {(first, True), (first, False)}] += number
     return prod(table[frozenset()] for table in tables)
+
+
+THING, L, R = UserType("thing"), Fluent("l"), Fluent("r")
+P, X = Fluent("p", x=THING), Variable("x", THING)
+
+
+@pytest.mark.parametrize(
+    ("some", "one", "number"),
+    [
+        ([L, Not(R)], [], 3),
+        ([Or(L, R)], [], 3),
+        ([And(L, Not(L)), FALSE()], [], 0),
+        ([], [L, Not(L), FALSE()], 2),
+        ([], [L, L], 0),
+        ([], [And(L, R), Not(L)], 3),
+        ([Exists(P(X), X)], [], 3),
+        ([], [Forall(P(X), X), Not(And(L, R)), L], 9),
+        ([Not(And(L, R))], [L, R], 2),
+    ],
+)
+def test_counting_of_initial_states(some: list[Any], one: list[Any], number: int) -> None:
+    problem = ContingentProblem()
+    problem.add_fluents([L, R, P])
+    problem.add_objects([Object("a", THING), Object("b", THING)])
+    if some:
+        problem.add_or_initial_constraint(some)
+    if one:
+        problem.add_oneof_initial_constraint(one)
+    assert number_of_initial_states(problem) == number
 
 
 @pytest.mark.parametrize("entry", PROBLEMS, ids=itemgetter("name"))
