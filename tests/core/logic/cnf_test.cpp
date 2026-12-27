@@ -18,7 +18,8 @@ State state_of(int facts, unsigned bits) {
 }
 
 struct Solver : SatSolver {
-  Solver(int facts, const Cnf& cnf, Deadline& deadline) : SatSolver(facts, cnf.variables - facts, deadline) {
+  Solver(int facts, const Cnf& cnf, Deadline& deadline) : SatSolver(facts, deadline) {
+    add_auxiliary(cnf.variables - facts);
     for (const std::vector<Literal>& clause : cnf.clauses) add_clause(clause);
   }
 };

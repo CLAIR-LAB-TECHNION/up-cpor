@@ -11,7 +11,18 @@ namespace {
 
 constexpr std::size_t kHeader = alignof(std::max_align_t);  // before the memory, for its size
 
+/// Whether an allocation is to fail.
+bool fails() { return allocations_left > 0 && --allocations_left == 0; }
+
 }  // namespace
+
+#ifndef __APPLE__
+// The linker calls these two __wrap_realloc() and __real_realloc() (-Wl,--wrap=realloc).
+extern "C" void* __real_realloc(void* memory, std::size_t size);   // NOLINT(bugprone-reserved-identifier)
+extern "C" void* __wrap_realloc(void* memory, std::size_t size) {  // NOLINT(bugprone-reserved-identifier)
+  return fails() ? nullptr : __real_realloc(memory, size);
+}
+#endif
 
 void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
   void* const block = std::malloc(kHeader + size);
@@ -22,10 +33,7 @@ void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
 }
 
 void* operator new(std::size_t size) {
-  if (allocations_left > 0) {
-    --allocations_left;
-    if (allocations_left == 0) throw std::bad_alloc();
-  }
+  if (fails()) throw std::bad_alloc();
   if (void* memory = operator new(size, std::nothrow)) return memory;
   throw std::bad_alloc();
 }

@@ -50,8 +50,8 @@ same in *w* and in *s′*. So *w* was never refuted, and by 2 the condition hold
 
 **Failures come to an end.** Call an observation informative if its outcome was not known; only such ones are planned.
 By 4, the witnesses at a point of a branch contain all those that were added since the last observation, and each of
-these is new. There are no more of them than initial states of the belief. So between two observations there are finitely many
-failures, and between two failures finitely many actions, because a plan is finite.
+these is new. There are no more of them than initial states of the belief. So between two observations there are
+finitely many failures, and between two failures finitely many actions, because a plan is finite.
 
 **Every branch ends.** Both outcomes of such an observation exclude at least one initial state that was possible before.
 There are finitely many initial states, so a branch has finitely many observations. With the last step, it has finitely

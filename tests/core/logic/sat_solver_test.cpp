@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -22,9 +25,12 @@ using Model = std::vector<bool>;
 const Literal a(0, true), b(1, true), c(2, true);
 
 struct Solver : SatSolver {
-  Solver(int variables, const Clauses& clauses, Deadline& deadline) : SatSolver(variables, 0, deadline) {
+  Solver(int variables, const Clauses& clauses, Deadline& deadline) : SatSolver(variables, deadline) {
     for (const std::vector<Literal>& clause : clauses) add_clause(clause);
   }
+
+  using SatSolver::solve;
+  bool solve(Literal assumption) { return solve(assumption, std::numeric_limits<std::int32_t>::max()).value(); }
 };
 
 bool satisfies(const Model& model, const Clauses& clauses) {
@@ -104,6 +110,69 @@ TEST_CASE("random clauses: models and the preferred model agree with enumeration
   CHECK(unsatisfiable > 100);
 }
 
+TEST_CASE("a search with an assumption is one with other clauses, and leaves nothing behind for the next") {
+  constexpr int kVariables = 7;
+  Rng rng(2);
+  Deadline deadline;
+  const auto random_clauses = [&](std::uint64_t most) {
+    Clauses clauses;
+    for (std::uint64_t i = 0, n = rng.below(most); i < n; ++i) {
+      clauses.emplace_back();
+      for (int k = 0; k < 3; ++k) clauses.back().push_back({static_cast<int>(rng.below(kVariables)), rng.coin()});
+    }
+    return clauses;
+  };
+  int with_model = 0, without = 0;
+  for (int round = 0; round < 200; ++round) {
+    const Clauses always = random_clauses(20);
+    const bool possible = !models_of(kVariables, always).empty();
+    Solver solver(kVariables, always, deadline);
+    for (int question = 0; question < 20; ++question) {
+      const Literal asked(kVariables + question, true);  // its clauses hold only together with it
+      Clauses all = always;
+      solver.add_auxiliary(1);
+      for (std::vector<Literal>& clause : random_clauses(30)) {
+        all.push_back(clause);
+        clause.push_back(~asked);
+        solver.add_clause(clause);
+      }
+      const bool expected = !models_of(kVariables, all).empty();
+      REQUIRE(solver.solve(asked) == expected);
+      if (expected) REQUIRE(satisfies(model_of(solver, kVariables), all));
+      REQUIRE(solver.solve() == possible);
+      ++(expected ? with_model : without);
+    }
+  }
+  CHECK(with_model > 500);
+  CHECK(without > 500);
+}
+
+TEST_CASE("a search with a limit gives the right answer or none") {
+  Deadline deadline;
+  Solver hard(8 * 7 + 1, pigeons(7), deadline), easy(2, {}, deadline);
+  CHECK_FALSE(hard.solve(Literal(8 * 7, true), 10).has_value());
+  CHECK_FALSE(hard.solve());  // has no limit
+  CHECK_FALSE(easy.solve(a, 0).has_value());
+  CHECK(easy.solve());
+  CHECK_FALSE(easy.solve(a, 0).has_value());
+  CHECK(easy.solve_preferring({b}));
+
+  Rng rng(3);
+  int answers = 0, none = 0;
+  for (int round = 0; round < 300; ++round) {
+    Clauses clauses;
+    for (int i = 0; i < 100; ++i) {
+      clauses.emplace_back();
+      for (int k = 0; k < 3; ++k) clauses.back().push_back({static_cast<int>(rng.below(25)), rng.coin()});
+    }
+    const std::optional<bool> answer = Solver(25, clauses, deadline).solve(a, 5);
+    if (answer) REQUIRE(*answer == Solver(25, clauses, deadline).solve(a));
+    ++(answer ? answers : none);
+  }
+  CHECK(answers > 50);
+  CHECK(none > 50);
+}
+
 TEST_CASE("unit propagation fixes values") {
   Deadline deadline;
   const Solver solver(4, {{~a, b}, {~b, ~c}, {a}}, deadline);
@@ -132,21 +201,30 @@ TEST_CASE("a search can be stopped at every poll of the deadline and then be rep
         if (++polls == last) throw Interrupted("stop");
       },
       std::chrono::milliseconds(0));
-  const auto stop_everywhere = [&](int variables, const Clauses& clauses, bool has_model) {
+  const auto stop_everywhere = [&](int variables, const Clauses& clauses, std::optional<Literal> assumption,
+                                   bool has_model) {
+    const auto solve = [&](Solver& solver) { return assumption ? solver.solve(*assumption) : solver.solve(); };
     last = polls = 0;
-    CHECK(Solver(variables, clauses, deadline).solve() == has_model);
+    Solver undisturbed(variables, clauses, deadline);
+    CHECK(solve(undisturbed) == has_model);
     const int all = polls;
     CHECK(all > 1);
     for (last = 1; last <= all; ++last) {
       polls = 0;
       Solver solver(variables, clauses, deadline);
-      CHECK_THROWS_AS(solver.solve(), Interrupted);
+      CHECK_THROWS_AS(solve(solver), Interrupted);
       CHECK_FALSE((has_model && solver.fixed(0)));
-      CHECK(solver.solve() == has_model);
+      CHECK(solve(solver) == has_model);
+      CHECK(solver.solve() == (has_model || assumption));
     }
   };
-  stop_everywhere(6 * 5, pigeons(5), false);
-  stop_everywhere(2, {{a, b}}, true);
+  stop_everywhere(6 * 5, pigeons(5), std::nullopt, false);
+  stop_everywhere(2, {{a, b}}, std::nullopt, true);
+
+  Clauses only_if_asked = pigeons(5);
+  const Literal asked(6 * 5, true);
+  for (std::vector<Literal>& clause : only_if_asked) clause.push_back(~asked);
+  stop_everywhere(6 * 5 + 1, only_if_asked, asked, false);
 }
 
 TEST_CASE("a wide clause needs no deep recursion, whatever the order of its literals") {
@@ -163,5 +241,6 @@ TEST_CASE("a wide clause needs no deep recursion, whatever the order of its lite
 
 TEST_CASE("more variables than a clause of the solver can have literals are an error") {
   Deadline deadline;
-  CHECK_THROWS_AS(SatSolver((1 << 27) - 1, 1, deadline), std::length_error);
+  SatSolver solver(1, deadline);
+  CHECK_THROWS_AS(solver.add_auxiliary((1 << 27) - 1), std::length_error);
 }

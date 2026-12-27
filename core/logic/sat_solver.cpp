@@ -17,15 +17,18 @@ class SatSolver::Engine : public Minisat::Solver {
  public:
   explicit Engine(Deadline& deadline) : deadline_(deadline) {}
 
-  /// Whether the clauses have a model. An exception from the deadline leaves them ready for another search.
-  bool search() {
+  /// Whether the clauses have a model in which the assumptions hold; undefined if the budget was used up. An exception
+  /// from the deadline leaves the clauses ready for another search.
+  Minisat::lbool search(const Minisat::vec<Minisat::Lit>& assumptions = {}) {
     try {
-      return solve();
+      return solveLimited(assumptions);
     } catch (...) {
       cancelUntil(0);
       throw;
     }
   }
+
+  void try_first(Literal l) { polarity[l.fact()] = !l.value(); }
 
   /// Decides the variables from now on in the order of `order`, each first with the value it has there.
   ///
@@ -43,23 +46,29 @@ class SatSolver::Engine : public Minisat::Solver {
   }
 
  private:
-  /// Throws an exception when the search has to stop.
+  /// Throws an exception when the deadline has passed.
   bool withinBudget() const override {
     deadline_.check();
-    return true;
+    return Minisat::Solver::withinBudget();
   }
 
   Deadline& deadline_;
 };
 
-SatSolver::SatSolver(int variables, int auxiliary, Deadline& deadline)
+SatSolver::SatSolver(int variables, Deadline& deadline)
     : engine_(std::make_unique<Engine>(deadline)), variables_(variables) {
-  // MiniSat stores the size of a clause, which is at most the number of variables, in 27 bits.
-  const int all = narrow<int, 27>(variables + static_cast<std::size_t>(auxiliary));
-  for (int v = 0; v < all; ++v) engine_->newVar(Minisat::l_Undef, v < variables);
+  add_variables(variables, false);
 }
 
 SatSolver::~SatSolver() = default;
+
+void SatSolver::add_variables(int count, bool auxiliary) {
+  // MiniSat stores the size of a clause, which is at most the number of variables, in 27 bits.
+  const int all = narrow<int, 27>(engine_->nVars() + static_cast<std::size_t>(count));
+  while (engine_->nVars() < all) engine_->newVar(Minisat::l_Undef, !auxiliary);
+}
+
+void SatSolver::add_auxiliary(int count) { add_variables(count, true); }
 
 void SatSolver::add_clause(const std::vector<Literal>& literals) {
   Minisat::vec<Minisat::Lit> clause;
@@ -67,13 +76,27 @@ void SatSolver::add_clause(const std::vector<Literal>& literals) {
   engine_->addClause_(clause);
 }
 
+void SatSolver::try_first(Literal l) { engine_->try_first(l); }
+
 std::optional<bool> SatSolver::fixed(int variable) const {
   const Minisat::lbool value = engine_->value(variable);
   if (value == Minisat::l_Undef) return std::nullopt;
   return value == Minisat::l_True;
 }
 
-bool SatSolver::solve() { return engine_->search(); }
+bool SatSolver::solve() {
+  engine_->budgetOff();
+  return engine_->search() == Minisat::l_True;
+}
+
+std::optional<bool> SatSolver::solve(Literal assumption, std::int64_t max_conflicts) {
+  Minisat::vec<Minisat::Lit> assumptions;
+  assumptions.push(to_minisat(assumption));
+  engine_->setConfBudget(max_conflicts);
+  const Minisat::lbool result = engine_->search(assumptions);
+  if (result == Minisat::l_Undef) return std::nullopt;
+  return result == Minisat::l_True;
+}
 
 bool SatSolver::solve_preferring(const std::vector<Literal>& preferences) {
   std::vector<Literal> order;
@@ -86,7 +109,7 @@ bool SatSolver::solve_preferring(const std::vector<Literal>& preferences) {
     if (!placed[v]) order.emplace_back(v, false);
   }
   engine_->fix_decisions(order);
-  return engine_->search();
+  return solve();
 }
 
 bool SatSolver::value(int variable) const { return engine_->modelValue(variable) == Minisat::l_True; }

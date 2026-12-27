@@ -40,9 +40,9 @@ the seeds. *Slow problems* are the 27 that take the default 0.1 s or more.
 The runs shared one machine, 60 at a time, so times are noisy: a factor within about 0.12 of 1 is not distinguishable
 from no difference. Numbers of nodes and calls do not depend on the machine.
 
-The experiment was run before the last change of the [rule for
-reuse](#whether-a-part-can-be-reused-is-decided-at-every-action), which gives seven of the problems smaller plans and the
-others the same ones.
+The experiment was run before the last change of the
+[rule for reuse](#whether-a-part-can-be-reused-is-decided-at-every-action), which gives seven of the problems smaller
+plans and the others the same ones.
 
 ## The loops
 
@@ -272,12 +272,50 @@ The earlier native planner linked to the library inside one version of the `z3-s
 MiniSat is small, has an MIT licence and is compiled into the package. The questions are small propositional problems
 (30 to 160 µs each), for which Z3 has no advantage. Z3 is still used in the tests, as an independent judge.
 
-### A new solver for every question
+### The solver is kept for the next question about the same belief
 
-Each question builds a solver from the clauses of the belief. That is simple, and no state can go wrong. On wumpus10 it
-is most of the time, because the reuse test asks many questions about the same belief. A prototype that keeps the solver
-took 8 s instead of 24 s there and 7 % less on doors15, with identical plans on all benchmark problems. It has no tests
-of its own and was not adopted; it is the most promising next step for speed.
+Whether a state is possible is asked many times about the same belief, above all by the reuse test. The SAT solver with
+the clauses of the belief is kept between these questions. The clauses of a question hold only where a variable is true
+that is made for it and that the search assumes, so they do not count for the next question.
+
+* **Evidence.** wumpus10 takes 9 s instead of 20 s, and the time in the solver falls from 10 to 1.4 s. The problems that
+  take 0.1 s or more take 10 to 20 % less time on average. Every plan is the same as with a new solver for every
+  question, on all problems and seeds.
+* **It is replaced** when earlier questions make up more than half of it. MiniSat has some work for every variable in
+  every search, and it can keep the clauses of old questions: without a limit, 2,000 questions with 4,000 clauses each
+  used 310 MB.
+* **It is dropped** when another belief is made from this one by an observation, because the next questions are about
+  that one. Otherwise a session with 2,000 observations of 4,000 facts used 878 MB instead of 58 MB.
+* **Three examples are tried before the solver is asked.** A question whether a state is possible needs no search if a
+  state that was found earlier satisfies it. With only the last state, as in the first version, there are sequences of
+  questions that need a search every time, whether the solver is kept or not. Now the last three are kept and replaced
+  in turn, and the search for each tries other values first: false for the first one, the opposite of the third one for
+  the second, and its own values for the third, so it collects what the questions have in common. (While there is no
+  third one yet, the last one that there is takes its place.) These are only preferences for the decisions of the
+  solver, so the states need not be the closest ones.
+  * On 11 kinds of sequences of 400 questions, among them some of the reuse test, each with 30 random numberings of the
+    facts, one example and a new solver for every question needed 2 to 401 searches on average. The three examples need
+    2 to 370: at most two more, and at most 28 % for 9 of the kinds.
+  * On 27 groups of random beliefs and questions, one example needed 1.8 to 67 times as many searches.
+  * On the benchmark problems the number of searches is almost the same, because most questions there have a negative
+    answer, which no example can give.
+  * Two examples are not enough. Always taking the opposite of the last one needed 232 searches instead of 2 where the
+    questions ask for many facts to be false. Taking turns between false and the opposite needed 291 where they ask for
+    the same mixture of values.
+* **A question that the kept solver does not settle within 50 conflicts gets a new solver**, which tries false first and
+  decides in its own order, as it was for every question before. The values that are tried first, or what the kept
+  solver has learned to decide first, can lead into a hard part of the problem that a new solver avoids, such as one
+  that assigns people to places, and only if certain facts hold. Without the limit, one question about such a belief
+  took 2 s instead of 0.1 ms. The conflicts are counted before every decision only, so a search can exceed the limit. On
+  the benchmark problems, none of 232,797 questions needed a new solver.
+* **What is not guaranteed.** Which examples a belief has depends on the rule for choosing them. So a question can need
+  a search that it did not need with another rule, and if the belief has a hard part, this search can take long. On four
+  problems that were constructed to show this, with 1,800 random numberings of the facts in all, the first version with
+  one example and new solvers ran into the time limit 4 times and this one 218 times. When every fact but one was
+  replaced by its negation with probability 1/2, it was 327 and 300 times. So both rules have such cases, and which one
+  is better depends on the encoding.
+* **Sampled worlds and witnesses** still get a new solver. Their search has a fixed order of decisions, which makes them
+  unique, and they are few.
 
 ### Worlds are uniquely determined
 
