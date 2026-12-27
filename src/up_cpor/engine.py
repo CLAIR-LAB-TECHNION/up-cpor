@@ -397,10 +397,13 @@ class ActionSelectionError(UPException):
     """An online engine could not do what it was asked. It is as it was before the call, which can be repeated."""
 
     def __init__(self, status: Status, stage: str, reason: str):
-        super().__init__(f"{status.name}: {stage} ended: {reason}")
+        super().__init__(status, stage, reason)
         self.status = status
         self.stage = stage
         self.reason = reason
+
+    def __str__(self) -> str:
+        return f"{self.status.name}: {self.stage} ended: {self.reason}"
 
 
 class _OnlinePlanner(_ContingentPlanner, ActionSelectorMixin):

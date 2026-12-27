@@ -9,6 +9,7 @@ from pkgutil import resolve_name
 from typing import Any
 
 import pytest
+from unified_planning.environment import get_environment
 
 from harness.manifest import BENCHMARKS
 
@@ -26,8 +27,9 @@ def in_the_folder_of_the_problem(monkeypatch):
 
 
 @pytest.mark.engines
-def test_python_examples():
+def test_python_examples(monkeypatch):
     pytest.importorskip("up_fast_downward")
+    monkeypatch.setattr(get_environment(), "credits_stream", None)  # it is the output of the first test that used it
     names: dict[str, Any] = {}
     for example in examples("python"):
         exec(example, names)

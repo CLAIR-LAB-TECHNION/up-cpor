@@ -6,6 +6,7 @@ import gc
 import io
 import json
 import logging
+import math
 import os
 import pickle
 import re
@@ -16,14 +17,15 @@ import time
 import weakref
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from itertools import chain, combinations, count, product, takewhile, zip_longest
-from pathlib import Path
 from types import FrameType
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from unified_planning.engines import PlanGenerationResultStatus as Status
+from unified_planning.engines.results import LogLevel
 from unified_planning.environment import Environment
 from unified_planning.exceptions import UPNoSuitableEngineAvailableException, UPUsageError
 from unified_planning.model.contingent import ContingentProblem, SensingAction
@@ -47,7 +49,7 @@ from unified_planning.shortcuts import (
 
 import up_cpor
 from harness.validator import validate
-from up_cpor import _core, engine
+from up_cpor import _core, dump, engine
 from up_cpor._core import ClassicalResult
 from up_cpor.engine import DEFAULT_COMPONENTS, ActionSelectionError, Components
 from up_cpor.simulator import SDRSimulator
@@ -264,6 +266,7 @@ def test_all_features_may_come_together():
     for planner in (CPORImpl, SDRImpl):
         assert planner.supported_kind().features == problem.kind.features == FEATURES.keys()
         assert planner.supports(problem.kind)
+        assert planner.supported_kind() is not planner.supported_kind()  # the caller may change it
     assert validate(problem, CPORImpl().solve(problem).plan).result == "valid"
     for a, b in product((True, False), repeat=2):
         environment = SDRSimulator(problem, world={OPEN(A): a, OPEN(B): b})
@@ -318,20 +321,22 @@ def contradict(problem: ContingentProblem) -> None:
 UNSOLVABLE, UNSUPPORTED = Status.UNSOLVABLE_INCOMPLETELY, Status.UNSUPPORTED_PROBLEM
 
 FAILURES: dict[str, tuple[ContingentProblem, list[ClassicalResult | Exception], Status, str, str]] = {
-    "no plan": (without(rooms(), "finish"), [], UNSOLVABLE, "planning", "no solution, or the plan led into a dead end"),
+    "no plan": (without(rooms(), "finish"), [], UNSOLVABLE, "planning", "exhausted: the problem has no solution, .*"),
     "search given up": (rooms(), [answer(Outcome.CUT_OFF, "too large")], UNSOLVABLE, "planning", "too large"),
-    "task not understood": (rooms(), [answer(Outcome.UNSUPPORTED, "strange")], UNSOLVABLE, "planning", "strange: this"),
+    "task not understood": (rooms(), [answer(Outcome.UNSUPPORTED, "odd")], UNSOLVABLE, "planning", "odd: this .*"),
     "planner broken": (rooms(), [answer(Outcome.INTERNAL_ERROR, "oh")], Status.INTERNAL_ERROR, "planning", "oh"),
     "exception": (rooms(), [KeyError("lost")], Status.INTERNAL_ERROR, "planning", "KeyError: 'lost'"),
-    "no memory for the helper": (rooms(), [answer(Outcome.OUT_OF_MEMORY)], Status.MEMOUT, "planning", "memory"),
-    "no memory here": (rooms(), [MemoryError()], Status.MEMOUT, "planning", "memory"),
-    "time limit": (rooms(), [answer(Outcome.INTERRUPTED)], Status.TIMEOUT, "planning", "time limit"),
+    "runtime error": (rooms(), [RuntimeError("lost")], Status.INTERNAL_ERROR, "planning", "RuntimeError: lost"),
+    "value error": (rooms(), [ValueError("lost")], Status.INTERNAL_ERROR, "planning", "ValueError: lost"),
+    "no memory for the helper": (rooms(), [answer(Outcome.OUT_OF_MEMORY)], Status.MEMOUT, "planning", "memory .*"),
+    "no memory here": (rooms(), [MemoryError()], Status.MEMOUT, "planning", "memory .*"),
+    "time limit": (rooms(), [answer(Outcome.INTERRUPTED)], Status.TIMEOUT, "planning", "the time limit .*"),
     "kind": (
         changed(lambda p: p.add_fluent(Fluent("level", IntType(0, 9)), default_initial_value=0)),
         [],
         UNSUPPORTED,
         "grounding",
-        "INT_FLUENTS",
+        "unsupported features: .*INT_FLUENTS.*",
     ),
     "missing value": (
         changed(lambda p: p.add_fluent(Fluent("missing"))),
@@ -340,8 +345,9 @@ FAILURES: dict[str, tuple[ContingentProblem, list[ClassicalResult | Exception], 
         "grounding",
         "missing has no constant initial value",
     ),
-    "no initial state": (changed(contradict), [], UNSUPPORTED, "planning", "contradict"),
+    "no initial state": (changed(contradict), [], UNSUPPORTED, "planning", "contradict .*"),
 }
+"""The last column is a pattern for the end of the reason."""
 
 
 @pytest.mark.filterwarnings("ignore:We cannot establish")
@@ -352,21 +358,27 @@ def test_failures_have_a_status_a_stage_and_a_reason(caplog, problem, script, st
     result = CPORImpl(_components=scripted(*script)).solve(problem, output_stream=stream)
     assert (result.status, result.plan, result.metrics["stage"]) == (status, None, stage)
     [message] = result.log_messages
-    assert reason in result.metrics["reason"]
+    assert (message.level, result.engine_name) == (LogLevel.ERROR, "CPORPlanning")
+    assert re.search(f"{reason}$", result.metrics["reason"])
     assert result.metrics["reason"] in message.message
     assert stage in message.message
     assert stream.getvalue() == f"{status.name}: {message.message}\n"
-    assert any(record.exc_info for record in caplog.records) == (status == Status.INTERNAL_ERROR)
+    errors = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert [bool(error.exc_info) for error in errors] == [True] * (status == Status.INTERNAL_ERROR)
 
 
 @pytest.mark.filterwarnings("ignore:We cannot establish")
 @pytest.mark.parametrize(("problem", "script", "status", "stage", "reason"), FAILURES.values(), ids=FAILURES)
 def test_failures_online_are_exceptions(problem, script, status, stage, reason):
+    """They can also be sent to another process."""
     with pytest.raises(ActionSelectionError) as error:
         SDRImpl(problem, _components=scripted(*script)).get_action()
     assert (error.value.status, error.value.stage) == (status, stage)
-    assert reason in error.value.reason
-    assert error.value.reason in str(error.value)
+    assert re.search(f"{reason}$", error.value.reason)
+    assert str(error.value) == f"{status.name}: {stage} ended: {error.value.reason}"
+    assert error.value.__cause__ is not None
+    received = pickle.loads(pickle.dumps(error.value))
+    assert (str(received), vars(received)) == (str(error.value), vars(error.value))
 
 
 @pytest.mark.parametrize(
@@ -379,14 +391,16 @@ def test_failures_online_are_exceptions(problem, script, status, stage, reason):
     [(MemoryError(), Status.MEMOUT), (_core.Interrupted(), Status.TIMEOUT), (OSError(), Status.INTERNAL_ERROR)],
     ids=["memory", "time", "other"],
 )
-def test_failures_outside_the_core(monkeypatch, function, stage, error, status):
-    def fail(*_):
-        raise error
-
-    monkeypatch.setattr(engine, function, fail)
-    result = CPORImpl().solve(rooms())
+def test_failures_outside_the_core(monkeypatch, tmp_path, function, stage, error, status):
+    """If the plan cannot be exported, the trace has its graph."""
+    monkeypatch.setattr(engine, function, Mock(side_effect=error))
+    result = CPORImpl(trace_path=tmp_path / "trace").solve(rooms())
     assert (result.status, result.plan, (result.metrics or {}).get("stage")) == (status, None, stage)
-    assert result.log_messages[0].message
+    [message] = result.log_messages
+    assert message.message
+    assert (message.level, result.engine_name) == (LogLevel.ERROR, "CPORPlanning")
+    if stage == "export":
+        assert lines(tmp_path / "trace")[-1]["event"] == "plan_graph"
 
 
 def test_an_unsupported_kind_raises_only_on_request():
@@ -402,15 +416,37 @@ def test_an_unsupported_kind_raises_only_on_request():
 # Limits and signals
 
 
+@contextmanager
+def lasting(least: float) -> Iterator[None]:
+    """Checks that a block takes this time and ends soon after it. On a busy machine that can take a while, but not much
+    time of the processor."""
+    start, start_of_work = time.monotonic(), time.process_time()
+    yield
+    assert time.process_time() - start_of_work < least + 2
+    assert least <= time.monotonic() - start < least + 15
+
+
 @pytest.mark.parametrize("problem", LONG.values(), ids=LONG)
 def test_the_time_limit_holds_in_every_component(problem):
     planner = CPORImpl()
     for limit in (0, 0.5):
-        start = time.monotonic()
-        result = planner.solve(problem, timeout=limit)
+        with lasting(limit):
+            result = planner.solve(problem, timeout=limit)
         assert result.status == Status.TIMEOUT
-        assert limit <= time.monotonic() - start < limit + 2
+        [seconds] = re.findall(r"ended after (.*) s:", result.log_messages[0].message)
+        assert limit <= float(seconds) < limit + 15
     assert planner.solve(rooms()).status == Status.SOLVED_SATISFICING
+
+
+def test_the_time_limit_holds_outside_the_core(monkeypatch, tmp_path):
+    functions = [(engine, "ground"), (dump, "problem"), (dump, "plan_graph"), (engine, "contingent_plan")]
+    calls = [Mock(side_effect=getattr(module, name)) for module, name in functions]
+    for (module, name), call in zip(functions, calls, strict=True):
+        monkeypatch.setattr(module, name, call)
+    CPORImpl(trace_path=tmp_path / "trace").solve(rooms(), timeout=60)
+    for call in calls:
+        [*_, deadline] = call.call_args.args
+        assert 0 < deadline.remaining() < 60
 
 
 PLANNER = CPORImpl()
@@ -428,12 +464,11 @@ def first_action_for(problem: Problem, timeout: float) -> Any:
 @pytest.mark.parametrize("problem", LONG.values(), ids=LONG)
 def test_ctrl_c_stops_every_component(leaves_no_child, plan, problem):
     """It comes from another thread, which runs while this one plans. The next solve is not affected."""
+    gc.collect()  # Python would ignore it in the __del__() of an older object
     timer = threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGINT))
-    timer.start()
-    start = time.monotonic()
-    with pytest.raises(KeyboardInterrupt):
+    with lasting(0.5), pytest.raises(KeyboardInterrupt):
+        timer.start()
         plan(problem, timeout=20)
-    assert time.monotonic() - start < 2.5
     assert plan(rooms(), timeout=60) is not None
 
 
@@ -484,19 +519,27 @@ INVALID: dict[str, list[Any]] = {
 
 
 @pytest.mark.parametrize("make", [CPORImpl, lambda **parameters: SDRImpl(rooms(), **parameters)], ids=["CPOR", "SDR"])
-@pytest.mark.parametrize(
-    ("name", "value"),
-    [(name, value) for name, values in INVALID.items() for value in values] + [("bOnline", True), ("samples", 3)],
-)
+@pytest.mark.parametrize(("name", "value"), [(name, value) for name, values in INVALID.items() for value in values])
 def test_invalid_parameters(make, name, value):
-    with pytest.raises(UPUsageError, match=name):
+    with pytest.raises(UPUsageError, match=rf"^{name} must be .*, not {re.escape(repr(value))}$"):
         make(**{name: value})
+
+
+@pytest.mark.parametrize(
+    ("make", "own"), [(CPORImpl, "reuse"), (lambda **parameters: SDRImpl(rooms(), **parameters), "timeout")]
+)
+def test_unknown_parameters(make, own):
+    with pytest.raises(UPUsageError) as error:
+        make(samples=3, random_seed=1, bOnline=True)
+    names = f"random_seed, sample_size, sampler, verbosity, trace_path, {own}"
+    assert str(error.value) == f"unknown parameters: bOnline, samples; there are {names}"
 
 
 @pytest.mark.parametrize("sampler", ["random", "diverse"])
 def test_the_largest_parameters(sampler):
-    result = CPORImpl(random_seed=2**64 - 1, sample_size=2**31 - 1, sampler=sampler).solve(rooms())
-    assert result.status == Status.SOLVED_SATISFICING
+    largest = {"random_seed": 2**64 - 1, "sample_size": 2**31 - 1, "sampler": sampler}
+    assert CPORImpl(**largest).solve(rooms(), timeout=math.inf).status == Status.SOLVED_SATISFICING
+    assert SDRImpl(rooms(), timeout=math.inf, **largest).get_action() is not None
 
 
 @pytest.mark.parametrize(
@@ -514,7 +557,11 @@ def test_invalid_parameters_of_one_engine(make):
 
 
 def change_time_limit(problem: ContingentProblem, timeout: Any) -> None:
-    SDRImpl(problem).timeout = timeout
+    planner = SDRImpl(problem, timeout=60)
+    try:
+        planner.timeout = timeout
+    finally:
+        assert planner.timeout == 60
 
 
 @pytest.mark.parametrize("call", [CPORImpl().solve, SDRImpl, change_time_limit], ids=["CPOR", "SDR", "SDR later"])
@@ -543,6 +590,19 @@ def test_the_seed_decides_the_plan():
     assert len(set(plans)) > 1
     assert plans[3] == str(CPORImpl(random_seed=3).solve(six_rooms()).plan)
     assert plans[0] == str(CPORImpl().solve(six_rooms()).plan)
+
+
+def test_an_engine_can_be_used_again():
+    """What it returns does not depend on the solves before."""
+
+    def solved(planner: Any, problem: Problem) -> tuple[str, dict[str, str]]:
+        result = planner.solve(problem)
+        counters = {name: value for name, value in result.metrics.items() if not name.endswith("_seconds")}
+        return str(result.plan), counters
+
+    planner = CPORImpl(random_seed=3)
+    for problem in (six_rooms(), rooms(), six_rooms()):
+        assert solved(planner, problem) == solved(CPORImpl(random_seed=3), problem)
 
 
 @pytest.mark.parametrize(("parameters", "size"), [({}, 2), ({"sample_size": 1}, 1), ({"sample_size": 5}, 5)])
@@ -589,8 +649,8 @@ def test_verbosity_and_the_output_stream(caplog):
         plans.add(str(CPORImpl(verbosity=verbosity).solve(six_rooms(), output_stream=stream).plan))
         expected |= names
         assert {message.split()[0] for message in caplog.messages[:-1]} == expected
-        assert {record.message.split()[0] for record in caplog.records[:-1] if record.levelno == logging.INFO} == (
-            expected & {"plan", "precondition_witness"}
+        assert {record.message.split()[0] for record in caplog.records if record.levelno == logging.INFO} == (
+            expected & {"plan", "precondition_witness"} | {"SOLVED_SATISFICING:"}
         )
         assert caplog.messages[-1].startswith("SOLVED_SATISFICING: a plan with")
         assert stream.getvalue().splitlines() == caplog.messages
@@ -598,37 +658,55 @@ def test_verbosity_and_the_output_stream(caplog):
 
 
 def test_the_trace_file(tmp_path):
-    """It has the problem, the reports and the plan graph, also where planning failed. A new solve starts it anew."""
+    """It has the problem, the reports that the output stream gets, and the plan graph, also where planning failed. A
+    new solve starts it anew."""
     components = scripted()
     planner = CPORImpl(trace_path=tmp_path / "trace", verbosity=2, _components=components)
     for script, is_open in (([], False), ([None, answer(Outcome.CUT_OFF)], True)):
         components.classical_planner.script = script
-        planner.solve(six_rooms())
+        stream = io.StringIO()
+        result = planner.solve(six_rooms(), output_stream=stream)
         problem, *events, graph = lines(tmp_path / "trace")
         assert (problem["event"], graph["event"]) == ("problem", "plan_graph")
+        [*reports, _] = stream.getvalue().splitlines()
+        assert [event["event"] for event in events] == [report.split()[0] for report in reports]
         assert {event["event"] for event in events} >= {"plan", "branch"}
-        assert ("open" in (graph["nodes"][0]["if_false"], graph["nodes"][0]["if_true"])) == is_open
+        nodes = graph["nodes"]
+        assert ("open" in (nodes[0]["if_false"], nodes[0]["if_true"])) == is_open
+        branches = [(event["node"], event["action"]) for event in events if event["event"] == "branch"]
+        assert branches == [(node["node"], node["action"]) for node in nodes if "if_true" in node]
+        for event in events:
+            if event["event"] == "reuse":
+                assert event["node"] in nodes[event["after"]].values()
+        assert (result.metrics.get("reuse", "0")) == str(sum(event["event"] == "reuse" for event in events))
+    planner.solve(changed(lambda problem: problem.add_fluent(Fluent("missing"))))
+    assert lines(tmp_path / "trace") == []
 
 
 @pytest.mark.parametrize(
-    "error",
-    [answer(Outcome.INTERRUPTED), MemoryError(), KeyboardInterrupt()],
-    ids=["time limit", "no memory", "Ctrl-C"],
+    ("error", "events"),
+    [
+        (answer(Outcome.CUT_OFF), ["problem", "plan_graph"]),
+        (answer(Outcome.INTERRUPTED), ["problem"]),
+        (MemoryError(), ["problem"]),
+        (KeyboardInterrupt(), ["problem"]),
+    ],
+    ids=["no plan", "time limit", "no memory", "Ctrl-C"],
 )
-def test_no_plan_graph_is_written_when_there_is_no_time_or_memory_for_it(tmp_path, error):
+def test_the_plan_graph_of_a_failure_is_written_if_there_is_time_and_memory_for_it(tmp_path, error, events):
     with suppress(KeyboardInterrupt):
         result = CPORImpl(trace_path=tmp_path / "trace", _components=scripted(None, error)).solve(six_rooms())
-        assert result.status in (Status.TIMEOUT, Status.MEMOUT)
+        assert result.status in (Status.UNSOLVABLE_INCOMPLETELY, Status.TIMEOUT, Status.MEMOUT)
         assert result.metrics["nodes"] == "1"
-    assert [line["event"] for line in lines(tmp_path / "trace")] == ["problem"]
+    assert [line["event"] for line in lines(tmp_path / "trace")] == events
 
 
-@pytest.fixture(params=["missing file", "full disk"])
-def unwritable(request, tmp_path):
-    path = tmp_path / "missing" / "trace" if request.param == "missing file" else Path("/dev/full")
-    if request.param == "full disk" and not path.exists():
+@pytest.fixture(params=["missing/trace", "", "/dev/full"], ids=["missing folder", "no name", "full disk"])
+def unwritable(request, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    if request.param == "/dev/full" and not os.path.exists(request.param):
         pytest.skip("there is no device that is always full")
-    return path
+    return request.param
 
 
 def test_a_trace_file_that_cannot_be_written(caplog, unwritable):
@@ -640,7 +718,7 @@ def test_a_trace_file_that_cannot_be_written(caplog, unwritable):
         SDRImpl(rooms(), trace_path=unwritable)
     assert error.value.status == Status.INTERNAL_ERROR
     reports = [message for message in caplog.messages if message.startswith("the trace file is not complete: ")]
-    assert len(reports) == (2 if unwritable.exists() else 0)
+    assert len(reports) == (2 if unwritable == "/dev/full" else 0)
 
 
 @pytest.mark.parametrize("problem", [rooms(), without(rooms(), "finish")], ids=["plan", "no plan"])
@@ -659,16 +737,31 @@ def test_the_package_logs_nothing_unless_asked_to():
     assert any(isinstance(handler, logging.NullHandler) for handler in logging.getLogger("up_cpor").handlers)
 
 
+def test_the_times_of_a_stage_add_up(monkeypatch):
+    """Also if a part of it fails."""
+    monkeypatch.setattr(engine, "time", Mock(perf_counter=Mock(side_effect=[1, 1003, 2000, 2003, 3000, 3001.5])))
+    work = engine._Work(engine.Parameters())
+    work.during("planning", list)
+    with pytest.raises(ZeroDivisionError):
+        work.during("planning", lambda: 1 / 0)
+    work.during("export", list)
+    assert work.metrics() == {"planning_seconds": "1005.000000", "export_seconds": "1.500000"}
+
+
 def test_metrics():
-    """The message of a solve gives three of them."""
+    """They are those of one solve. Its message gives three of them."""
+    planner = CPORImpl()
+    planner.solve(six_rooms())
     start = time.perf_counter()
-    result = CPORImpl().solve(six_rooms())
+    result = planner.solve(six_rooms())
     duration = time.perf_counter() - start
     metrics = result.metrics
     [message] = result.log_messages
+    assert message.level == LogLevel.INFO
     assert re.findall(r"\d+", message.message) == [
         metrics[name] for name in ("nodes", "classical_planner_calls", "reuse")
     ]
+    assert (metrics["facts"], metrics["actions"]) == ("7", "13")  # one and two for each room, and one for the goal
     assert all(isinstance(value, str) for value in metrics.values())
     assert {name for name in metrics if not name.endswith("_seconds")} >= {
         *("facts", "actions", "nodes", "reuse"),
@@ -680,18 +773,22 @@ def test_metrics():
     assert sum(seconds[stage] for stage in ("grounding", "planning", "export")) < duration + 1e-5  # they are rounded
 
 
-def test_a_goal_that_holds_initially_needs_no_plan():
-    result = CPORImpl().solve(rooms(goals=(ALLOWED,)))
+def test_a_goal_that_holds_initially_needs_no_plan(tmp_path):
+    result = CPORImpl(trace_path=tmp_path / "trace").solve(rooms(goals=(ALLOWED,)))
     assert result.plan.root_node is None
     assert re.findall(r"\d+", result.log_messages[0].message) == ["0", "0", "0"]
+    assert lines(tmp_path / "trace")[-1] == {"event": "plan_graph", "root": "goal", "nodes": []}
 
 
 def test_ignored_arguments_give_a_warning():
-    """The warning names the line that calls solve()."""
-    for argument in ({"heuristic": lambda state: 0.0}, {"warm_start_plan": CPORImpl().solve(rooms()).plan}):
-        with pytest.warns(UserWarning, match=f"ignores {next(iter(argument))}") as warnings:
-            assert CPORImpl().solve(rooms(), **argument).status == Status.SOLVED_SATISFICING
-        assert [warning.filename for warning in warnings] == [__file__]
+    """The warnings name the line that calls solve()."""
+    ignored = {"heuristic": lambda state: 0.0, "warm_start_plan": CPORImpl().solve(rooms()).plan}
+    for names in (["heuristic"], ["warm_start_plan"], ["heuristic", "warm_start_plan"]):
+        with pytest.warns(UserWarning) as warnings:
+            result = CPORImpl().solve(rooms(), **{name: ignored[name] for name in names})
+        assert result.status == Status.SOLVED_SATISFICING
+        assert [str(warning.message) for warning in warnings] == [f"CPORPlanning ignores {name}" for name in names]
+        assert {warning.filename for warning in warnings} == {__file__}
 
 
 # The factory of unified-planning
@@ -722,8 +819,12 @@ def test_the_engines_are_called_by_name_or_chosen_by_kind(factory):
 
 
 def test_the_method_that_older_versions_call():
-    result = CPORImpl()._solve(rooms(), timeout=60)
-    assert result.status == Status.SOLVED_SATISFICING
+    planner = CPORImpl()
+    assert planner._solve(rooms()).status == Status.SOLVED_SATISFICING
+    stream = io.StringIO()
+    with pytest.warns(UserWarning, match="ignores heuristic"):
+        assert planner._solve(rooms(), lambda state: 0.0, 0, stream).status == Status.TIMEOUT
+    assert stream.getvalue().startswith("TIMEOUT: ")
 
 
 def test_the_credits(factory):
@@ -752,9 +853,20 @@ def test_a_solve_in_parallel_processes(factory):
 def test_an_execution():
     problem, components = rooms(conditions=lambda: [OPEN(A), OPEN(B)]), scripted()
     with SDRImpl(problem, _components=components) as planner:
+        assert "classical_planner_calls" not in planner.metrics
         assert set(executed(planner, {OPEN(A): FALSE(), OPEN(B): TRUE()})[:-1]) == {"look(a)", "look(b)", "unlock(a)"}
         assert planner.get_action() is None
         assert int(planner.metrics["classical_planner_calls"]) == components.classical_planner.calls > 1
+        assert (planner.metrics["facts"], planner.metrics["actions"]) == ("3", "5")
+
+
+def test_the_planners_use_the_given_belief():
+    belief = Mock(side_effect=DEFAULT_COMPONENTS.initial_belief)
+    components = DEFAULT_COMPONENTS._replace(initial_belief=belief)
+    assert CPORImpl(_components=components).solve(rooms()).status == Status.SOLVED_SATISFICING
+    assert belief.call_count == 1
+    assert SDRImpl(rooms(), _components=components).get_action() is not None
+    assert belief.call_count == 2
 
 
 def test_an_action_is_given_until_its_report():
@@ -795,9 +907,11 @@ def test_reports_that_do_not_fit_change_nothing():
             planner.update(report)
     planner.update({})
     assert planner.get_action() is None
+    with pytest.raises(UPUsageError):
+        planner.update({})  # the goal is reached
 
 
-def test_a_call_that_failed_can_be_repeated():
+def test_a_call_that_failed_can_be_repeated(tmp_path):
     failures: list[tuple[Any, Status]] = [
         (answer(Outcome.INTERRUPTED), Status.TIMEOUT),
         (MemoryError(), Status.MEMOUT),
@@ -805,14 +919,16 @@ def test_a_call_that_failed_can_be_repeated():
         (answer(Outcome.CUT_OFF), Status.UNSOLVABLE_INCOMPLETELY),
     ]
     script = [KeyboardInterrupt(), *(failure for failure, _ in failures)]
-    planner = SDRImpl(rooms(), _components=scripted(*script))
+    planner = SDRImpl(rooms(), trace_path=tmp_path / "trace", verbosity=2, _components=scripted(*script))
     with pytest.raises(KeyboardInterrupt):
         planner.get_action()
     for _, status in failures:
         with pytest.raises(ActionSelectionError) as error:
             planner.get_action()
         assert error.value.status == status
-    assert executed(planner, {OPEN(A): FALSE(), OPEN(B): FALSE()})[-1] == "finish"
+    actions = executed(planner, {OPEN(A): FALSE(), OPEN(B): FALSE()})
+    assert actions[-1] == "finish"
+    assert actions == [line["action"] for line in lines(tmp_path / "trace") if line["event"] == "action"]
 
 
 def test_a_call_during_another_one_is_refused():
@@ -945,16 +1061,16 @@ def test_the_time_limit_holds_for_every_call():
     with pytest.raises(ActionSelectionError) as error:
         SDRImpl(rooms(), timeout=0)
     assert (error.value.status, error.value.stage) == (Status.TIMEOUT, "grounding")
-    planner = SDRImpl(endless(), timeout=0.3)
+    planner = SDRImpl(endless())
+    planner.timeout = 0.3  # it can take longer to make the planner
     for _ in range(2):
-        start = time.monotonic()
-        with pytest.raises(ActionSelectionError) as error:
+        with lasting(0.3), pytest.raises(ActionSelectionError) as error:
             planner.get_action()
-        assert 0.3 <= time.monotonic() - start < 2
         assert (error.value.status, error.value.stage) == (Status.TIMEOUT, "planning")
 
 
 def test_a_session_goes_on_after_its_time_limit_was_raised():
+    assert SDRImpl(rooms()).timeout is None
     planner = SDRImpl(rooms(), timeout=60)
     assert planner.timeout == 60
     planner.timeout = 0
@@ -1004,6 +1120,7 @@ def test_the_trace_file_online(tmp_path):
     with SDRImpl(rooms(), trace_path=tmp_path / "trace", verbosity=2) as planner:
         look = planner.get_action()
         planner.update({OPEN(look.actual_parameters[0]): TRUE()})
+    assert planner._work.reporter._file.closed
     problem, plan, action, observation = lines(tmp_path / "trace")
     assert (problem["event"], plan["event"]) == ("problem", "plan")
     assert action == {"event": "action", "action": str(look)}

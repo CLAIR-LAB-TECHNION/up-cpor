@@ -3,6 +3,7 @@
 
 import pytest
 from unified_planning.exceptions import UPUnsupportedProblemTypeError, UPUsageError
+from unified_planning.model import FNode
 from unified_planning.model.contingent import ContingentProblem, SensingAction
 from unified_planning.plans import ActionInstance
 from unified_planning.shortcuts import FALSE, TRUE, Fluent, InstantaneousAction, Not, Object, UserType
@@ -16,7 +17,7 @@ IN, AT, FOUND = Fluent("in", x=DIRECTORY), Fluent("at", x=DIRECTORY), Fluent("fo
 
 
 def search() -> ContingentProblem:
-    """A file is in one of two directories. It can be taken from the present directory if it is there."""
+    """A file is in one of two directories. It can be taken from the present directory if it is there, and put back."""
     problem = ContingentProblem("search")
     problem.add_objects([A, B])
     for fluent in (IN, AT, FOUND):
@@ -33,29 +34,35 @@ def search() -> ContingentProblem:
     take.add_precondition(IN(take.x))
     take.add_precondition(AT(take.x))
     take.add_effect(IN(take.x), False)
-    problem.add_actions([enter, ls, look, take])
+    put = InstantaneousAction("put", x=DIRECTORY)
+    put.add_effect(IN(put.x), True)
+    problem.add_actions([enter, ls, look, take, put])
     problem.add_goal(Not(IN(A)))
     problem.add_goal(Not(IN(B)))
     return problem
 
 
-def test_an_execution():
-    """Observations speak of the fluent, also if an action observes the negation."""
+@pytest.mark.parametrize(("place", "other"), [(A, B), (B, A)])
+def test_an_execution(place, other):
+    """Observations speak of the fluent, also if an action observes the negation, and of its present value."""
     problem = search()
-    simulator = SDRSimulator(problem, world={IN(A): False})
+    simulator = SDRSimulator(problem, world={IN(A): place == A})
 
     def reported(action, *parameters):
         return simulator.apply(ActionInstance(problem.action(action), parameters))
 
-    assert simulator.state.items() >= {IN(A): False, IN(B): True, AT(A): False, AT(B): False}.items()
+    assert simulator.state == {IN(place): True, IN(other): False, AT(A): False, AT(B): False, FOUND(): False}
     assert reported("look") == {FOUND(): FALSE()}
-    for x, value in ((A, FALSE()), (B, TRUE())):
+    for x, value in ((other, FALSE()), (place, TRUE())):
         assert reported("enter", x) == {}
         assert reported("ls", x) == {IN(x): value}
     assert simulator.is_goal_reached() is False
-    assert reported("take", B) == {}
+    assert reported("take", place) == {}
+    assert reported("ls", place) == {IN(place): FALSE()}
     assert simulator.is_goal_reached() is True
-    assert simulator.state.items() >= {IN(A): False, IN(B): False, AT(A): True, AT(B): True}.items()
+    assert simulator.state == {IN(A): False, IN(B): False, AT(A): True, AT(B): True, FOUND(): False}
+    assert reported("put", other) == {}
+    assert simulator.is_goal_reached() is False
 
 
 def test_an_inapplicable_action_is_refused_and_changes_nothing():
@@ -118,7 +125,9 @@ def test_worlds_that_the_problem_excludes(world):
         SDRSimulator(search(), world=world)
 
 
-@pytest.mark.parametrize("world", [{AT(A): False}, {FOUND(): True}, {Not(IN(A)): True}], ids=str)
+@pytest.mark.parametrize(
+    "world", [{AT(A): False}, {FOUND(): True}, {Not(IN(A)): True}, {IN(A): True, AT(A): False}], ids=str
+)
 def test_values_that_cannot_be_chosen(world):
     with pytest.raises(UPUsageError, match=r"does not leave the initial value of .* open"):
         SDRSimulator(search(), world=world)
@@ -134,8 +143,9 @@ def test_problems_that_cannot_be_simulated():
     contradictory = search()
     contradictory.add_or_initial_constraint([Not(IN(A))])
     contradictory.add_or_initial_constraint([Not(IN(B))])
-    with pytest.raises(UPUsageError, match=r"no initial state$"):
-        SDRSimulator(contradictory)
+    for nothing in (None, dict[FNode, bool]()):
+        with pytest.raises(UPUsageError, match=r"no initial state$"):
+            SDRSimulator(contradictory, world=nothing)
     unsupported = search()
     unsupported.add_action(SensingAction("no-observation"))
     with pytest.raises(UPUnsupportedProblemTypeError, match="observes 0 fluents"):

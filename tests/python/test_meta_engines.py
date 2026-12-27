@@ -94,11 +94,14 @@ def test_offline_with_the_wrapped_engine(factory):
     problem = two_doors(factory.environment)
     with factory.OneshotPlanner(name="MetaCPORPlanning[search]", params={"random_seed": 1}) as planner:
         result = planner.solve(problem)
+        planner.solve(two_doors(other := Environment(), hidden=False))
     root = result.plan.root_node
     assert (result.status, result.engine_name) == (Status.SOLVED_SATISFICING, "MetaCPORPlanning[search]")
     assert root.action_instance.action is problem.action("look")
     assert {child.action_instance.action.name for _, child in root.children} == {"go_left", "go_right"}
-    assert len(planner.engine.problems) == int(result.metrics["classical_planner_calls"]) == 2
+    assert int(result.metrics["classical_planner_calls"]) == 2
+    environments = [classical.environment for classical in planner.engine.problems]
+    assert environments == [factory.environment, factory.environment, other]
     assert planner.engine.is_destroyed
 
 
@@ -111,7 +114,7 @@ def test_online_with_the_wrapped_engine(factory, seed):
             planner.update(environment.apply(action))
         assert planner.name == "MetaSDRPlanning[search]"
     assert environment.is_goal_reached()
-    assert planner.engine.problems
+    assert {classical.environment for classical in planner.engine.problems} == {factory.environment}
     assert planner.engine.is_destroyed
 
 
@@ -149,8 +152,9 @@ def test_parameters_that_are_not_ours_go_to_the_wrapped_engine():
     planner = CPORMetaEngineImpl[Search](sample_size=1, answer=Status.UNSOLVABLE_INCOMPLETELY)
     assert planner._parameters.sample_size == 1
     assert planner.engine.answer == Status.UNSOLVABLE_INCOMPLETELY
-    with pytest.raises(TypeError, match="colour"):
-        CPORMetaEngineImpl[Search](colour="red")
+    for colour in ("red", None):
+        with pytest.raises(TypeError, match="colour"):
+            CPORMetaEngineImpl[Search](colour=colour)
 
 
 def test_the_parameters_mean_the_same_to_all_engines(tmp_path):

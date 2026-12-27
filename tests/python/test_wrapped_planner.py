@@ -14,7 +14,7 @@ from unified_planning.engines.compilers import CompilersPipeline, Grounder
 from unified_planning.engines.mixins import OneshotPlannerMixin
 from unified_planning.engines.oversubscription_planner import OversubscriptionPlanner
 from unified_planning.engines.results import LogLevel, LogMessage
-from unified_planning.environment import get_environment
+from unified_planning.environment import Environment, get_environment
 from unified_planning.model import Fluent, FNode, ProblemKind
 from unified_planning.model.problem_kind import classical_kind
 from unified_planning.plans import (
@@ -64,13 +64,18 @@ def operator(precondition, *effects):
     return ClassicalTask.Operator(precondition, [ClassicalTask.Effect(*effect) for effect in effects])
 
 
-OF_PACKAGE = type("Derived", (type("Base", (engine_class(CLASSICAL),), {"__module__": "up_cpor.engine"}),), {})
+def engine_of(module):
+    """Derived from an engine that is defined in the module."""
+    return type("Derived", (type("Base", (engine_class(CLASSICAL),), {"__module__": module}),), {})
+
+
 ONE_STEP = ClassicalTask(2, [0], [1], [operator([0], ([], [], [])), operator([0], ([], [1], []))])
+NEGATIVE = ClassicalTask(3, [0], [2], [operator([], ([0], [2], []), ([1], [], [2]))])  # needs a negative condition
 
 
-def solve(answer, task=ONE_STEP, features=CLASSICAL, run=None):
+def solve(answer, task=ONE_STEP, features=CLASSICAL, run=None, environment=None):
     """The answer of the wrapped engine, as the core gets it."""
-    planner = WrappedPlanner(engine_class(features, answer)(), get_environment())
+    planner = WrappedPlanner(engine_class(features, answer)(), environment or get_environment())
     return ClassicalPlanner.solve(planner, task, (run or Run()).deadline)
 
 
@@ -91,8 +96,9 @@ def steps(problem):
         (engine_class({"ACTION_BASED"}), False),
         (engine_class({*CLASSICAL, "CONTINGENT"}), True),
         (OversubscriptionPlanner[engine_class(CLASSICAL)], True),
-        (OF_PACKAGE, False),
-        (OversubscriptionPlanner[OF_PACKAGE], False),
+        (engine_of("up_cpor.other"), False),
+        (OversubscriptionPlanner[engine_of("up_cpor.other")], False),
+        (engine_of("up_cpor_other"), True),
         (Grounder, False),
     ],
 )
@@ -103,9 +109,9 @@ def test_which_engines_can_be_wrapped(engine, accepted):
 @pytest.mark.parametrize("status", [Status.SOLVED_SATISFICING, Status.SOLVED_OPTIMALLY])
 @pytest.mark.parametrize("plan", [SequentialPlan, lambda actions: PartialOrderPlan({action: [] for action in actions})])
 def test_a_plan_names_the_operators(status, plan):
-    """The operator without effects is not part of the problem."""
-    answer = solve(lambda problem, _: result(status, plan(steps(problem))))
-    assert (answer.outcome, answer.plan) == (Outcome.PLAN, [1])
+    """The operator without effects is not part of the problem. The other one is in the plan twice."""
+    answer = solve(lambda problem, _: result(status, plan([*steps(problem), *steps(problem)])))
+    assert (answer.outcome, answer.plan) == (Outcome.PLAN, [1, 1])
 
 
 @pytest.mark.parametrize(
@@ -141,7 +147,7 @@ def test_no_plan(status, outcome):
 @pytest.mark.parametrize(
     ("error", "reason"),
     [
-        (ValueError("no luck"), "fake raised ValueError: no luck"),
+        (TimeoutError("no luck"), "fake raised TimeoutError: no luck"),
         (SystemExit(1), "fake raised SystemExit: 1"),
     ],
 )
@@ -156,12 +162,16 @@ def test_an_engine_that_raises(error, reason):
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, MemoryError])
-def test_ctrl_c_and_missing_memory_end_the_solve(error):
-    def answer(*_):
+def test_ctrl_c_and_missing_memory_end_the_solve(monkeypatch, error):
+    """In the engine and in a compiler."""
+
+    def fail(*_):
         raise error
 
-    with pytest.raises(error):
-        solve(answer)
+    monkeypatch.setattr(CompilersPipeline, "compile", fail)
+    for task in (ONE_STEP, NEGATIVE):
+        with pytest.raises(error):
+            solve(fail, task, CLASSICAL - {"NEGATIVE_CONDITIONS"})
 
 
 def test_a_solve_that_had_no_memory_for_an_atom_can_be_repeated(monkeypatch):
@@ -236,37 +246,71 @@ def test_hardly_any_time_is_not_unlimited_time(seconds):
     assert timeout == seconds
 
 
-@pytest.mark.parametrize("error", [None, OSError("the directory is not empty")])
-def test_an_engine_that_ends_at_the_deadline(error):
+def test_the_engine_gets_the_time_that_the_compilers_leave(monkeypatch):
+    deadline = Mock(remaining=Mock(return_value=100.0))
+    compiled = Mock(side_effect=lambda: deadline.remaining.configure_mock(return_value=0.25))
+    monkeypatch.setattr(CompilersPipeline, "destroy", compiled)
+    answer = Mock(return_value=result(Status.TIMEOUT))
+    WrappedPlanner(engine_class(CLASSICAL - {"NEGATIVE_CONDITIONS"}, answer)(), get_environment()).solve(
+        NEGATIVE, deadline
+    )
+    compiled.assert_called_once()
+    [(_, timeout)] = [call.args for call in answer.call_args_list]
+    assert timeout == 0.25
+
+
+@pytest.mark.parametrize(
+    ("ending", "outcome"),
+    [
+        (Status.TIMEOUT, Outcome.INTERRUPTED),
+        (OSError("the directory is not empty"), Outcome.INTERRUPTED),
+        (Status.UNSOLVABLE_PROVEN, Outcome.EXHAUSTED),
+        (Status.MEMOUT, Outcome.OUT_OF_MEMORY),
+        (Status.SOLVED_SATISFICING, Outcome.PLAN),
+    ],
+    ids=str,
+)
+def test_an_engine_that_ends_at_the_deadline(ending, outcome):
+    """What it has found counts."""
     run = Run()
 
-    def answer(*_):
+    def answer(problem, _):
         run.deadline.start(0.0)
-        if error:
-            raise error
-        return result(Status.TIMEOUT)
+        if isinstance(ending, OSError):
+            raise ending
+        return result(ending, SequentialPlan(steps(problem)) if outcome == Outcome.PLAN else None)
 
-    assert solve(answer, run=run).outcome == Outcome.INTERRUPTED
+    assert solve(answer, run=run).outcome == outcome
 
 
 def test_a_goal_that_holds_needs_no_engine():
-    answer = solve(None, ClassicalTask(1, [0], [0], []))
+    answer = solve(None, ClassicalTask(2, [0, 1], [0], []))
     assert (answer.outcome, answer.plan) == (Outcome.PLAN, [])
 
 
-def test_what_the_engine_logs_goes_to_the_logger(caplog):
+@pytest.mark.parametrize("status", [Status.UNSOLVABLE_PROVEN, Status.SOLVED_SATISFICING])
+def test_what_the_engine_logs_goes_to_the_logger(caplog, status):
+    def answer(problem, _):
+        plan = SequentialPlan(steps(problem)) if status == Status.SOLVED_SATISFICING else None
+        return result(status, plan, ["searching", "done"])
+
     with caplog.at_level(logging.DEBUG, "up_cpor"):
-        solve(lambda *_: result(Status.UNSOLVABLE_PROVEN, logged=["no luck"]))
-    assert [(record.levelname, record.message) for record in caplog.records] == [("DEBUG", "fake: [INFO] no luck")]
+        solve(answer)
+    assert [(record.levelname, record.message) for record in caplog.records] == [
+        ("DEBUG", "fake: [INFO] searching"),
+        ("DEBUG", "fake: [INFO] done"),
+    ]
 
 
 def test_features_that_are_not_compiled_away(monkeypatch):
-    """First there is no compiler; then removing the negative conditions leaves a disjunctive one."""
+    """First the environment has no compilers, which only matters to tasks that need them; then removing the negative
+    conditions leaves a disjunctive one."""
+    without = Environment()
+    without.factory.preference_list = []
     task = ClassicalTask(3, [0], [2], [operator([], ([0, 1], [2], []), ([], [0], []))])
     monkeypatch.setattr(wrapped_planner, "_COMPILATIONS", wrapped_planner._COMPILATIONS[:1])
-    with monkeypatch.context() as context:
-        context.setattr(get_environment().factory, "preference_list", [])
-        first = solve(None, task, {"ACTION_BASED", "FLAT_TYPING"})
+    assert solve(search, features={"ACTION_BASED", "FLAT_TYPING"}, environment=without).plan == [1]
+    first = solve(None, task, {"ACTION_BASED", "FLAT_TYPING"}, environment=without)
     second = solve(None, task, {"ACTION_BASED", "FLAT_TYPING"})
     assert first.outcome == second.outcome == Outcome.UNSUPPORTED
     assert first.reason == "fake does not support DISJUNCTIVE_CONDITIONS, NEGATIVE_CONDITIONS"
@@ -286,9 +330,8 @@ def test_nothing_is_started_after_the_deadline(monkeypatch):
     run = Run()
     compiled = Mock(side_effect=lambda: run.deadline.start(0.0))
     monkeypatch.setattr(CompilersPipeline, "destroy", compiled)
-    task = ClassicalTask(3, [0], [2], [operator([], ([0], [2], []), ([1], [], [2]))])  # needs a negative condition
     for _ in range(2):
-        answer = solve(None, task, CLASSICAL - {"NEGATIVE_CONDITIONS"}, run)
+        answer = solve(None, NEGATIVE, CLASSICAL - {"NEGATIVE_CONDITIONS"}, run)
         assert (answer.outcome, answer.reason) == (Outcome.INTERRUPTED, "the time limit was reached")
         compiled.assert_called_once()
 
@@ -342,14 +385,15 @@ def random_operators(random, count):
         return random.sample(range(4), random.randint(0, most))
 
     return [
-        operator(some(2), *[(some(2), some(2), some(2)) for _ in range(random.randint(1, 4))]) for _ in range(count)
+        operator(some(3), *[(some(3), some(2), some(2)) for _ in range(random.randint(1, 4))]) for _ in range(count)
     ]
 
 
 @pytest.mark.parametrize("lacking", [set(), {"CONDITIONAL_EFFECTS"}], ids=["one action", "an action for each case"])
 def test_an_action_has_the_effects_of_its_operator(lacking):
     """In every state in which an operator is applicable, one of its actions is, unless it would change nothing."""
-    operators = random_operators(Random(0), 200)
+    by_any_of_three = operator([], ([], [], [0]), *[([fact], [0], []) for fact in (1, 2, 3)])
+    operators = [by_any_of_three, *random_operators(Random(0), 200)]
     problems = []
 
     def answer(problem, _):
@@ -394,6 +438,14 @@ def search(problem, _):
     return result(Status.UNSOLVABLE_PROVEN)
 
 
+def test_tasks_of_different_sizes():
+    planner = WrappedPlanner(engine_class(CLASSICAL, search)(), get_environment())
+    for facts in (2, 4, 3):
+        operators = [operator([fact], ([], [fact + 1], [fact])) for fact in range(facts - 1)]
+        answer = planner.solve(ClassicalTask(facts, [0], [facts - 1], operators), Run().deadline)
+        assert answer.plan == [*range(facts - 1)]
+
+
 @pytest.mark.parametrize(
     "lacking",
     [
@@ -418,7 +470,7 @@ def test_features_are_compiled_away(lacking):
     random = Random(0)
     outcomes = set()
     for _ in range(50):
-        initial, goal = random.sample(range(4), 2), random.sample(range(4), 3)
+        initial, goal = random.sample(range(4), random.randint(1, 3)), random.sample(range(4), 3)
         task = ClassicalTask(4, initial, goal, random_operators(random, 3))
         outcomes.add(checked.solve(task, Run().deadline).outcome)
     assert outcomes == {Outcome.PLAN, Outcome.EXHAUSTED}

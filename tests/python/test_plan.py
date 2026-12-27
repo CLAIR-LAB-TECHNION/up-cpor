@@ -2,6 +2,7 @@
 """Contingent plans made from plan graphs, and what unified-planning does with them."""
 
 import pickle
+import re
 import sys
 from collections import OrderedDict
 from dis import opname
@@ -168,14 +169,17 @@ STEPS = [(6, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)]
         [(6, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (2, GOAL, OPEN)],  # another action
         [(6, 1, 2), (0, 3, OPEN), (7, GOAL, GOAL), (1, GOAL, OPEN)],  # a branch that ends early
         [(7, 1, 2), (0, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)],  # another observation
+        [(6, 1, 2), (0, 4, OPEN), (7, GOAL, 3), (1, GOAL, OPEN), (2, GOAL, OPEN)],  # another action on one of two ways
     ],
 )
 def test_plans_are_equal_if_they_do_the_same(other):
     of = problem()
     plan = exported(STEPS, of)
     numbered_backwards = exported([(1, GOAL, OPEN), (7, GOAL, 0), (0, 0, OPEN), (6, 2, 1)], of, root=3)
-    without_sharing = ContingentPlan(rebuilt(plan.root_node))
-    for same in (exported(STEPS, of), numbered_backwards, without_sharing):
+    without_sharing, with_sharing = (ContingentPlan(rebuilt(plan.root_node)) for _ in range(2))
+    after_false, after_true = (child for _, child in with_sharing.root_node.children)
+    after_true.children[:] = [(observation, after_false.children[0][1]) for observation, _ in after_true.children]
+    for same in (exported(STEPS, of), numbered_backwards, without_sharing, with_sharing):
         assert plan == same
         assert same == plan
         assert hash(plan) == hash(same)
@@ -184,16 +188,23 @@ def test_plans_are_equal_if_they_do_the_same(other):
     for unequal in (different, ContingentPlan(rebuilt(different.root_node))):
         assert (plan == unequal) is (unequal == plan) is False
         assert plan != unequal
+    assert different != with_sharing
     assert plan.root_node != "a plan"
 
 
 def test_plans_of_an_action_that_was_changed_in_between_are_equal():
+    """Those of two actions that differ are not, even if both have the same name."""
     of = problem()
+    before = of.clone()
     plan = exported(STEPS, of)
+    assert plan == exported(STEPS, before)
     action = of.action("act0")
     assert isinstance(action, InstantaneousAction)
     action.add_effect(of.fluent("flag")(of.object("o1")), True)
     assert plan == exported(STEPS, of)
+    assert plan != exported(STEPS, before)
+    assert all(instances(of)[number] in plan for number, *_ in STEPS)
+    assert ActionInstance(before.action("act0")) not in plan
 
 
 def test_a_comparison_visits_no_more_nodes_than_it_has_to(monkeypatch):
@@ -238,10 +249,19 @@ def test_actions_are_replaced_and_removed():
     assert replaced.root_node.children[0][1] is replaced.root_node.children[1][1].children[0][1]
     longer = exported([*STEPS, (2, 0, OPEN)], of, root=len(STEPS))
     assert longer.replace_action_instances(lambda a: None if a.action.name == "act2" else a) == plan
-    for removed in ("look", "act1"):  # it would be open what comes next
-        with pytest.raises(UPUsageError, match=removed):
-            plan.replace_action_instances(lambda a, name=removed: None if a.action.name == name else a)
+    for removed in ("look(o1)", "look(o2)", "act1(o1)"):  # it would be open what comes next
+        with pytest.raises(UPUsageError, match=re.escape(removed)):
+            plan.replace_action_instances(lambda a, name=removed: None if str(a) == name else a)
     assert plan == exported(STEPS, of)  # replacing makes a new plan
+
+
+def test_an_action_may_get_other_arguments():
+    """What a sensing action observes changes with them."""
+    of = problem()
+    plan = exported([(6, 1, 2), (1, 3, OPEN), (7, GOAL, 3), (1, GOAL, OPEN)], of)
+    o1, o2 = (look.actual_parameters for look in instances(of)[6:])
+    swapped = plan.replace_action_instances(lambda a: ActionInstance(a.action, {o1: o2, o2: o1}[a.actual_parameters]))
+    assert str(swapped) == re.sub("o1|o2", lambda name: {"o1": "o2", "o2": "o1"}[name[0]], str(plan))
 
 
 def test_a_finished_plan_cannot_be_changed():
@@ -251,13 +271,17 @@ def test_a_finished_plan_cannot_be_changed():
         plan.root_node.add_child({}, plan.root_node)
     plan.root_node.children[0][0].clear()
     plan.root_node.children.clear()
+    successors: dict[bool | None, PlanNode] = {None: plan.root_node}
+    node = PlanNode(ActionInstance(of.action("act0")), successors)
+    successors.clear()
+    assert plan.root_node.action_instance in node
     assert ContingentPlan(rebuilt(plan.root_node)) == exported(STEPS, of)
 
 
 @pytest.mark.parametrize(
     "steps",
     [
-        [(6 + i % 2, i + 1, i + 1) for i in range(600)],  # 2**600 executions
+        [(6 + i % 2, i + 1, min(i + 2, 600)) for i in range(600)],  # more than 2**400 executions
         [(1 + i % 5, i + 1, OPEN) for i in range(20000)],
     ],
     ids=["branching", "long"],
@@ -275,4 +299,5 @@ def test_large_plans(steps):
     assert plan.replace_action_instances(lambda a: a) == plan
     copy = of.normalize_plan(pickle.loads(pickle.dumps(plan)))
     assert copy == plan
+    assert str(copy) == str(plan)
     assert hash(copy) == hash(plan)

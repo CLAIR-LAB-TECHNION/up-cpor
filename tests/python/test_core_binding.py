@@ -2,8 +2,8 @@
 """The extension module: building problems, checking what crosses the binding, implementing interfaces in Python."""
 
 import gc
+import sys
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -308,26 +308,30 @@ def test_other_threads_can_run_during_every_long_call():
 
 
 def test_other_threads_run_while_a_planner_is_made():
-    """That would take seconds: the goal is a long chain of implications, followed one after the other. The time limit
-    ends it."""
-    facts = range(10_000)
+    """That would take long, so a time limit ends it: the goal is a chain of implications, followed one after the other.
+    Python itself does not take turns here. So if the other thread has had one, it was while the planner was made."""
+    facts = range(20_000)
     pr = Problem([str(fact) for fact in facts])
     links = [t for fact in facts[1:] for t in (Literal(fact - 1, False).code, Literal(fact, True).code, OR2)]
     pr.set_goal([P.code, *links, _core.conjunction_token(len(facts))])
-    run, sampler, has_begun = _core.Run(), _core.RandomSampler(pr), threading.Event()
+    classical_planner, sampler, run = OnePlan(), _core.RandomSampler(pr), _core.Run()
+    may_begin, had_turn = threading.Event(), threading.Event()
 
-    def make() -> None:
-        run.deadline.start(0.3)
-        has_begun.set()
-        _core.OnlinePlanner(pr, OnePlan(), sampler, 2, run)
+    def take_turn() -> None:
+        may_begin.wait()
+        had_turn.set()
 
-    turns = 0
-    with ThreadPoolExecutor(1) as pool:
-        planner = pool.submit(make)
-        has_begun.wait()
-        while not planner.done():
-            time.sleep(0.001)
-            turns += 1
-    with pytest.raises(_core.Interrupted):
-        planner.result()
-    assert turns > 20  # a few, if they had to wait
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1000)
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(take_turn)
+            may_begin.set()
+            for seconds in (0.1, 1, 10):  # a busy machine may need more
+                if not had_turn.is_set():
+                    run.deadline.start(seconds)
+                    with pytest.raises(_core.Interrupted):
+                        _core.OnlinePlanner(pr, classical_planner, sampler, 2, run)
+            assert had_turn.is_set()
+    finally:
+        sys.setswitchinterval(interval)

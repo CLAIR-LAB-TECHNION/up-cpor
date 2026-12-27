@@ -2,11 +2,12 @@
 """Grounding: the ground problem means what the original one means to unified-planning."""
 
 import os
+import re
 import subprocess
 import sys
 from itertools import compress, product
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import pytest
 from hypothesis import example, given, settings
@@ -55,7 +56,8 @@ P, Q, R = Fluent("p", x=THING), Fluent("q", x=THING), Fluent("r")
 LINK, MARK = Fluent("link", x=THING, y=THING), Fluent("mark", x=THING)
 ProblemT = TypeVar("ProblemT", bound=Problem)
 ATOMS = [P(A), P(B), Q(A), Q(B), R()]
-Y, Z = Variable("y", THING), Variable("z", THING)
+V, Y, Z = (Variable(name, THING) for name in ("v", "y", "z"))
+PART = UserType("part", THING)
 GHOST = UserType("ghost")  # a type without objects
 SEEN, G = Fluent("seen", x=GHOST), Variable("g", GHOST)
 
@@ -144,6 +146,7 @@ CONDITIONS = {
     "forall over a static atom": lambda x: Or(R(), Forall(And(LINK(x, Y), P(Y)), Y)),
     "not over quantifiers": lambda x: Not(Forall(Exists(And(LINK(Y, Z), Iff(P(Z), Q(Y))), Z), Y)),
     "two variables": lambda x: Exists(And(P(Y), Q(Z), LINK(Y, Z), LINK(x, Z)), Y, Z),
+    "three variables": lambda x: Forall(Or(P(Y), Q(Z), Not(LINK(x, V))), Y, Z, V),
     "two different objects": lambda x: Exists(And(P(Y), Q(Z), Not(Equals(Y, Z))), Y, Z),
     "shadowed variable": lambda x: Exists(And(P(Y), Exists(And(Q(Y), LINK(A, Y)), Y)), Y),
     "type without objects": lambda x: Or(Exists(SEEN(G), G), And(P(x), Forall(SEEN(G), G))),
@@ -178,6 +181,8 @@ EFFECTS = {
     "forall over a static atom": lambda x: [(Q(Y), P(Y), And(LINK(x, Y), Not(R())), [Y])],
     "forall with a static value": lambda x: [(P(Y), MARK(Y), Q(x), [Y])],
     "forall over two variables": lambda x: [(P(Y), True, And(LINK(Y, Z), Q(Z)), [Y, Z])],
+    "forall over three variables": lambda x: [(P(Y), False, And(P(Z), LINK(x, Z), Q(V)), [Y, Z, V])],
+    "fluent that only a forall changes": lambda x: [(MARK(Y), P(x), Not(R()), [Y]), (R(), True, MARK(x))],
     "quantified conditions": lambda x: [(R(), True, Exists(And(P(Y), Q(Y)), Y)), (P(x), False, Forall(Q(Y), Y))],
     "forall over a type without objects": lambda x: [(R(), True, Not(SEEN(G)), [G]), (P(x), True)],
 }
@@ -189,6 +194,17 @@ def test_effects(effects):
     action = InstantaneousAction("act", x=THING)
     for effect in effects(action.x):
         action.add_effect(*effect)
+    problem.add_action(action)
+    assert_same_semantics(problem)
+
+
+def test_all_preconditions_and_goals_count():
+    problem = small(Problem())
+    action = InstantaneousAction("act")
+    action.add_effect(R, True)
+    for condition in (P(A), Not(Q(B)), P(B), Not(R())):
+        action.add_precondition(condition)
+        problem.add_goal(condition)
     problem.add_action(action)
     assert_same_semantics(problem)
 
@@ -277,7 +293,7 @@ literals = st.sampled_from(ATOMS + [Not(atom) for atom in ATOMS])
     unknown=st.lists(literals, max_size=2),
 )
 @example(p_default=False, values={P(A): True}, ors=[], oneofs=[[P(A), P(B)]], unknown=[])
-@example(p_default=False, values={}, ors=[[Not(P(A)), Not(P(B))]], oneofs=[[Not(Q(A)), R()]], unknown=[])
+@example(p_default=False, values={}, ors=[[Not(P(A)), Not(P(B)), Q(B)]], oneofs=[[Not(Q(A)), R()]], unknown=[])
 def test_initial_states(p_default, values, ors, oneofs, unknown):
     problem = small(ContingentProblem(), p_default)
     for atom, value in values.items():
@@ -308,6 +324,8 @@ def test_a_constraint_hides_the_atoms_of_its_ground_form():
     problem.add_or_initial_constraint([Forall(And(P(A), SEEN(G)), G), Exists(P(Y), Y, G)])  # has none, as there is no g
     problem.add_or_initial_constraint([TRUE(), R()])  # has r, even if any value of it will do
     assert initial_states(problem) == {frozenset({P(A), P(B)}), frozenset({P(A), P(B), R()})}
+    problem.add_or_initial_constraint([TRUE(), And(R(), MARK(B), Exists(LINK(Y, Z), Y, Z))])
+    assert ground(problem).fluents[5:] == [LINK(A, A), LINK(A, B), LINK(B, A), LINK(B, B), MARK(B)]
 
 
 def test_only_static_atoms_known_in_every_initial_state_are_simplified_away():
@@ -349,37 +367,48 @@ def test_sensing_actions_observe_the_fact(observation):
 def test_an_action_that_observes_what_is_known_can_be_kept():
     problem = small(ContingentProblem())
     look = SensingAction("look", x=THING)
-    look.add_precondition(MARK(look.x))
+    look.add_precondition(Not(MARK(look.x)))
     look.add_observed_fluent(LINK(look.x, B))
     problem.add_action(look)
+    problem.add_goal(LINK(B, B))
     assert [a.name for a in ground(problem).core.actions] == ["reset(a)", "reset(b)"]
     result = grounding.ground(problem, keep_known_observations=True)
-    assert result.core.actions[-1].name == "look(a)"
+    assert [a.name for a in result.core.actions[2:]] == ["look(b)"]
     fact = result.core.actions[-1].observed
-    assert result.fluents[fact] is LINK(A, B)
+    assert result.fluents[fact] is LINK(B, B)
     assert Literal(fact, True) in result.core.known
+    assert result.core.postfix(result.core.goal) == [_core.conjunction_token(0)]  # it is a fact for that action alone
 
 
 def test_an_observation_gives_the_value_of_the_fluent():
-    look = SensingAction("look", x=THING)
-    look.add_observed_fluent(Not(P(look.x)))
-    sensing, moving = ActionInstance(look, [A]), ActionInstance(InstantaneousAction("move"))
+    look = SensingAction("look", to=THING, at=THING)
+    look.add_observed_fluent(Not(LINK(look.at, look.to)))
+    sensing, moving = ActionInstance(look, [A, B]), ActionInstance(InstantaneousAction("move"))
     for action, value, observation in (
-        (sensing, True, {P(A): TRUE()}),
-        (sensing, False, {P(A): FALSE()}),
+        (sensing, True, {LINK(B, A): TRUE()}),
+        (sensing, False, {LINK(B, A): FALSE()}),
         (moving, None, {}),
     ):
         assert grounding.observation(action, value) == observation
         assert grounding.observed_value(action, observation) is value
-    with pytest.raises(UPUsageError, match="look"):
-        grounding.observed_value(sensing, {Not(P(A)): FALSE()})
+    wrong: list[tuple[ActionInstance, Any]] = [
+        (sensing, {Not(LINK(B, A)): FALSE()}),
+        (sensing, {LINK(B, A): True}),
+        (sensing, {}),
+        (moving, {LINK(B, A): TRUE()}),
+    ]
+    for action, report in wrong:
+        with pytest.raises(
+            UPUsageError, match=f"^{re.escape(str(action))} is answered by {{.*, not by {re.escape(str(report))}$"
+        ):
+            grounding.observed_value(action, report)
 
 
-def add_sensing_action(problem: Problem, *observations, effect=None) -> None:
+def add_sensing_action(problem: Problem, *observations, effect=()) -> None:
     look = SensingAction("look")
     look.add_observed_fluents(observations)
     if effect:
-        look.add_effect(effect, True)
+        look.add_effect(*effect)
     problem.add_action(look)
 
 
@@ -390,18 +419,26 @@ UNSUPPORTED = {
         "ACTIONS_COST",
     ),
     "time": (lambda pr: pr.add_action(DurativeAction("wait")), "CONTINUOUS_TIME"),
+    "two features": (
+        lambda pr: (pr.add_action(DurativeAction("wait")), pr.add_fluent("n", IntType(), default_initial_value=0)),
+        "^unsupported features: CONTINUOUS_TIME, INT_FLUENTS",
+    ),
     "comparison of numbers": (lambda pr: pr.add_goal(LE(Int(1), Int(2))), "operator LE"),
     "equality of numbers": (lambda pr: pr.add_goal(Equals(Int(1), Int(2))), "1 is used as an object|2 is used as"),
     "quantifier over numbers": (lambda pr: pr.add_goal(Exists(P(A), Variable("i", IntType(0, 2)))), "type integer"),
     "quantifier over truth values": (lambda pr: pr.add_goal(Forall(P(A), Variable("b", BoolType()))), "type bool"),
-    "foreign object": (lambda pr: pr.add_goal(P(Object("c", THING))), "c is used as an object"),
+    "foreign object": (lambda pr: pr.add_goal(P(Object("a", PART))), "a is used as an object"),
     "missing initial value": (lambda pr: pr.add_fluent(Fluent("s", x=THING)), r"s\(a\) has no constant initial value"),
     "initial value that is an expression": (lambda pr: pr.set_initial_value(P(A), R()), r"p\(a\) has no constant"),
     "oneof over formulas": (lambda pr: pr.add_oneof_initial_constraint([R(), And(P(A), Q(A))]), "oneof constraint"),
     "no observation": (lambda pr: add_sensing_action(pr), "look observes 0 fluents"),
-    "two observations": (lambda pr: add_sensing_action(pr, P(A), R()), "look observes 2 fluents"),
+    "two observations": (lambda pr: add_sensing_action(pr, P(A), P(B)), "look observes 2 fluents"),
     "compound observation": (lambda pr: add_sensing_action(pr, Or(P(A), R())), "observation of sensing action look"),
-    "sensing with an effect": (lambda pr: add_sensing_action(pr, P(A), effect=R()), "look has effects"),
+    "sensing with an effect": (lambda pr: add_sensing_action(pr, P(A), effect=(R(), True)), "look has effects"),
+    "sensing with a conditional effect": (
+        lambda pr: add_sensing_action(pr, P(A), effect=(R(), True, Q(A))),
+        "look has effects",
+    ),
 }
 
 
@@ -471,8 +508,8 @@ def test_numbers_lead_back_to_the_original_problem():
     first = result.actions[0]
     assert first.action is problem.action("move")
     assert result.number_of(ActionInstance(first.action, first.actual_parameters)) == 0
-    toy, start, _ = first.actual_parameters
-    assert result.number_of(ActionInstance(first.action, [toy, start, start])) is None
+    toy, start, end = first.actual_parameters
+    assert result.number_of(ActionInstance(first.action, [toy, end, start])) is None
     small, den, hall = [parameter.object() for parameter in first.actual_parameters]
     assert small is problem.object("small") and den is problem.object("den") and hall is problem.object("hall")
 
@@ -547,6 +584,7 @@ def chain(length: int) -> Problem:
 
 def test_instantiation_follows_static_atoms():
     problem = chain(300)
+    problem.add_fluent(MARK)
     # Each condition is over 27 million combinations of objects.
     jump = InstantaneousAction("jump", x=THING, z=THING, y=THING)
     jump.add_precondition(And(LINK(jump.x, jump.y), LINK(jump.y, jump.z)))
@@ -555,11 +593,14 @@ def test_instantiation_follows_static_atoms():
     two_links = And(LINK(spread.x, Y), LINK(Y, Z))
     spread.add_precondition(Exists(And(two_links, Not(P(Z))), Y, Z))
     spread.add_effect(P(Z), True, two_links, [Y, Z])
-    problem.add_actions([jump, spread])
+    lose = InstantaneousAction("lose", x=THING, y=THING, z=THING)
+    lose.add_precondition(MARK(lose.y))  # true for no object
+    problem.add_actions([jump, spread, lose])
     result = grounding.ground(problem, Countdown(50_000))
     names = [str(action) for action in result.actions]
     assert names[:2] == ["jump(o0, o2, o1)", "jump(o1, o3, o2)"]
     assert names[298:301] == ["jump(o298, o299, o299)", "jump(o299, o299, o299)", "spread(o0)"]
+    assert len(names) == 600
     assert [[result.core.fact_names[w.fact] for w in a.writes] for a in result.core.actions[300:302]] == [
         ["p(o2)"],
         ["p(o3)"],
@@ -578,14 +619,17 @@ def test_atoms_that_only_impossible_actions_would_write_are_static():
     look.add_observed_fluent(P(look.x))
     arrive = InstantaneousAction("arrive")
     arrive.add_effect(Q(Y), True, P(Y), [Y])
-    problem.add_actions([meet, move, look, arrive])
+    arrive.add_effect(Q(Z), True, And(LINK(Y, Z), Q(Y)), [Y, Z])
     o1 = problem.object("o1")
+    leave = InstantaneousAction("leave")
+    leave.add_precondition(Not(Q(o1)))
+    problem.add_actions([arrive, leave, meet, move, look])
     problem.set_initial_value(Q(o1), True)
     problem.add_goal(Or(P(o1), Not(Q(o1))))
     core = ground(problem).core
     # No action writes p(o0), so that nothing can move from o0 to o1, so that none writes p(o1) and q(o1), and so on.
-    assert core.fact_names == ["p(o3)", "q(o3)"]
-    assert [action.name for action in core.actions] == ["meet(o3, o3)", "move(o3, o3)", "look(o3)", "arrive"]
+    assert core.fact_names == ["p(o3)", "q(o2)", "q(o3)"]
+    assert [action.name for action in core.actions] == ["arrive", "meet(o3, o3)", "move(o3, o3)", "look(o3)"]
     assert core.postfix(core.goal) == [_core.disjunction_token(0)]
 
 
@@ -601,6 +645,22 @@ def test_a_static_atom_may_repeat_a_parameter():
     leave.add_precondition(between(leave.x, leave.x, leave.y))
     problem.add_actions([loop, leave])
     assert [str(action) for action in ground(problem).actions] == ["loop(o1)", "leave(a, b)"]
+
+
+def test_a_static_atom_does_not_widen_a_type():
+    """It can hold for objects that a parameter or variable cannot stand for."""
+    problem = Problem(initial_defaults={BoolType(): True})
+    c, w = problem.add_object("c", PART), Variable("w", PART)
+    problem.add_object(A)
+    problem.add_fluents([MARK, P])
+    between = problem.add_fluent("between", x=THING, y=THING, z=THING)
+    hold = InstantaneousAction("hold", x=PART)
+    hold.add_precondition(between(A, hold.x, A))
+    hold.add_effect(P(w), False, MARK(w), [w])
+    problem.add_action(hold)
+    result = ground(problem)
+    assert result.fluents == [P(c)]
+    assert [str(action) for action in result.actions] == ["hold(c)"]
 
 
 def many_initial_values(problem: Problem) -> None:

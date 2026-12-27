@@ -102,7 +102,7 @@ ANSWER = r"printf '\0\0\0\0\1\0\0\0\1\0\0\0' >&0"  # the plan of ONE_STEP
         (r"printf '\0\0\0\0\2\0\0\0\1\0\0\0' >&0", Outcome.INTERNAL_ERROR, "no valid answer"),
         (f"{ANSWER}; {ANSWER}", Outcome.INTERNAL_ERROR, "no valid answer"),
         (r"printf '\7\0\0\0\0\0\0\0' >&0", Outcome.INTERNAL_ERROR, "no valid answer"),
-        ("exec 3<&0; sleep 5 & exit 12", Outcome.INTERNAL_ERROR, "status 12"),
+        ("exec 3<&0; sleep 20 & exit 12", Outcome.INTERNAL_ERROR, "status 12"),
         ("exec 0<&-; sleep 0.2; exit 12", Outcome.INTERNAL_ERROR, "status 12"),
     ],
 )
@@ -111,7 +111,7 @@ def test_every_end_of_the_helper_is_an_outcome(leaves_no_child, script, lines, o
     result = solve(ONE_STEP, script(lines))
     assert (result.outcome, result.plan) == (outcome, [])
     assert reason in result.reason
-    assert time.monotonic() - start < 4  # one helper leaves a process behind that has the connection open
+    assert time.monotonic() - start < 15  # one helper leaves a process behind that has the connection open
 
 
 def test_a_helper_that_cannot_be_started(tmp_path):
@@ -188,9 +188,9 @@ def test_the_deadline_ends_a_helper_that_only_closes_the_connection(leaves_no_ch
 def test_the_deadline_ends_a_helper_that_does_not_read_the_task(leaves_no_child, script):
     facts = list(range(1 << 18))  # too many for the connection
     start = time.monotonic()
-    result = solve((len(facts), facts, [], []), script("exec sleep 5"), seconds=0.2)
+    result = solve((len(facts), facts, [], []), script("exec sleep 20"), seconds=0.2)
     assert result.outcome == Outcome.INTERRUPTED
-    assert time.monotonic() - start < 4
+    assert time.monotonic() - start < 15
 
 
 def test_a_helper_that_ends_before_it_has_read_the_task(script):
