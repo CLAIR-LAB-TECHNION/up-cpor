@@ -324,20 +324,18 @@ def test_a_caller_at_its_limits(limited, limit, outcome, reason):
 
 
 @pytest.mark.timeout(60)
-def test_a_caller_that_ignores_its_children(script):
+def test_a_caller_that_ignores_its_children(leaves_no_child, script):
     """On macOS, waiting for one of them can last until the last one has ended."""
-    other = subprocess.Popen(["sleep", "300"])
-    previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
-    try:
-        assert solve(ONE_STEP).plan == [1]
-        assert solve(endless(), seconds=0.1).outcome == Outcome.INTERRUPTED
-        result = solve(ONE_STEP, script("exit 12"))
-        assert result.outcome == Outcome.INTERNAL_ERROR
-        assert "no exit status" in result.reason
-    finally:
-        other.kill()
-        signal.signal(signal.SIGCHLD, previous)
-        other.wait()
+    with subprocess.Popen(["cat"], stdin=subprocess.PIPE):  # ends with this process at the latest
+        previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        try:
+            assert solve(ONE_STEP).plan == [1]
+            assert solve(endless(), seconds=0.1).outcome == Outcome.INTERRUPTED
+            result = solve(ONE_STEP, script("exit 12"))
+            assert result.outcome == Outcome.INTERNAL_ERROR
+            assert "no exit status" in result.reason
+        finally:
+            signal.signal(signal.SIGCHLD, previous)
 
 
 def test_consecutive_searches_do_not_influence_each_other():
