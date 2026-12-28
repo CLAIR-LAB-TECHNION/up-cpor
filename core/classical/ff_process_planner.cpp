@@ -122,8 +122,8 @@ class Helper {
   ~Helper() {
     if (!running()) return;
     ::kill(pid_, SIGKILL);
-    while (::waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {
-    }
+    // A waitpid() that blocks can last for ever on macOS, if this process ignores its children and has another one.
+    while (running()) pause();
   }
 
   /// Sends the message and returns everything that the helper sends until it closes its end or dies.
@@ -145,7 +145,7 @@ class Helper {
         std::array<char, 4096> buffer;
         const ssize_t count = ::recv(socket_.number, buffer.data(), buffer.size(), 0);
         if (count > 0) reply.insert(reply.end(), buffer.data(), buffer.data() + count);
-        if (count <= 0) return reply;
+        if (count == 0 || (count < 0 && errno == ECONNRESET)) return reply;
       }
     }
   }
@@ -155,12 +155,14 @@ class Helper {
   std::optional<int> wait(Deadline& deadline) {
     while (running()) {
       deadline.check();
-      std::this_thread::sleep_for(std::chrono::microseconds(10));
+      pause();
     }
     return status_;
   }
 
  private:
+  static void pause() { std::this_thread::sleep_for(std::chrono::microseconds(10)); }
+
   /// The helper gets its end of the connection as standard input, no standard output, and an empty environment.
   void start(const std::string& path, int helper_end) {
     posix_spawn_file_actions_t actions;

@@ -1038,6 +1038,7 @@ def ends_before() -> Iterator[Callable[[Callable[[], object], float], bool]]:
     handler = signal.signal(signal.SIGALRM, interrupt)
     yield run
     signal.setitimer(signal.ITIMER_REAL, 0)
+    signal.signal(signal.SIGALRM, signal.SIG_IGN)  # drops a last signal that is still on its way
     signal.signal(signal.SIGALRM, handler)
 
 

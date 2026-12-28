@@ -212,6 +212,7 @@ def test_signals_all_the_time_do_not_disturb_a_search(leaves_no_child):
         assert solve(endless(facts=100_000), seconds=0.3).outcome == Outcome.INTERRUPTED
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, signal.SIG_IGN)  # drops a last signal that is still on its way
         signal.signal(signal.SIGALRM, previous)
 
 
@@ -322,7 +323,10 @@ def test_a_caller_at_its_limits(limited, limit, outcome, reason):
     assert reason in result.reason
 
 
+@pytest.mark.timeout(60)
 def test_a_caller_that_ignores_its_children(script):
+    """On macOS, waiting for one of them can last until the last one has ended."""
+    other = subprocess.Popen(["sleep", "300"])
     previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
     try:
         assert solve(ONE_STEP).plan == [1]
@@ -331,7 +335,9 @@ def test_a_caller_that_ignores_its_children(script):
         assert result.outcome == Outcome.INTERNAL_ERROR
         assert "no exit status" in result.reason
     finally:
+        other.kill()
         signal.signal(signal.SIGCHLD, previous)
+        other.wait()
 
 
 def test_consecutive_searches_do_not_influence_each_other():
