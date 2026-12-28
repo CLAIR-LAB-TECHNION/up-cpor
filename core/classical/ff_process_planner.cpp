@@ -146,6 +146,7 @@ class Helper {
         const ssize_t count = ::recv(socket_.number, buffer.data(), buffer.size(), 0);
         if (count > 0) reply.insert(reply.end(), buffer.data(), buffer.data() + count);
         if (count == 0 || (count < 0 && errno == ECONNRESET)) return reply;
+        if (count < 0 && errno != EAGAIN && errno != EINTR) fail("cannot read the answer of the FF helper", errno);
       }
     }
   }

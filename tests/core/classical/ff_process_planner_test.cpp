@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "core/small_stack.hpp"
@@ -106,11 +107,14 @@ ClassicalResult solve(const ClassicalTask& task) {
 // The linker calls these functions __wrap_ and those of the system, which they replace, __real_ (-Wl,--wrap=send).
 // NOLINTBEGIN(bugprone-reserved-identifier)
 thread_local int sends_to_disturb = 0;
+thread_local int recvs_to_disturb = 0;
+thread_local int error_of_recv = 0;
 thread_local pid_t ended = 0;    // the last process that this thread has waited for
 thread_local int late_uses = 0;  // calls of this thread that name that process after its end
 
 extern "C" {
 ssize_t __real_send(int socket, const void* data, std::size_t size, int flags);
+ssize_t __real_recv(int socket, void* data, std::size_t size, int flags);
 pid_t __real_waitpid(pid_t pid, int* status, int options);
 int __real_kill(pid_t pid, int signal);
 
@@ -118,6 +122,12 @@ ssize_t __wrap_send(int socket, const void* data, std::size_t size, int flags) {
   if (sends_to_disturb == 0) return __real_send(socket, data, size, flags);
   if (--sends_to_disturb == 2) return __real_send(socket, data, size - 1, flags);
   errno = ENOBUFS;
+  return -1;
+}
+ssize_t __wrap_recv(int socket, void* data, std::size_t size, int flags) {
+  if (recvs_to_disturb == 0) return __real_recv(socket, data, size, flags);
+  --recvs_to_disturb;
+  errno = error_of_recv;
   return -1;
 }
 pid_t __wrap_waitpid(pid_t pid, int* status, int options) {
@@ -137,6 +147,25 @@ TEST_CASE("a part of the task that the system has not sent, here the last byte, 
   sends_to_disturb = 3;
   CHECK(solve({1, {}, {0}, {{{}, {{{}, {0}, {}}}}}}).plan == std::vector<int>{0});
   CHECK(sends_to_disturb == 0);
+}
+
+TEST_CASE("an answer that cannot be read yet is read later, and an error that lasts ends the call") {
+  const ClassicalTask task{1, {}, {0}, {{{}, {{{}, {0}, {}}}}}};
+  for (const int error : {EAGAIN, EINTR}) {
+    recvs_to_disturb = 3;
+    error_of_recv = error;
+    CHECK(solve(task).plan == std::vector<int>{0});
+    CHECK(recvs_to_disturb == 0);
+  }
+  for (const auto& [error, outcome] : {std::pair{ENOMEM, Outcome::OutOfMemory}, {EBADF, Outcome::InternalError}}) {
+    recvs_to_disturb = 1000;
+    error_of_recv = error;
+    const ClassicalResult result = solve(task);
+    CHECK(result.outcome == outcome);
+    CHECK(result.reason.find("cannot read the answer of the FF helper: ") == 0);
+    CHECK(recvs_to_disturb == 999);
+  }
+  recvs_to_disturb = 0;
 }
 
 TEST_CASE("the number of a process that has ended is not used any more, because another process can get it") {

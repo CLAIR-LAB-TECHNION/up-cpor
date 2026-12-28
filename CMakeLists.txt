@@ -70,7 +70,7 @@ if(UP_CPOR_TEST_COMPONENTS)
   target_link_libraries(core_tests PRIVATE oracles)
   if(NOT APPLE)
     # See tests/core/allocations.cpp and tests/core/classical/ff_process_planner_test.cpp.
-    target_link_options(core_tests PRIVATE -Wl,--wrap=realloc,--wrap=send,--wrap=waitpid,--wrap=kill)
+    target_link_options(core_tests PRIVATE -Wl,--wrap=realloc,--wrap=send,--wrap=recv,--wrap=waitpid,--wrap=kill)
   endif()
   target_compile_definitions(core_tests PRIVATE UP_CPOR_FF_HELPER="$<TARGET_FILE:up-cpor-ff>")
   add_dependencies(core_tests up-cpor-ff)

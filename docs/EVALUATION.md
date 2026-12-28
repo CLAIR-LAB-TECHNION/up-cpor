@@ -75,7 +75,7 @@ A smaller version of this is part of the tests: 1,000 larger problems, offline a
 
 ## Tests and platforms
 
-* 229 test cases in C++ and 4,070 in Python pass, the latter with `pytest --all-problems`. All of the C++ ones and the
+* 230 test cases in C++ and 4,070 in Python pass, the latter with `pytest --all-problems`. All of the C++ ones and the
   Python tests of single modules also pass with the address and undefined-behaviour sanitizers.
 * How much the tests notice was measured by changing the code: 4,764 single changes of statements, operators, conditions
   and numbers, and 1,545 mistakes that a person could make. The tests noticed 4,551 and 1,474 of them. The others make
