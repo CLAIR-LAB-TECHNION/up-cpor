@@ -233,18 +233,16 @@ def test_an_exception_of_a_signal_handler_ends_a_search(leaves_no_child):
 
 def test_ctrl_c_is_for_the_caller_alone():
     """The terminal sends it to the process group; a caller whose handler goes on must find its helper alive."""
-    child = os.fork()
-    if child == 0:
-        status = 1
-        try:
-            os.setsid()
-            signal.signal(signal.SIGINT, lambda *_: None)
-            signal.signal(signal.SIGALRM, lambda *_: os.killpg(0, signal.SIGINT))
-            signal.setitimer(signal.ITIMER_REAL, 0.1)
-            status = 0 if solve(endless(), seconds=0.4).outcome == Outcome.INTERRUPTED else 1
-        finally:
-            os._exit(status)
-    assert os.waitpid(child, 0)[1] == 0
+    script = """
+from python.test_ff_process_planner import *
+signal.signal(signal.SIGINT, lambda *_: None)
+signal.signal(signal.SIGALRM, lambda *_: os.killpg(0, signal.SIGINT))
+signal.setitimer(signal.ITIMER_REAL, 0.1)
+print(solve(endless(), seconds=0.4).outcome.name)
+"""
+    environment = os.environ | {"PYTHONPATH": os.pathsep.join(sys.path)}
+    command = [sys.executable, "-c", script]
+    assert subprocess.check_output(command, env=environment, start_new_session=True, text=True) == "INTERRUPTED\n"
 
 
 def test_helpers_do_not_inherit_the_connections_of_others(script, tmp_path):

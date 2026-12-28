@@ -72,6 +72,8 @@ testpaths = ["tests/python", "tests/end_to_end"]
 pythonpath = [".", "src", "tests", "benchmarks"]  # the root for processes that import a test module
 addopts = ["--import-mode=importlib"]
 markers = ["engines: needs an installed planning engine and takes more than a second"]
+timeout = 600  # for each test; then it shows where all threads are and ends the process
+timeout_method = "thread"  # because tests use the alarm signal
 
 [tool.coverage.run]
 branch = true
