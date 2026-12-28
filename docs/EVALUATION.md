@@ -16,6 +16,8 @@ design.
   found. *Wrong* is a plan that fails in a possible initial state, or the claim that a solvable problem has no solution.
 * The C# planner was run on three of the six suites.
 * All three planners ran in the same hour on the same machine.
+* The same runs at commit `5129d8f`, after the last change to the planner, gave the same plans and verdicts. Their
+  times are not used, because other programs kept the machine busy.
 
 To repeat it, install the package and run in `benchmarks/`:
 
