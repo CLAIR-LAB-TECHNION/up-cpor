@@ -71,6 +71,9 @@ def main() -> None:
         different = compare(first, second)
         if different:
             sys.exit(f"different or missing plans: {', '.join(different)}")
+        late = [name for name, problem in load_manifest().items() if name in timeouts and problem.small]
+        if late:
+            sys.exit(f"these small problems reached the time limit: {', '.join(late)}")
 
 
 if __name__ == "__main__":

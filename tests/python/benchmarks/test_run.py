@@ -353,6 +353,9 @@ def test_plans_of_two_platforms(
     for files in ((here, there), (there, here)):
         main("compare", *map(str, files))
         assert "time limit: late" in capsys.readouterr().out
+    monkeypatch.setattr(plan_hashes, "load_manifest", lambda: {"line": line, "late": replace(late, small=True)})
+    with pytest.raises(SystemExit, match=r"small problems reached the time limit: late$"):
+        main("compare", str(there), str(here))
     there.write_text(json.dumps({"line": "another plan", "late": plan, "only there": plan}))
     with pytest.raises(SystemExit, match=r"different or missing plans: line, only there$"):
         main("compare", str(here), str(there))

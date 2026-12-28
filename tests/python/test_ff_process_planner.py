@@ -68,8 +68,8 @@ def solve(problem, helper=HELPER, seconds=None):
 def script(tmp_path):
     """Makes a helper out of the lines of a shell script. Descriptor 0 is the connection to the caller."""
 
-    def make(lines: str) -> Path:
-        path = tmp_path / "helper"
+    def make(lines: str, name: str = "helper") -> Path:
+        path = tmp_path / name
         path.write_text(f"#!/bin/sh\n{lines}\n")
         path.chmod(0o755)
         return path
@@ -247,14 +247,19 @@ def test_ctrl_c_is_for_the_caller_alone():
     assert os.waitpid(child, 0)[1] == 0
 
 
-def test_helpers_do_not_inherit_the_connections_of_others(script):
+def test_helpers_do_not_inherit_the_connections_of_others(script, tmp_path):
     count_descriptors = script("exit $(ls /dev/fd | wc -l)")
+    waiting = script(f"cd {tmp_path}; mkdir running-$$; until [ -e end ]; do sleep 0.01; done; exit 7", "waiting")
     alone = solve(ONE_STEP, count_descriptors).reason
     with ThreadPoolExecutor() as pool:
-        others = [pool.submit(solve, endless(), seconds=0.5) for _ in range(3)]
-        time.sleep(0.2)
-        assert solve(ONE_STEP, count_descriptors).reason == alone
-        assert [other.result().outcome for other in others] == [Outcome.INTERRUPTED] * 3
+        others = [pool.submit(solve, ONE_STEP, waiting, seconds=60) for _ in range(3)]
+        while len(list(tmp_path.glob("running-*"))) < 3 and not any(other.done() for other in others):
+            time.sleep(0.01)
+        try:
+            assert solve(ONE_STEP, count_descriptors).reason == alone
+        finally:
+            (tmp_path / "end").touch()
+        assert ["status 7" in other.result().reason for other in others] == [True] * 3
 
 
 def test_a_caller_without_standard_input():

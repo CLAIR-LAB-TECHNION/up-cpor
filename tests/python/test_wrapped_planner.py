@@ -26,7 +26,6 @@ from unified_planning.plans import (
     TimeTriggeredPlan,
 )
 
-from oracles import testing
 from up_cpor import wrapped_planner
 from up_cpor._core import ClassicalPlanner, ClassicalResult, ClassicalTask, Run, State
 from up_cpor.wrapped_planner import WrappedPlanner, can_wrap
@@ -415,6 +414,8 @@ def random_operators(random, count):
 @pytest.mark.parametrize("lacking", [set(), {"CONDITIONAL_EFFECTS"}], ids=["one action", "an action for each case"])
 def test_an_action_has_the_effects_of_its_operator(lacking):
     """In every state in which an operator is applicable, one of its actions is, unless it would change nothing."""
+    from oracles import testing  # skips the test on a wheel
+
     by_any_of_three = operator([], ([], [], [0]), *[([fact], [0], []) for fact in (1, 2, 3)])
     operators = [by_any_of_three, *random_operators(Random(0), 200)]
     problems = []
@@ -482,6 +483,8 @@ def test_tasks_of_different_sizes():
 )
 def test_features_are_compiled_away(lacking):
     """The checked planner carries out the plans on the task and searches for one where the engine has found none."""
+    from oracles import testing  # skips the test on a wheel
+
     features = set()
 
     def answer(problem, timeout):

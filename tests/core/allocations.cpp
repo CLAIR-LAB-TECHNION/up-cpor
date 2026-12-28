@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/allocations.hpp"
 
-#include <sanitizer/asan_interface.h>
-
 #include <algorithm>
 #include <cstdlib>
 #include <new>
+
+#if __has_include(<sanitizer/asan_interface.h>)
+#include <sanitizer/asan_interface.h>
+#else
+#define ASAN_POISON_MEMORY_REGION(memory, size)
+#define ASAN_UNPOISON_MEMORY_REGION(memory, size)
+#endif
 
 int allocations_left = 0;
 std::size_t allocated_bytes = 0;
@@ -17,7 +22,11 @@ constexpr std::size_t kHeader = alignof(std::max_align_t);  // before the memory
 std::size_t bytes_ever = 0;                                 // that `operator new` has given, also those freed since
 
 /// Whether an allocation is to fail.
-bool fails() { return allocations_left > 0 && --allocations_left == 0; }
+bool fails() {
+  if (allocations_left == 0) return false;
+  --allocations_left;
+  return allocations_left == 0;
+}
 
 }  // namespace
 

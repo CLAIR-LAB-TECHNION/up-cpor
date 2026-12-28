@@ -641,9 +641,10 @@ def everything_in(core: _core.Problem) -> str:
 def test_every_process_grounds_a_problem_alike():
     tests, package = Path(__file__).parent, Path(up_cpor.__file__).parents[1]
     script = "import test_grounding as t; print(t.everything_in(t.ground(t.toys()).core))"
-    environment = os.environ | {"PYTHONPATH": str(package), "PYTHONHASHSEED": "1"}
-    output = subprocess.check_output([sys.executable, "-c", script], cwd=tests, env=environment, text=True)
-    assert output.strip() == everything_in(ground(toys()).core)
+    for seed in ("1", "2"):  # of the hashes of text
+        environment = os.environ | {"PYTHONPATH": str(package), "PYTHONHASHSEED": seed}
+        output = subprocess.check_output([sys.executable, "-c", script], cwd=tests, env=environment, text=True)
+        assert output.strip() == everything_in(ground(toys()).core)
 
 
 def test_untyped_problem_with_a_predicate_that_never_holds():

@@ -6,6 +6,8 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from unified_planning.engines import PlanGenerationResultStatus as Status
+from unified_planning.environment import get_environment
 
 from end_to_end.executions import MAX_STEPS, execute, load
 from end_to_end.random_problems import solvable_problem
@@ -18,6 +20,31 @@ QUICK: list[str | int] = ["blocks2", "wumpus05", 180]  # a number is the seed of
 PROBLEMS = [*QUICK, "blocks3", "blocks7", "colorballs2-2", "doors5", "doors15", "unix1", 10, 21]
 CASES = [(engine, name) for engine in ("fast-downward", "enhsp", "tamer", "pyperplan") for name in PROBLEMS]
 CASES.append(("enhsp", "localize5"))  # it has too many conditional effects for the others
+
+
+def engine_class(name: str) -> Any:
+    engines = get_environment().factory
+    if name not in engines.engines:
+        pytest.skip(f"{name} is not installed")
+    return engines.engine(name)
+
+
+@pytest.mark.parametrize("engine", ["fast-downward", "pyperplan"])
+def test_no_plan_and_too_little_time(engine):
+    """That the engine proves a classical problem to be unsolvable is no such proof for the given one."""
+    planner = CPORMetaEngineImpl[engine_class(engine)]()
+    result = planner.solve(load("unsolvable-doors5-goal"))
+    assert (result.status, result.plan) == (Status.UNSOLVABLE_INCOMPLETELY, None)
+    result = planner.solve(load("wumpus10"), timeout=2)
+    assert (result.status, result.plan) == (Status.TIMEOUT, None)
+
+
+def test_a_parameter_of_the_engine():
+    """With this search, Fast Downward supports no conditional effects, and says so."""
+    planner = CPORMetaEngineImpl[engine_class("fast-downward")](fast_downward_search_config="astar(lmcut())")
+    result = planner.solve(load("blocks2"))
+    assert (result.status, result.metrics["stage"]) == (Status.UNSOLVABLE_INCOMPLETELY, "planning")
+    assert "unsupported feature" in result.metrics["reason"]
 
 
 @pytest.mark.parametrize(("engine", "name"), CASES)

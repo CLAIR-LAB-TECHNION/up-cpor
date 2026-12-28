@@ -27,11 +27,20 @@ def load(name: str) -> ContingentProblem:
 
 def initial_worlds(problem: ContingentProblem) -> Iterator[dict[FNode, bool]]:
     """The values of the hidden fluents in every initial state. There may be at most 256."""
-    from oracles import testing  # skips the test on a wheel
-
     of = ground(problem)
-    for world in testing.ExplicitBelief(of.core, 256, _core.Run()).worlds:
+    for world in _worlds(of.core):
         yield {fluent: world.initial[fact] for fluent, fact in of.facts.items() if of.core.is_hidden(fact)}
+
+
+def _worlds(core: _core.Problem) -> list[_core.World]:
+    if hasattr(_core, "testing"):
+        return _core.testing.ExplicitBelief(core, 256, _core.Run()).worlds
+    belief = _core.RegressionBelief(core, _core.Run())  # on a wheel, which has no exact belief
+    worlds: list[_core.World] = []
+    while (world := belief.world([], [world.initial for world in worlds])) is not None:
+        worlds.append(world)
+        assert len(worlds) <= 256
+    return worlds
 
 
 def execute(planner: SDRImpl, environment: ExecutionEnvironment, max_steps: int) -> list[str]:

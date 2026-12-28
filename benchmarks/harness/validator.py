@@ -138,6 +138,8 @@ class _GroundSemantics:
                 value = problem.initial_value(expression)
                 if value is None:
                     raise _Inconclusive(f"{expression} has no initial value")
+                if not value.is_bool_constant():
+                    raise _Inconclusive(f"the initial value of {expression} is {value}")
                 if value.is_true():
                     self.initial[atom] = True
 

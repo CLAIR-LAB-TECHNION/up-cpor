@@ -116,7 +116,7 @@ def test_a_time_limit_below_the_time_for_grounding():
     problem = load("blocks7")
     start = time.monotonic()
     result = CPORImpl().solve(problem, timeout=0.001)
-    assert (result.status, result.plan) == (Status.TIMEOUT, None)
+    assert (result.status, result.plan, result.metrics["stage"]) == (Status.TIMEOUT, None, "grounding")
     assert time.monotonic() - start < 2
 
 

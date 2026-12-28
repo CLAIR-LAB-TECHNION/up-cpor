@@ -512,6 +512,9 @@ TEST_CASE("beliefs that were destroyed leave nothing behind") {
       for (int step = 0; step < 100; ++step) belief = belief->apply(static_cast<int>(rng.below(2)));
     }
   });
+  expect_little(Accumulation().problem, [](const Belief::Ptr& root) {  // never two at the same time
+    for (int i = 0; i < 5000; ++i) root->apply(i % 2);
+  });
 
   // Every belief adds one formula: the last fact and those that the actions so far have named.
   constexpr int kActions = 12;

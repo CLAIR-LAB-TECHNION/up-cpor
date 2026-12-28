@@ -119,7 +119,7 @@ TEST_CASE("a diverse sample prefers the opposite of what its worlds agree on, an
     const RecordingBelief belief(problem);
     Rng rng(seed);
     const std::vector<World> sample = DiverseSampler(*problem).sample(belief, 4, rng);
-    for (std::size_t chosen = 1; chosen < 4; ++chosen) {
+    for (int chosen = 1; chosen < 4; ++chosen) {
       const auto differ_on = [&](int fact) {
         const auto differs = [&](const World& world) { return world.initial[fact] != sample[0].initial[fact]; };
         return std::any_of(sample.begin(), sample.begin() + chosen, differs);

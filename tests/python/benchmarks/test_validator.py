@@ -453,6 +453,11 @@ def test_variables_of_different_types_can_have_the_same_name() -> None:
 
 def unsupported_problems() -> Iterator[tuple[ContingentProblem, str, str]]:
     problem, _ = flat()
+    other = problem.add_fluent("other", default_initial_value=False)
+    problem.set_initial_value(problem.add_fluent("opposite", default_initial_value=False), Not(other))
+    yield problem, "wait", "the initial value of opposite is (not other)"
+
+    problem, _ = flat()
     level = problem.add_fluent("level", IntType(), default_initial_value=0)
     count = InstantaneousAction("count")
     count.add_increase_effect(level, 1)
