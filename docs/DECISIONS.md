@@ -169,6 +169,7 @@ from the others can be missing. These are all the differences; the sections belo
 | An observation is in the sets of a literal if clauses connect the two (§5.5) | If they are connected by parts of the initial condition, which can be more than clauses, or [by effects](#which-observations-count-for-a-literal) | More matches |
 | All sets of observations are kept | Only those that do not contain another one. A set that both children have stays without the observation | The same answers, fewer questions |
 | *K* of a goal has the goal literals in *F* (eq. 6) | All literals of the goal, which is known to hold. If the goal has disjunctions, literals of *F* that prove it | Needed where *F* misses a literal that is known |
+| A precondition is a set of literals, all of which are in *K* (eq. 7 and 11; Alg. 4, l. 13 and 27) | The same. If it has disjunctions, literals of *F* that prove it; without such a proof, the part is not reused | Reuse in more problems |
 | — | A part that needs the opposite of what it observes has no requirements and is not reused | Needed for valid plans |
 
 ### The sets of both children count
@@ -313,7 +314,9 @@ that is made for it and that the search assumes, so they do not count for the ne
   problems that were constructed to show this, with 1,800 random numberings of the facts in all, the first version with
   one example and new solvers ran into the time limit 4 times and this one 218 times. When every fact but one was
   replaced by its negation with probability 1/2, it was 327 and 300 times. So both rules have such cases, and which one
-  is better depends on the encoding.
+  is better depends on the encoding. A question with a negative answer changes no example. So if the preferred values
+  lead into a hard part, each of several such questions in a row needs a new solver after its 50 conflicts: 50 of them
+  took 19 ms instead of 11 ms.
 * **Sampled worlds and witnesses** still get a new solver. Their search has a fixed order of decisions, which makes them
   unique, and they are few.
 

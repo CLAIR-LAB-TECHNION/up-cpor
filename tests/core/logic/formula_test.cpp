@@ -5,6 +5,7 @@
 
 #include <stdexcept>
 
+#include "core/allocations.hpp"
 #include "oracles/random_problems.hpp"
 
 using namespace cpor;
@@ -106,6 +107,16 @@ TEST_CASE("a proof takes time in proportion to the formula") {
   known.insert(yes);
   CHECK(pool.prove(f, known, proof));
   CHECK(proof.literals() == std::vector<Literal>{yes});
+
+  // Here both parts of every conjunction have the rest of the formula: unfolded, it has more than a million parts.
+  FormulaPool shared(3);
+  const Literal p(0, true), q(1, true), r(2, true);
+  LiteralSet only_p(3), proof_of_p(3);
+  for (Literal l : {p, ~q, ~r}) only_p.insert(l);
+  f = p;
+  for (int i = 0; i < 20; ++i) f = shared.conjunction({shared.disjunction({q, f}), shared.disjunction({r, f})});
+  CHECK(longest_work([&](Deadline&) { CHECK(shared.prove(f, only_p, proof_of_p)); }) < 100000);
+  CHECK(proof_of_p.literals() == std::vector<Literal>{p});
 }
 
 TEST_CASE("three-valued evaluation") {

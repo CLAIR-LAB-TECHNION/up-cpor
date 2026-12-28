@@ -28,8 +28,8 @@ namespace cpor {
 /// (eq. 11), and so do the literals that the observation teaches, which are in H and O if the plan needs them. A plan
 /// that needs the opposite of what it observes is not reused.
 ///
-/// Deviation: in equation 10, H has the observed fact only if K of a child has it. Here it always does, because an
-/// action before the observation must leave it alone.
+/// Deviation: equation 10 puts the observed fact into H if K of a child has it, and does not say what holds otherwise.
+/// Here H always has it, because an action before the observation must leave it alone.
 ///
 /// Deviation: §5.5 adds an observation to the sets in O if clauses of the initial formula connect it to the literal.
 /// Here an effect connects facts as well, if its condition can depend on something hidden. A set that both outcomes

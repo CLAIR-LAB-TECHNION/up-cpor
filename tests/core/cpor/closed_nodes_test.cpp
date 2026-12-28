@@ -119,7 +119,7 @@ TEST_CASE("the doors of CPOR Example 5.2") {
   const int go_d = through(d), go_e = through(e), go_f = through(f);
 
   ClosedNodes closed(*x.problem, x.deadline);
-  CHECK(x.polls == 6 + 1 + 3);  // there are six actions, one condition of effects and three hidden facts
+  CHECK(x.polls == 6 + 1 + 1 + 3);  // there are six actions, one constraint, one oneof and three hidden facts
   const Situation start = x.situation(), s0 = start.after(*x.problem, climb), locked = s0.after(~d);
   const int root = x.node(closed, -1, climb, start);
   const int first = x.node(closed, root, try_d, s0);
@@ -403,6 +403,28 @@ TEST_CASE("what decides the effects on needed facts is needed, and a node where 
   CHECK(needs({p}, p, {{c, ~p}, {always, p}}) == Known{});
   CHECK(needs({~p}, h, {{c, h}}) == std::nullopt);
   CHECK(needs({c, ~h}, h, {{d, h}}) == std::nullopt);
+}
+
+TEST_CASE("a condition that is not known is not known for the next effect either") {
+  // The goal needs p and q, and c makes both true. p holds before, so it needs no c, but q does not.
+  const Literal c(0, true), p(1, true), q(2, true);
+  Fixture x({"c", "p", "q"});
+  x.problem->initial.known.insert(p);
+  x.problem->initial.known.insert(~q);
+  x.problem->goal = x.problem->formulas.conjunction({p, q});
+  const int act = x.act_if(always, {{c, p}, {c, q}});
+  LiteralSet known(3);
+  for (Literal l : {p, q}) known.insert(l);
+  for (bool is_recorded : {false, true}) {
+    LiteralSet before = x.problem->initial.known;
+    if (is_recorded) before.insert(c);
+    ClosedNodes closed(*x.problem, x.deadline);
+    x.graph.nodes.clear();
+    const int n = x.node(closed, -1, act, x.situation(), before);
+    x.graph.nodes[n].next[0] = kGoal;
+    closed.goal_reached(x.graph, n, 0, known);
+    CHECK(closed.requirements(n).has_value() == is_recorded);
+  }
 }
 
 TEST_CASE("a conclusion that was not recorded does not count as a fact that was true before") {

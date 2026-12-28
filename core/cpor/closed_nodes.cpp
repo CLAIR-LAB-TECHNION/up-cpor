@@ -34,6 +34,7 @@ std::vector<int> connected_facts(const Problem& problem, Deadline& deadline) {
   std::map<Formula, int> number_of;
   std::vector<Formula> compounds;
   const auto depends = [&](int dependent, Formula on) {
+    if (formulas.kind(on) == FormulaPool::Kind::Constant) return;
     int number = static_cast<int>(dependents.size());
     if (formulas.kind(on) == FormulaPool::Kind::Literal) {
       number = formulas.literal(on).fact();
@@ -64,12 +65,14 @@ std::vector<int> connected_facts(const Problem& problem, Deadline& deadline) {
   };
   const auto connect = [&](int element, int other) { parent[find(element)] = find(other); };
   for (Formula constraint : problem.initial.constraints) {
+    deadline.check();
     for (Formula part : formulas.conjuncts(constraint)) {
       const std::vector<int> facts = formulas.facts_of(part);
       for (int fact : facts) connect(fact, facts.front());
     }
   }
   for (const std::vector<Literal>& oneof : problem.initial.oneofs) {
+    deadline.check();
     for (Literal l : oneof) connect(l.fact(), oneof.front().fact());
   }
 
