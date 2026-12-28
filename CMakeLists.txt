@@ -45,9 +45,12 @@ file(GLOB binding_sources CONFIGURE_DEPENDS core/bindings/*.cpp)
 pybind11_add_module(_core ${binding_sources})
 target_link_libraries(_core PRIVATE cpor)
 install(TARGETS _core up-cpor-ff LIBRARY DESTINATION up_cpor RUNTIME DESTINATION up_cpor)
-if(NOT SKBUILD)  # a build for development makes the package importable from src/
-  set_target_properties(_core up-cpor-ff PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/src/up_cpor
-                                                    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/src/up_cpor)
+if(NOT SKBUILD)
+  # A build for development makes the package importable from src/. It copies the files even if they are up to date,
+  # because another preset may have put its own there.
+  add_custom_target(importable ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    $<TARGET_FILE:_core> $<TARGET_FILE:up-cpor-ff> ${CMAKE_SOURCE_DIR}/src/up_cpor)
+  add_dependencies(importable _core up-cpor-ff)
 endif()
 
 if(UP_CPOR_TEST_COMPONENTS)
