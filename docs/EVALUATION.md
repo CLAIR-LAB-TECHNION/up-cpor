@@ -81,7 +81,7 @@ A smaller version of this is part of the tests: 1,000 larger problems, offline a
   and numbers, and 1,545 mistakes that a person could make. The tests noticed 4,551 and 1,474 of them. The others make
   no difference to a result, for example a reserved size or a second safeguard, or concern lines that only macOS has.
 * CI runs all tests with Python 3.11 to 3.14 on Linux and with 3.14 on macOS. Wheels for Linux and macOS on x86-64 and
-  ARM are built for the same versions, and each is installed on its own and plans offline and online.
+  ARM are built for the same versions, and each is installed and used. All tests run on them with Python 3.11 and 3.14.
 * The nightly workflow runs all suites, and once with the newest commit of unified-planning. It passed on this commit.
 * The results with other classical planners are in
   [DECISIONS.md](DECISIONS.md#any-classical-planner-of-unified-planning).
